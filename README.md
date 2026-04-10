@@ -1,4 +1,4 @@
-# ZenithProxy
+# AquariusProxy
 
 <p align="center">
   <a href="https://discord.gg/nJZrSaRKtb">
@@ -11,7 +11,7 @@
   <img src="https://tokei.rs/b1/github/rfresh2/ZenithProxy?category=code&style=flat" alt="Lines of Code"/>
 </p>
 
-ZenithProxy is a Minecraft bot that players can also log into and control ingame
+AquariusProxy is a Minecraft bot that players can also log into and control ingame
 
 You can have accounts always online and securely shared with friends
 
@@ -44,16 +44,16 @@ This project is also used by the [2b2t.vc API](https://api.2b2t.vc) and [Discord
 <details>
     <summary>How does it work?</summary>
 
-    ZenithProxy does not use, depend on, or interact with Mojang's Minecraft client or server code.
+    AquariusProxy does not use, depend on, or interact with Mojang's Minecraft client or server code.
 
     Meaning it implements only the needed parts of the Minecraft network protocol and player logic
 
     So no rendering, lighting engine, or any similar components
 
     But this means existing MC mods or plugins cannot be used and must be
-    reimplemented specifically for ZenithProxy.
+    reimplemented specifically for AquariusProxy.
 
-    ZenithProxy acts primarily at the network packet layer. It can read/modify/cancel/send
+    AquariusProxy acts primarily at the network packet layer. It can read/modify/cancel/send
     packets in either direction at any time.
 
     the client's session and world state is cached and
@@ -97,8 +97,8 @@ Gradle will automatically install the required Java version for compiling (curre
 
 Most useful gradle tasks:
 * `run` - Builds and runs a local dev instance
-* `build` - Builds an executable jar to `build/libs/ZenithProxy.jar`
-* `nativeCompile` - Builds a GraalVM native image to `build/native/nativeCompile/ZenithProxy` (requires GraalVM JDK)
+* `build` - Builds an executable jar to `build/libs/AquariusProxy.jar`
+* `nativeCompile` - Builds a GraalVM native image to `build/native/nativeCompile/AquariusProxy` (requires GraalVM JDK)
 
 # Special Thanks
 

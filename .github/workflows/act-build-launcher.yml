@@ -22,7 +22,7 @@ jobs:
           - os: 'ubuntu-20.04'
             artifact-name: 'launcher-linux-amd64'
             move-command: 'mv dist/__main__ dist/launch'
-            zip-command: 'zip -j dist/ZenithProxy-launcher-linux-amd64.zip dist/launch'
+            zip-command: 'zip -j dist/AquariusProxy-launcher-linux-amd64.zip dist/launch'
             sha1-command: 'sha1sum -b dist/launch | cut -d" " -f 1'
     steps:
       - name: Check out repository
@@ -57,17 +57,17 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact-name }}
-          path: dist/ZenithProxy-${{ matrix.artifact-name }}.zip
+          path: dist/AquariusProxy-${{ matrix.artifact-name }}.zip
           if-no-files-found: error
 
       - name: Get Binary Hash
-        run: ${{ matrix.sha1-command }} > ZenithProxy-${{ matrix.artifact-name }}.sha1
+        run: ${{ matrix.sha1-command }} > AquariusProxy-${{ matrix.artifact-name }}.sha1
 
       - name: Upload Launcher Hash Version
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact-name }}.sha1
-          path: ZenithProxy-${{ matrix.artifact-name }}.sha1
+          path: AquariusProxy-${{ matrix.artifact-name }}.sha1
           if-no-files-found: error
 
   build-alpine:
@@ -118,23 +118,23 @@ jobs:
 
       - name: Create zip
         run: |
-          zip -j dist/ZenithProxy-${{ matrix.artifact-name }}.zip dist/launch
+          zip -j dist/AquariusProxy-${{ matrix.artifact-name }}.zip dist/launch
 
       - name: Upload Binary
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact-name }}
-          path: dist/ZenithProxy-${{ matrix.artifact-name }}.zip
+          path: dist/AquariusProxy-${{ matrix.artifact-name }}.zip
           if-no-files-found: error
 
       - name: Get Binary Hash
-        run: ${{ matrix.sha1-command }} > ZenithProxy-${{ matrix.artifact-name }}.sha1
+        run: ${{ matrix.sha1-command }} > AquariusProxy-${{ matrix.artifact-name }}.sha1
 
       - name: Upload Launcher Hash Version
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact-name }}.sha1
-          path: ZenithProxy-${{ matrix.artifact-name }}.sha1
+          path: AquariusProxy-${{ matrix.artifact-name }}.sha1
           if-no-files-found: error
 
   package-python:
@@ -151,23 +151,23 @@ jobs:
           chmod +x src/launcher/launch.sh
 
       - name: Create release zip
-        run: zip -j ZenithProxy-launcher-python.zip launcher-py.zip src/launcher/requirements.txt src/launcher/launch.sh src/launcher/launch.bat
+        run: zip -j AquariusProxy-launcher-python.zip launcher-py.zip src/launcher/requirements.txt src/launcher/launch.sh src/launcher/launch.bat
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: launcher-python
-          path: ZenithProxy-launcher-python.zip
+          path: AquariusProxy-launcher-python.zip
           if-no-files-found: error
 
       - name: Get Binary Hash
-        run: sha1sum -b launcher-py.zip | cut -d" " -f 1 > ZenithProxy-launcher-python.sha1
+        run: sha1sum -b launcher-py.zip | cut -d" " -f 1 > AquariusProxy-launcher-python.sha1
 
       - name: Upload Launcher Hash Version
         uses: actions/upload-artifact@v4
         with:
           name: launcher-python.sha1
-          path: ZenithProxy-launcher-python.sha1
+          path: AquariusProxy-launcher-python.sha1
           if-no-files-found: error
 
   # same as python package but with a custom bat script that bootstraps the python interpreter
@@ -184,23 +184,23 @@ jobs:
         run: cp src/launcher/launch_windows.bat launch.bat
 
       - name: Create release zip
-        run: zip -j ZenithProxy-launcher-windows-python-amd64.zip launcher-py.zip src/launcher/requirements.txt launch.bat scripts/windows_help.txt
+        run: zip -j AquariusProxy-launcher-windows-python-amd64.zip launcher-py.zip src/launcher/requirements.txt launch.bat scripts/windows_help.txt
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: launcher-windows-python-amd64
-          path: ZenithProxy-launcher-windows-python-amd64.zip
+          path: AquariusProxy-launcher-windows-python-amd64.zip
           if-no-files-found: error
 
       - name: Get Binary Hash
-        run: sha1sum -b launcher-py.zip | cut -d" " -f 1 > ZenithProxy-launcher-windows-python-amd64.sha1
+        run: sha1sum -b launcher-py.zip | cut -d" " -f 1 > AquariusProxy-launcher-windows-python-amd64.sha1
 
       - name: Upload Launcher Hash Version
         uses: actions/upload-artifact@v4
         with:
           name: launcher-windows-python-amd64.sha1
-          path: ZenithProxy-launcher-windows-python-amd64.sha1
+          path: AquariusProxy-launcher-windows-python-amd64.sha1
           if-no-files-found: error
 
   release-artifacts:

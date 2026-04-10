@@ -36,7 +36,7 @@ jobs:
         with:
           dependency-graph: generate-and-submit
 
-      - name: Build ZenithProxy Java
+      - name: Build AquariusProxy Java
         run: ./gradlew build
 #
 #      - name: Set ACT Runner Env Variables
@@ -53,18 +53,18 @@ jobs:
       #        run: |
       #          echo "GRAALVM_PGO_INSTRUMENT=true" >> "$GITHUB_ENV"
 
-      - name: Build ZenithProxy Linux Native
+      - name: Build AquariusProxy Linux Native
         run: ./gradlew nativeCompile
 
       - name: Elevate binary permissions
         run: chmod +x build/native/nativeCompile/*
 
       - name: Zip Binary And Libs
-        run: zip -j ZenithProxy.zip build/native/nativeCompile/*
+        run: zip -j AquariusProxy.zip build/native/nativeCompile/*
 
       - name: Upload Binary
         uses: actions/upload-artifact@v4
         with:
           name: linux-native
-          path: ZenithProxy.zip
+          path: AquariusProxy.zip
           if-no-files-found: error

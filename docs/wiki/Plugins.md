@@ -1,6 +1,6 @@
-ZenithProxy plugins allow users to add custom modules and commands.
+AquariusProxy plugins allow users to add custom modules and commands.
 
-Plugins are only supported on the `java` ZenithProxy release channel (i.e. not `linux`).
+Plugins are only supported on the `java` AquariusProxy release channel (i.e. not `linux`).
 
 You can find your current release channel in the `status` command title.
 
@@ -8,7 +8,7 @@ To switch to the `java` channel: `channel set java 1.21.4`
 
 ## Installing Plugins
 
-### Option 1: ZenithProxy Commands
+### Option 1: AquariusProxy Commands
 
 `plugins download <url>`
 
@@ -22,11 +22,11 @@ Example: `plugins remove chat-control`
 
 ### Option 2: Manual
 
-The `plugins` folder is automatically created in the same folder you run the ZenithProxy launcher in.
+The `plugins` folder is automatically created in the same folder you run the AquariusProxy launcher in.
 
 Place plugin jars in the `plugins` folder.
 
-Restart ZenithProxy to load plugins.
+Restart AquariusProxy to load plugins.
 
 Loading plugins after launch or hot reloading is not supported.
 

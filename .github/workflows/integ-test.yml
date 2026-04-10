@@ -31,16 +31,16 @@ jobs:
           dependency-graph: generate-and-submit
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
-      - name: Build ZenithProxy
+      - name: Build AquariusProxy
         run: ./gradlew build
 
       - name: Setup Plugin Load Test
         run: |
           mkdir -p run/plugins
-          wget https://github.com/rfresh2/ZenithProxyWebAPI/releases/download/1.0.5/ZenithProxyWebAPI-1.0.5.jar -O run/plugins/ZenithProxyWebAPI.jar
-          wget https://github.com/rfresh2/ZenithProxyVillagerTrader/releases/download/2.0.3/ZenithProxyVillagerTrader-2.0.3.jar -O run/plugins/ZenithProxyVillagerTrader.jar
-          wget https://github.com/rfresh2/ZenithProxyChatControl/releases/download/1.0.5/ZenithProxyChatControl-1.0.5.jar -O run/plugins/ZenithProxyChatControl.jar
-          wget https://github.com/rfresh2/ZenithProxySparkPlugin/releases/download/1.0.3/ZenithProxySparkPlugin-1.0.3.jar -O run/plugins/ZenithProxySparkPlugin.jar
+          wget https://github.com/rfresh2/ZenithProxyWebAPI/releases/download/1.0.5/ZenithProxyWebAPI-1.0.5.jar -O run/plugins/AquariusProxyWebAPI.jar
+          wget https://github.com/rfresh2/ZenithProxyVillagerTrader/releases/download/2.0.3/ZenithProxyVillagerTrader-2.0.3.jar -O run/plugins/AquariusProxyVillagerTrader.jar
+          wget https://github.com/rfresh2/ZenithProxyChatControl/releases/download/1.0.5/ZenithProxyChatControl-1.0.5.jar -O run/plugins/AquariusProxyChatControl.jar
+          wget https://github.com/rfresh2/ZenithProxySparkPlugin/releases/download/1.0.3/ZenithProxySparkPlugin-1.0.3.jar -O run/plugins/AquariusProxySparkPlugin.jar
 
       - name: Run Plugin Load Test
         run: ./gradlew pluginLoadTest
@@ -60,7 +60,7 @@ jobs:
       - name: Upload Java Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ZenithProxy-java
-          path: build/libs/ZenithProxy.jar
+          name: AquariusProxy-java
+          path: build/libs/AquariusProxy.jar
           if-no-files-found: error
           archive: false

@@ -1,4 +1,4 @@
-# ZenithProxy Launcher for Windows
+# AquariusProxy Launcher for Windows
 
 ## Prerequisites
 
@@ -8,7 +8,7 @@
 ## Steps
 
 ### Download
-Download `ZenithProxy-launcher-windows-python-amd64.zip` here: https://github.com/rfresh2/ZenithProxy/releases/download/launcher-v3/ZenithProxy-launcher-windows-python-amd64.zip
+Download `AquariusProxy-launcher-windows-python-amd64.zip` here: https://github.com/rfresh2/ZenithProxy/releases/download/launcher-v3/ZenithProxy-launcher-windows-python-amd64.zip
 
 ![](./_assets/img/windows-setup/Windows-Python-Launcher-1.png)
 

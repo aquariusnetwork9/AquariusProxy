@@ -10,7 +10,7 @@
 
 If the Microsoft website is automatically logging you in with the wrong account, open the login link in an incognito/private browsing window.
 
-## Switch the MC server ZenithProxy connects to
+## Switch the MC server AquariusProxy connects to
 
 `server <address>`
 
@@ -36,7 +36,7 @@ If you have an unstable internet connection, consider hosting on a VPS.
 
 ## I don't know how to connect to my proxy!
 
-Run the ZenithProxy command: `status`
+Run the AquariusProxy command: `status`
 
 Look for `Proxy IP`
 
@@ -46,7 +46,7 @@ Connect to that IP in your MC client
 
 ## I can't connect to my proxy!
 
-First step, run the ZenithProxy command: `connectionTest`
+First step, run the AquariusProxy command: `connectionTest`
 
 If it shows an error related to firewall:
 
@@ -78,13 +78,13 @@ Edit the network attached to your VM and add a firewall rule that allows all inb
 
 Consult your provider's website and documentation
 
-## I'm self-hosting ZenithProxy on my home PC. How can my friends connect?
+## I'm self-hosting AquariusProxy on my home PC. How can my friends connect?
 
 ### Option 1: Tunneling
 
 Use a service like [playit.gg](https://playit.gg/) to create a network tunnel for your friends to connect to.
 
-You can set it up same as a normal Minecraft server, using the port ZenithProxy is listening on (`serverConnection` command to check port)
+You can set it up same as a normal Minecraft server, using the port AquariusProxy is listening on (`serverConnection` command to check port)
 
 ### Option 2: Port Forwarding
 
@@ -96,7 +96,7 @@ Otherwise you will need to manually set up port forwarding on your router, googl
 
 ### Option 3: VPS
 
-Host ZenithProxy on a VPS instead of your home PC.
+Host AquariusProxy on a VPS instead of your home PC.
 
 A VPS will have a public IP address anyone can connect to.
 
@@ -114,23 +114,23 @@ And lastly there are moderators and automated tools who can mute you without war
 
 First, set up pearls with the [pearlLoader](./Commands.md#pearlloader) commands
 
-You can then use ZenithProxy commands to load pearls.
+You can then use AquariusProxy commands to load pearls.
 
-To be able to use the commands ingame while not connected to ZenithProxy:
+To be able to use the commands ingame while not connected to AquariusProxy:
 
 ### Option 1: Whisper Commands
 
-Use the [ZenithProxyChatControl](https://github.com/rfresh2/ZenithProxyChatControl) plugin
+Use the [AquariusProxyChatControl](https://github.com/rfresh2/ZenithProxyChatControl) plugin
 
-### Option 2: ZenithProxyMod + ZenithProxyWebAPI
+### Option 2: AquariusProxyMod + AquariusProxyWebAPI
 
-Use the [ZenithProxyWebAPI](https://github.com/rfresh2/ZenithProxyWebAPI/) plugin
+Use the [AquariusProxyWebAPI](https://github.com/rfresh2/ZenithProxyWebAPI/) plugin
 
-and [ZenithProxyMod](https://github.com/rfresh2/ZenithProxyMod/)
+and [AquariusProxyMod](https://github.com/rfresh2/ZenithProxyMod/)
 
 Load pearls over the API [with this command](https://github.com/rfresh2/ZenithProxyMod#web-api-commands)
 
-## Can I run ZenithProxy while my PC is off?
+## Can I run AquariusProxy while my PC is off?
 
 No.
 
@@ -138,7 +138,7 @@ Some people use a spare computer.
 
 Some choose to rent a computer in a datacenter (VPS), I recommend [DigitalOcean](./DigitalOcean-Setup-Guide.md).
 
-## How can I make my Xaero map work while using ZenithProxy?
+## How can I make my Xaero map work while using AquariusProxy?
 
 By default, Xaero chooses which map files to use based on the server IP.
 
@@ -146,7 +146,7 @@ You can find the map files currently in use with the XaeroPlus commands:
 
 `/xaeroDataDir` and `/xaeroWaypointDir`
 
-The issue is ZenithProxy has a different IP than connecting directly to 2b2t (or other servers).
+The issue is AquariusProxy has a different IP than connecting directly to 2b2t (or other servers).
 
 ### Option 1: Change Data Dir Mode
 
@@ -162,7 +162,7 @@ You will need to manually copy/move your existing map/waypoint files to the new 
 
 A symlink is like a shortcut to a folder. Meaning you can forward one folder to another.
 
-So, you can symlink the map/waypoint folders used by each ZenithProxy IP to your main map/waypoint folders.
+So, you can symlink the map/waypoint folders used by each AquariusProxy IP to your main map/waypoint folders.
 
 More info in my discord: https://discord.com/channels/1127460556710883391/1127461243054202921/1272355246206619711
 

@@ -83,7 +83,7 @@ Command Prefixes:
 
 ### Release Channels
 
-ZenithProxy releases for multiple MC versions and OS/hardware platforms, known as "release channels"
+AquariusProxy releases for multiple MC versions and OS/hardware platforms, known as "release channels"
 
 **Platforms**
 
@@ -95,9 +95,9 @@ ZenithProxy releases for multiple MC versions and OS/hardware platforms, known a
 * (Default) `1.21.4` - Matches current 2b2t server version
 * Latest MC version is also usually supported. Other MC versions may exist but are deprecated.
 
-??? note "Connecting to or from other MC versions with ZenithProxy's built-in ViaVersion"
+??? note "Connecting to or from other MC versions with AquariusProxy's built-in ViaVersion"
 
-    ZenithProxy's built-in ViaVersion is configured by default to work with any MC version.
+    AquariusProxy's built-in ViaVersion is configured by default to work with any MC version.
 
     It can be configured with the [`via`](Commands.md#via) command
 
@@ -117,7 +117,7 @@ See the [Linux Guide](Linux-Guide.md)
 
 I highly recommend using a terminal multiplexer - a program that manages terminal sessions.
 
-If you do not use one, **ZenithProxy will be killed after you exit your SSH session.**
+If you do not use one, **AquariusProxy will be killed after you exit your SSH session.**
 
 * (Recommended) [tmux](https://tmuxcheatsheet.com/how-to-install-tmux/)
 * [screen](https://linuxize.com/post/how-to-use-linux-screen/)
