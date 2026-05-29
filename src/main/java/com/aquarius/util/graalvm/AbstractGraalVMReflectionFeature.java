@@ -10,23 +10,15 @@ import java.util.List;
 import java.util.Set;
 import java.util.jar.JarFile;
 
-public class ReflectionFeature implements Feature {
-    static final List<String> prefixes = List.of(
-        "com.viaversion.nbt",
-        "com.viaversion.viabackwards.api",
-        "com.viaversion.viabackwards.protocol",
-        "com.viaversion.viarewind.api",
-        "com.viaversion.viarewind.protocol",
-        "com.viaversion.viaversion.api",
-        "com.viaversion.viaversion.protocols",
-        "com.aquarius.database.dto",
-        "com.aquarius.event",
-        "com.aquarius.feature.api",
-        "com.aquarius.feature.queue.mcping",
-        "com.aquarius.terminal",
-        "com.aquarius.util.config",
-        "com.aquarius.via"
-    );
+/**
+ * Recursively register graalvm native image reflection for all classes under a package prefix
+ */
+public abstract class AbstractGraalVMReflectionFeature implements Feature {
+    final List<String> prefixes;
+
+    protected AbstractGraalVMReflectionFeature(final List<String> prefixes) {
+        this.prefixes = prefixes;
+    }
 
     @Override
     public void beforeAnalysis(BeforeAnalysisAccess access) {
