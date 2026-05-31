@@ -1,4 +1,4 @@
-package com.aquarius.util.graalvm;
+package graalvm.com.aquarius;
 
 import org.graalvm.nativeimage.hosted.Feature;
 import org.graalvm.nativeimage.hosted.RuntimeReflection;
