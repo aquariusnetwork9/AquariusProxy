@@ -13,7 +13,7 @@ import com.aquarius.event.queue.QueuePositionUpdateEvent;
 import com.aquarius.event.queue.QueueSkipEvent;
 import com.aquarius.event.queue.QueueStartEvent;
 import com.aquarius.event.server.ServerIconBuildEvent;
-import com.aquarius.feature.api.mcsrvstatus.MCSrvStatusApi;
+import com.aquarius.feature.api.mcstatus.MCStatusApi;
 import com.aquarius.feature.autoupdater.AutoUpdater;
 import com.aquarius.feature.autoupdater.NoOpAutoUpdater;
 import com.aquarius.feature.autoupdater.RestAutoUpdater;
@@ -337,7 +337,7 @@ public class Proxy {
             SERVER_LOG.debug("Proxy IP is set to localhost, skipping connection test");
             return;
         }
-        MCSrvStatusApi.INSTANCE.getMCSrvStatus(CONFIG.server.getProxyAddress())
+        MCStatusApi.INSTANCE.getMCServerStatus(CONFIG.server.getProxyAddress())
             .ifPresentOrElse(response -> {
                 if (response.online()) {
                     SERVER_LOG.debug("Connection test successful: {}", address);
