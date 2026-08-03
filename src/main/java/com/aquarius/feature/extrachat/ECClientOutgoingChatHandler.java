@@ -3,9 +3,8 @@ package com.aquarius.feature.extrachat;
 import com.aquarius.network.client.ClientSession;
 import com.aquarius.network.codec.PacketHandler;
 import com.aquarius.util.ChatUtil;
+import com.aquarius.util.RandomString;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.ServerboundChatPacket;
-
-import java.util.UUID;
 
 import static com.aquarius.Globals.CONFIG;
 
@@ -20,7 +19,7 @@ public class ECClientOutgoingChatHandler implements PacketHandler<ServerboundCha
         if (CONFIG.client.extra.chat.suffixChats) {
             String suffix = "";
             if (CONFIG.client.extra.chat.randomSuffix) {
-                suffix = UUID.randomUUID().toString().substring(0, 6);
+                suffix = "[%s]".formatted(RandomString.generate(6));
             } else if (!CONFIG.client.extra.chat.suffix.isEmpty()) {
                 suffix = CONFIG.client.extra.chat.suffix;
             }
