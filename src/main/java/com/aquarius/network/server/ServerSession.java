@@ -15,6 +15,7 @@ import com.aquarius.feature.ratelimiter.LoginRateLimiter;
 import com.aquarius.feature.ratelimiter.PacketRateLimiter;
 import com.aquarius.feature.spectator.SpectatorEntityRegistry;
 import com.aquarius.feature.spectator.entity.SpectatorEntity;
+import com.aquarius.network.STimeoutTask;
 import com.aquarius.network.codec.PacketCodecRegistries;
 import com.aquarius.util.ComponentSerializer;
 import io.netty.channel.ChannelException;
@@ -123,6 +124,8 @@ public class ServerSession extends TcpServerSession {
     protected ClientInfoCache clientInfoCache = new ClientInfoCache();
     @Getter(lazy = true) private final PacketRateLimiter packetRateLimiter = new PacketRateLimiter();
     public static final LoginRateLimiter LOGIN_RATE_LIMITER = new LoginRateLimiter();
+    protected LoginState loginState = LoginState.HELLO;
+    protected boolean statusRequested = false;
 
     /**
      * Team data
@@ -203,7 +206,7 @@ public class ServerSession extends TcpServerSession {
 
     @Override
     public void callConnected() {
-
+        getEventLoop().scheduleAtFixedRate(new STimeoutTask(this), 0L, 50L, TimeUnit.MILLISECONDS);
     }
 
     @Override
@@ -445,5 +448,15 @@ public class ServerSession extends TcpServerSession {
     public void transferToControllingPlayer() {
         cookieCache.getStoreSpectatorDestPacket(this::send, false);
         transfer(connectingServerAddress, connectingServerPort);
+    }
+
+    public enum LoginState {
+        HELLO,
+        KEY,
+        AUTHENTICATING,
+        VERIFYING,
+        WAITING_FOR_COOKIES,
+        PROTOCOL_SWITCHING,
+        ACCEPTED
     }
 }
