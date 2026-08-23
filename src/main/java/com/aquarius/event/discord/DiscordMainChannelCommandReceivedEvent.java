@@ -1,8 +1,11 @@
-package com.aquarius.event.message;
+package com.aquarius.event.discord;
 
 import net.dv8tion.jda.api.entities.Member;
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
 
+/**
+ * Command received in the main discord channel.
+ */
 public record DiscordMainChannelCommandReceivedEvent(MessageReceivedEvent event) {
     public String message() {
         return event.getMessage().getContentRaw();

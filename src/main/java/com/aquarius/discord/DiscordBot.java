@@ -5,8 +5,9 @@ import com.aquarius.Proxy;
 import com.aquarius.command.api.CommandContext;
 import com.aquarius.command.api.CommandOutputHelper;
 import com.aquarius.command.api.DiscordCommandContext;
-import com.aquarius.event.message.DiscordMainChannelCommandReceivedEvent;
-import com.aquarius.event.message.DiscordRelayChannelMessageReceivedEvent;
+import com.aquarius.event.discord.DiscordMainChannelCommandReceivedEvent;
+import com.aquarius.event.discord.DiscordRelayChannelMessageReceivedEvent;
+import com.aquarius.event.discord.MainChannelMessageSentEvent;
 import com.aquarius.feature.autoupdater.AutoUpdater;
 import com.aquarius.feature.queue.Queue;
 import com.aquarius.module.impl.AutoReconnect;
@@ -411,6 +412,7 @@ public class DiscordBot {
     public void sendEmbedMessage(@Nullable String message, Embed embed) {
         sendEmbedMessageTo(mainChannel, message, embed);
         CommandOutputHelper.logEmbedOutputToTerminal(embed);
+        EVENT_BUS.postAsync(new MainChannelMessageSentEvent(embed, message));
     }
 
     public void sendRelayEmbedMessage(Embed embed) {
@@ -439,6 +441,7 @@ public class DiscordBot {
     public void sendMessage(final String message) {
         sendMessageTo(mainChannel, message);
         TERMINAL_LOG.info(message);
+        EVENT_BUS.postAsync(new MainChannelMessageSentEvent(null, message));
     }
 
     public void sendRelayMessage(final String message) {
@@ -472,6 +475,7 @@ public class DiscordBot {
         sendEmbedMessageWithButtonsTo(mainChannel, message, embed, buttons, eventConsumer, timeout);
         TERMINAL_LOG.info(message);
         CommandOutputHelper.logEmbedOutputToTerminal(embed);
+        EVENT_BUS.postAsync(new MainChannelMessageSentEvent(embed, message));
     }
 
     public void sendEmbedMessageWithButtons(Embed embed, List<Button> buttons, Consumer<ButtonInteractionEvent> mapper, Duration timeout) {

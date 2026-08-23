@@ -7,7 +7,7 @@ import com.aquarius.event.chat.DeathMessageChatEvent;
 import com.aquarius.event.chat.PublicChatEvent;
 import com.aquarius.event.chat.SystemChatEvent;
 import com.aquarius.event.chat.WhisperChatEvent;
-import com.aquarius.event.message.DiscordRelayChannelMessageReceivedEvent;
+import com.aquarius.event.discord.DiscordRelayChannelMessageReceivedEvent;
 import com.aquarius.event.message.PrivateMessageSendEvent;
 import com.aquarius.event.server.ServerPlayerConnectedEvent;
 import com.aquarius.event.server.ServerPlayerDisconnectedEvent;
@@ -294,8 +294,8 @@ public class ChatRelayEventListener {
             message));
     }
 
-    public void sendRelayEmbedMessage(Embed embedCreateSpec) {
-        DISCORD.sendRelayEmbedMessage(embedCreateSpec);
+    public void sendRelayEmbedMessage(Embed embed) {
+        DISCORD.sendRelayEmbedMessage(embed);
     }
     public void sendRelayEmbedMessage(String message, Embed embed) {
         DISCORD.sendRelayEmbedMessage(message, embed);
