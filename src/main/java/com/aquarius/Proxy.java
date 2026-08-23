@@ -26,6 +26,7 @@ import com.aquarius.network.client.ClientSession;
 import com.aquarius.network.server.LanBroadcaster;
 import com.aquarius.network.server.ProxyServerListener;
 import com.aquarius.network.server.ServerSession;
+import com.aquarius.terminal.logback.TerminalConsoleAppender;
 import com.aquarius.util.ImageInfo;
 import com.aquarius.util.Wait;
 import com.aquarius.util.struct.FastArrayList;
@@ -155,6 +156,7 @@ public class Proxy {
         try {
             if (inDevEnv()) CONFIG.debug.debugLogs = true;
             if (CONFIG.debug.clearOldLogs) EXECUTOR.schedule(Proxy::clearOldLogs, 10L, TimeUnit.SECONDS);
+            TerminalConsoleAppender.setPrintStdout(false); // cut-over to jline console
             TERMINAL.start();
             if (CONFIG.debug.lockFile) tryOpenLockFile();
             MODULE.init();
