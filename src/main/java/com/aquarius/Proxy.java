@@ -26,6 +26,7 @@ import com.aquarius.network.client.ClientSession;
 import com.aquarius.network.server.LanBroadcaster;
 import com.aquarius.network.server.ProxyServerListener;
 import com.aquarius.network.server.ServerSession;
+import com.aquarius.plugin.bootstrap.BootstrapMessageConsumer;
 import com.aquarius.terminal.logback.TerminalConsoleAppender;
 import com.aquarius.util.ImageInfo;
 import com.aquarius.util.Wait;
@@ -135,6 +136,7 @@ public class Proxy {
     }
 
     public void start() {
+        BootstrapMessageConsumer.drainLogs();
         DEFAULT_LOG.info("Starting AquariusProxy-{}", VERSION);
         var exeReleaseVersion = getExecutableReleaseVersion();
         if (exeReleaseVersion == null) {
@@ -184,6 +186,7 @@ public class Proxy {
                     DISCORD_LOG.debug("Failed starting discord bot", e);
                 }
             }
+            BootstrapMessageConsumer.drain();
             NotificationEventListener.INSTANCE.subscribeEvents();
             ChatRelayEventListener.INSTANCE.subscribeEvents();
             if (CONFIG.plugins.enabled) PLUGIN_MANAGER.initialize();
