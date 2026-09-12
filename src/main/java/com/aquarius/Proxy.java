@@ -13,6 +13,7 @@ import com.aquarius.event.queue.QueuePositionUpdateEvent;
 import com.aquarius.event.queue.QueueSkipEvent;
 import com.aquarius.event.queue.QueueStartEvent;
 import com.aquarius.event.server.ServerIconBuildEvent;
+import com.aquarius.event.system.ProxyLaunchedEvent;
 import com.aquarius.feature.api.mcstatus.MCStatusApi;
 import com.aquarius.feature.autoupdater.AutoUpdater;
 import com.aquarius.feature.autoupdater.NoOpAutoUpdater;
@@ -242,6 +243,7 @@ public class Proxy {
                 DEFAULT_LOG.info("Proxy IP: {}", CONFIG.server.getProxyAddress());
                 DEFAULT_LOG.info("Use the `connect` command to log in!");
             }
+            EVENT_BUS.post(ProxyLaunchedEvent.INSTANCE);
             Wait.waitSpinLoop();
         } catch (Exception e) {
             DEFAULT_LOG.error("", e);
