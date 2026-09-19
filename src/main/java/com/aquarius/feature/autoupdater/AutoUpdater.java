@@ -1,5 +1,6 @@
 package com.aquarius.feature.autoupdater;
 
+import com.aquarius.Globals;
 import com.aquarius.Proxy;
 import com.aquarius.event.client.ClientDisconnectEvent;
 import com.aquarius.event.update.UpdateAvailableEvent;
@@ -85,7 +86,7 @@ public abstract class AutoUpdater {
     }
 
     public void handleDisconnectEvent(final ClientDisconnectEvent event) {
-        if (updateAvailable && !CONFIG.discord.isUpdating) {
+        if (updateAvailable && !CONFIG.discord.isUpdating && Globals.inZenithLauncher()) {
             CONFIG.autoUpdater.shouldReconnectAfterAutoUpdate = !event.reason().equals(MANUAL_DISCONNECT);
             saveConfigAsync();
             scheduleConditionalUpdate();
