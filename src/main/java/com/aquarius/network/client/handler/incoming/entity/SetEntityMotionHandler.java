@@ -1,4 +1,4 @@
-package com.aquarius.network.client.handler.incoming;
+package com.aquarius.network.client.handler.incoming.entity;
 
 import com.aquarius.Proxy;
 import com.aquarius.network.client.ClientSession;
