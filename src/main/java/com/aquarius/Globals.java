@@ -31,7 +31,6 @@ import com.aquarius.util.KotlinUtil;
 import com.aquarius.util.Wait;
 import com.aquarius.util.AquariusScheduledExecutor;
 import com.aquarius.util.config.Config;
-import com.aquarius.util.config.ConfigVerifier;
 import com.aquarius.util.config.LaunchConfig;
 import com.aquarius.via.AquariusViaInitializer;
 import lombok.Locked;
@@ -245,13 +244,14 @@ public class Globals {
             LAUNCH_CONFIG = loadLaunchConfig();
             VERSION = getVersion();
             PLUGIN_MANAGER = new PluginManager();
-            ConfigVerifier.verifyConfigs();
             PLAYER_LISTS.init(); // must be init after config
             TPS = new TPSCalculator(CONFIG.client.extra.tpsBufferSize);
             BOT = new Bot();
             BARITONE = new Baritone();
             GUI = new InGameGuiManager();
         } catch (final Throwable e) {
+            System.err.println("Unable to initialize!");
+            e.printStackTrace();
             DEFAULT_LOG.error("Unable to initialize!", e);
             throw e;
         }
