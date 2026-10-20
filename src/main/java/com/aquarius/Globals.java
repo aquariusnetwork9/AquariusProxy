@@ -15,6 +15,7 @@ import com.aquarius.feature.pathfinder.Baritone;
 import com.aquarius.feature.player.Bot;
 import com.aquarius.feature.player.InputManager;
 import com.aquarius.feature.tasks.*;
+import com.aquarius.feature.tps.ClientTPSCalculator;
 import com.aquarius.feature.tps.TPSCalculator;
 import com.aquarius.feature.whitelist.PlayerListsManager;
 import com.aquarius.mc.block.BlockDataManager;
@@ -77,6 +78,7 @@ public class Globals {
     public static final MapBlockColorManager MAP_BLOCK_COLOR;
     public static final DatabaseManager DATABASE;
     public static final TPSCalculator TPS;
+    public static final ClientTPSCalculator CLIENT_TPS;
     public static final ModuleManager MODULE;
     public static final InputManager INPUTS;
     public static final TerminalManager TERMINAL;
@@ -246,6 +248,7 @@ public class Globals {
             PLUGIN_MANAGER = new PluginManager();
             PLAYER_LISTS.init(); // must be init after config
             TPS = new TPSCalculator(CONFIG.client.extra.tpsBufferSize);
+            CLIENT_TPS = new ClientTPSCalculator(CONFIG.client.extra.tpsBufferSize * 20);
             BOT = new Bot();
             BARITONE = new Baritone();
             GUI = new InGameGuiManager();
