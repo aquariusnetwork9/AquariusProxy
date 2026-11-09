@@ -7,7 +7,6 @@ import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.player.ClickTarget;
 import com.aquarius.feature.player.Input;
 import com.aquarius.feature.player.InputRequest;
-import com.aquarius.mc.block.Direction;
 import com.aquarius.mc.item.ItemData;
 import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.util.RequestFuture;
@@ -18,9 +17,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TranslatableComponent;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.Effect;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.GameMode;
-import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
-import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
 
 import java.util.List;
 import java.util.Objects;
@@ -92,12 +89,7 @@ public class AutoOmen extends AbstractInventoryModule {
                     : raidActive || omenActive;
                 if (stopCondition) {
                     if (isEating) {
-                        sendClientPacketAsync(new ServerboundPlayerActionPacket(
-                            PlayerAction.RELEASE_USE_ITEM,
-                            0, 0, 0,
-                            Direction.DOWN.mcpl(),
-                            0
-                        ));
+                        INPUTS.submit(InputRequest.noInput(this, getPriority()));
                         debug("Cancelling omen drink because omen or raid now active");
                     }
                     delay = 0;
@@ -117,7 +109,18 @@ public class AutoOmen extends AbstractInventoryModule {
         if (delay > 0) {
             delay--;
             if (isEating) {
-                INPUTS.submit(InputRequest.noInput(this, getPriority()));
+                if (BOT.isUsingItem()) {
+                    INPUTS.submit(InputRequest.builder()
+                        .owner(this)
+                        .priority(getPriority())
+                        .input(Input.builder()
+                            .rightClick(true)
+                            .clickTarget(ClickTarget.None.INSTANCE)
+                            .build())
+                        .build());
+                } else {
+                    delay = 0;
+                }
                 INVENTORY.submit(InventoryActionRequest.noAction(this, getPriority()));
             }
             return;
