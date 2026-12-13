@@ -2,6 +2,14 @@ package com.aquarius.feature.viewer;
 
 import com.aquarius.cache.data.chunk.Chunk;
 import com.aquarius.cache.data.entity.Entity;
+import com.aquarius.cache.data.entity.EntityExperienceOrb;
+import com.aquarius.cache.data.entity.EntityLiving;
+import com.aquarius.cache.data.entity.EntityPlayer;
+import org.geysermc.mcprotocollib.auth.GameProfile;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.MetadataTypes;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.type.EntityType;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import com.aquarius.command.api.Command;
 import com.aquarius.command.api.CommandContext;
 import com.aquarius.command.api.CommandSources;
@@ -144,6 +152,25 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
             }
             return;
         }
+        if (path.equals("/viewer/blocks")) {
+            try {
+                final int r = Math.max(16, Math.min(96, intParam(req.uri(), "r", 48)));
+                final int yb = Math.max(16, Math.min(96, intParam(req.uri(), "yb", 32)));
+                final int ya = Math.max(16, Math.min(96, intParam(req.uri(), "ya", 32)));
+                final String have = strParam(req.uri(), "h");
+                final byte[][] out = renderBlocks(r, yb, ya);
+                final String hash = new String(out[1], StandardCharsets.US_ASCII);
+                if (hash.equals(have)) {
+                    respondUnchanged(ctx, hash);
+                } else {
+                    respondBytes(ctx, out[0], hash);
+                }
+            } catch (final Exception e) {
+                SERVER_LOG.warn("viewer blocks failed", e);
+                respondJson(ctx, HttpResponseStatus.INTERNAL_SERVER_ERROR, "{\"error\":\"blocks failed\"}");
+            }
+            return;
+        }
         if (path.equals("/viewer/stream")) {
             startStream(ctx);
             return;
@@ -261,6 +288,87 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return comp.toByteArray();
     }
 
+    /**
+     * Textured-POV feed: the raw block-state ids (vanilla protocol ids, so the dashboard can resolve real block models
+     * and textures) in a box around the bot, aligned to whole 16-block sections so the client can diff and re-mesh only
+     * the sections that changed. Layout (deflated): int ox, oy, oz; short sx, sy, sz; short paletteSize; int[palette]
+     * state ids; then one short palette index per block, index = (y*sz + z)*sx + x. Air is palette index 0. Unloaded
+     * chunks read as air. Returns {body, crc-hex} so an unchanged world answers 204.
+     */
+    private byte[][] renderBlocks(final int r, final int yBelow, final int yAbove) throws Exception {
+        final var pc = CACHE.getPlayerCache();
+        final var cc = CACHE.getChunkCache();
+        final int ox = Math.floorDiv((int) Math.floor(pc.getX()) - r, 16) * 16;
+        final int oz = Math.floorDiv((int) Math.floor(pc.getZ()) - r, 16) * 16;
+        final int ex = Math.floorDiv((int) Math.floor(pc.getX()) + r, 16) * 16 + 16;
+        final int ez = Math.floorDiv((int) Math.floor(pc.getZ()) + r, 16) * 16 + 16;
+        final int oy = Math.floorDiv((int) Math.floor(pc.getY()) - yBelow, 16) * 16;
+        final int ey = Math.floorDiv((int) Math.floor(pc.getY()) + yAbove, 16) * 16 + 16;
+        final int sx = ex - ox, sz = ez - oz, sy = ey - oy;
+        final short[] vox = new short[sx * sy * sz];
+        final java.util.HashMap<Integer, Integer> pal = new java.util.HashMap<>();
+        final List<Integer> ids = new ArrayList<>();
+        pal.put(0, 0);
+        ids.add(0);
+        for (int cz = oz; cz < ez; cz += 16) {
+            for (int cx = ox; cx < ex; cx += 16) {
+                final Chunk chunk = cc.get(cx >> 4, cz >> 4);
+                if (chunk == null) {
+                    continue;
+                }
+                final int minY = chunk.minY(), maxY = chunk.maxY();
+                for (int y = 0; y < sy; y++) {
+                    final int wy = oy + y;
+                    if (wy < minY || wy >= maxY) {
+                        continue;
+                    }
+                    for (int lz = 0; lz < 16; lz++) {
+                        final int row = (y * sz + (cz - oz + lz)) * sx + (cx - ox);
+                        for (int lx = 0; lx < 16; lx++) {
+                            final int sid = chunk.getBlockStateId(lx, wy, lz);
+                            if (sid == 0) {
+                                continue;
+                            }
+                            Integer pi = pal.get(sid);
+                            if (pi == null) {
+                                pi = ids.size();
+                                pal.put(sid, pi);
+                                ids.add(sid);
+                            }
+                            vox[row + lx] = (short) (int) pi;
+                        }
+                    }
+                }
+            }
+        }
+        final ByteArrayOutputStream raw = new ByteArrayOutputStream(vox.length);
+        final DataOutputStream d = new DataOutputStream(raw);
+        d.writeInt(ox);
+        d.writeInt(oy);
+        d.writeInt(oz);
+        d.writeShort(sx);
+        d.writeShort(sy);
+        d.writeShort(sz);
+        d.writeShort(ids.size());
+        for (int i = 0; i < ids.size(); i++) {
+            d.writeInt(ids.get(i));
+        }
+        for (short v : vox) {
+            d.writeShort(v);
+        }
+        d.flush();
+        final byte[] rb = raw.toByteArray();
+        final java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        crc.update(rb);
+        final ByteArrayOutputStream comp = new ByteArrayOutputStream();
+        final Deflater def = new Deflater(Deflater.BEST_SPEED);
+        try (DeflaterOutputStream dos = new DeflaterOutputStream(comp, def)) {
+            dos.write(rb, 0, rb.length);
+        }
+        def.end();
+        return new byte[][] {comp.toByteArray(), Long.toHexString(crc.getValue()).getBytes(StandardCharsets.US_ASCII)};
+    }
+
     private static final int MAX_ENTITIES = 64;
     private static final int MAX_GRIEF = 200;
 
@@ -277,6 +385,17 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         m.put("food", pc.getThePlayer().getFood());
         final var dim = CACHE.getChunkCache().getCurrentDimension();
         m.put("dimension", dim != null ? dim.name() : "?");
+        final GameProfile self = CACHE.getProfileCache().getProfile();
+        if (self != null) {
+            m.put("name", self.getName());
+            putSkin(m, self.getId(), self);
+        }
+        final Map<String, Object> selfEquip = new LinkedHashMap<>();
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            final String n = itemName(pc.getEquipment(slot));
+            if (n != null) selfEquip.put(slot.name(), n);
+        }
+        if (!selfEquip.isEmpty()) m.put("equip", selfEquip);
 
         final ElytraPilot pilot = MODULE.get(ElytraPilot.class);
         if (pilot != null) {
@@ -319,6 +438,33 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
             em.put("x", e.getX());
             em.put("y", e.getY());
             em.put("z", e.getZ());
+            em.put("yaw", e.getYaw());
+            em.put("pitch", e.getPitch());
+            em.put("headYaw", e.getHeadYaw());
+            final EntityType type = e.getEntityType();
+            if (e instanceof EntityPlayer && e.getUuid() != null) {
+                putSkin(em, e.getUuid(), null);
+            } else if (type == EntityType.ITEM || type == EntityType.ITEM_FRAME || type == EntityType.GLOW_ITEM_FRAME) {
+                final ItemStack st = e.getMetadataValue(8, MetadataTypes.ITEM, ItemStack.class);
+                final String n = itemName(st);
+                if (n != null) {
+                    em.put("item", n);
+                    em.put("count", st.getAmount());
+                }
+            } else if (e instanceof EntityExperienceOrb orb) {
+                em.put("exp", orb.getExp());
+            } else if (type == EntityType.SLIME || type == EntityType.MAGMA_CUBE) {
+                final Integer size = e.getMetadataValue(16, MetadataTypes.INT, Integer.class);
+                if (size != null) em.put("size", size);
+            }
+            if (e instanceof EntityLiving liv && !liv.getEquipment().isEmpty()) {
+                final Map<String, Object> eq = new LinkedHashMap<>();
+                for (var en : liv.getEquipment().entrySet()) {
+                    final String n = itemName(en.getValue());
+                    if (n != null) eq.put(en.getKey().name(), n);
+                }
+                if (!eq.isEmpty()) em.put("equip", eq);
+            }
             out.add(em);
             if (out.size() >= MAX_ENTITIES) {
                 break;
@@ -327,6 +473,45 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         m.put("entities", out);
         m.put("t", System.currentTimeMillis());
         return m;
+    }
+
+    /** Item registry name ("diamond_sword") of a stack, or null for an empty slot. */
+    private static String itemName(final ItemStack s) {
+        if (s == null || s.getAmount() <= 0) return null;
+        final var d = ItemRegistry.REGISTRY.get(s.getId());
+        return d != null ? d.name() : null;
+    }
+
+    /** textures-property value -> {skin texture hash, "slim"/"wide"}; decoded once per distinct value. */
+    private static final Map<String, String[]> SKIN_CACHE = new ConcurrentHashMap<>();
+
+    /** Adds "skin" (textures.minecraft.net hash) and "slim" for a player, from the tab list (or the given profile). */
+    private static void putSkin(final Map<String, Object> m, final UUID id, final GameProfile fallback) {
+        GameProfile prof = null;
+        if (id != null) {
+            final var entry = CACHE.getTabListCache().get(id);
+            if (entry.isPresent()) prof = entry.get().getProfile();
+        }
+        if (prof == null || prof.getProperty("textures") == null) prof = fallback;
+        if (prof == null) return;
+        final var prop = prof.getProperty("textures");
+        if (prop == null || prop.getValue() == null) return;
+        if (prof.getName() != null) m.putIfAbsent("pname", prof.getName());
+        if (SKIN_CACHE.size() > 2000) SKIN_CACHE.clear();
+        final GameProfile p = prof;
+        final String[] sk = SKIN_CACHE.computeIfAbsent(prop.getValue(), v -> {
+            try {
+                final var t = p.getTexture(GameProfile.TextureType.SKIN, false);
+                if (t == null || t.getHash() == null) return new String[0];
+                return new String[] {t.getHash(), t.getModel() == GameProfile.TextureModel.SLIM ? "slim" : "wide"};
+            } catch (final Exception ex) {
+                return new String[0];
+            }
+        });
+        if (sk.length == 2) {
+            m.put("skin", sk[0]);
+            m.put("slim", "slim".equals(sk[1]));
+        }
     }
 
     // ---------------------------------------------------------------- inventory / armor / vitals (read-only)
@@ -813,6 +998,40 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         res.headers().set("Access-Control-Expose-Headers", "X-Center-X,X-Center-Z,X-Size");
         res.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-store");
         ctx.writeAndFlush(res).addListener(ChannelFutureListener.CLOSE);
+    }
+
+    /** Same as respondBytes, plus the content hash so the client can ask "only if changed" next time. */
+    private void respondBytes(final ChannelHandlerContext ctx, final byte[] data, final String hash) {
+        final ByteBuf buf = Unpooled.wrappedBuffer(data);
+        final FullHttpResponse res = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK, buf);
+        res.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/octet-stream");
+        res.headers().set(HttpHeaderNames.CONTENT_LENGTH, buf.readableBytes());
+        res.headers().set("X-Encoding", "deflate");
+        res.headers().set("X-Hash", hash);
+        res.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-store");
+        ctx.writeAndFlush(res).addListener(ChannelFutureListener.CLOSE);
+    }
+
+    private void respondUnchanged(final ChannelHandlerContext ctx, final String hash) {
+        final FullHttpResponse res = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.NO_CONTENT);
+        res.headers().set(HttpHeaderNames.CONTENT_LENGTH, 0);
+        res.headers().set("X-Hash", hash);
+        res.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-store");
+        ctx.writeAndFlush(res).addListener(ChannelFutureListener.CLOSE);
+    }
+
+    private static String strParam(final String uri, final String key) {
+        final int q = uri.indexOf('?');
+        if (q < 0) {
+            return "";
+        }
+        for (String kv : uri.substring(q + 1).split("&")) {
+            final int eq = kv.indexOf('=');
+            if (eq > 0 && kv.substring(0, eq).equals(key)) {
+                return kv.substring(eq + 1).replaceAll("[^0-9a-fA-F]", "");
+            }
+        }
+        return "";
     }
 
     /** Deflate-compressed binary body (the voxel chunk feed); the client inflates it. */
