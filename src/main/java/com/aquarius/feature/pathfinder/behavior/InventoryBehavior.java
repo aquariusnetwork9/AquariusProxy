@@ -4,8 +4,8 @@ import com.aquarius.cache.data.inventory.Container;
 import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.actions.MoveToHotbarSlot;
 import com.aquarius.feature.inventory.actions.SetHeldItem;
-import com.aquarius.feature.inventory.util.InventoryUtil;
 import com.aquarius.feature.pathfinder.Baritone;
+import com.aquarius.feature.pathfinder.util.ToolSet;
 import com.aquarius.mc.block.BlockRegistry;
 import com.aquarius.mc.item.ItemData;
 import com.aquarius.mc.item.ItemRegistry;
@@ -29,6 +29,10 @@ public class InventoryBehavior extends Behavior {
     }
 
     public void onTick() {
+        onTick(true);
+    }
+
+    public void onTick(boolean manageWalkingInventory) {
         if (!CONFIG.client.extra.pathfinder.allowInventory) {
             return;
         }
@@ -37,11 +41,12 @@ public class InventoryBehavior extends Behavior {
             return;
         }
         ticksSinceLastInventoryMove++;
+        if (!manageWalkingInventory) return;
         int throwawayIndex = firstValidThrowaway();
         if (throwawayIndex > -1 && throwawayIndex < 36) { // aka there are none on the hotbar, but there are some in main inventory
             requestSwapWithHotBar(throwawayIndex, 8);
         }
-        int pickIndex = InventoryUtil.bestToolAgainst(BlockRegistry.STONE);
+        int pickIndex = ToolSet.getBestInvSlot(BlockRegistry.STONE, CONFIG.client.extra.pathfinder.preferSilkTouch);
         if (pickIndex > -1 && pickIndex < 36) {
             requestSwapWithHotBar(pickIndex, 6);
         }

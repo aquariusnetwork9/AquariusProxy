@@ -1,7 +1,6 @@
 package com.aquarius.feature.pathfinder;
 
 import com.aquarius.Proxy;
-import com.aquarius.feature.pathfinder.calc.IPath;
 import com.aquarius.mc.block.BlockPos;
 import com.aquarius.util.timer.Timer;
 import com.aquarius.util.timer.Timers;
@@ -10,6 +9,7 @@ import org.geysermc.mcprotocollib.protocol.data.game.level.particle.ParticleType
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundLevelParticlesPacket;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static com.aquarius.Globals.*;
@@ -18,7 +18,7 @@ public class IngamePathRenderer {
     private final Timer renderPathTimer = Timers.tickTimer();
 
     public void onTick() {
-        if (BARITONE.getPathingBehavior().isPathing() && CONFIG.client.extra.pathfinder.renderPath) {
+        if ((BARITONE.getPathingBehavior().isPathing() || BARITONE.getElytraProcess().isActive()) && CONFIG.client.extra.pathfinder.renderPath) {
             renderPath();
         }
     }
@@ -35,13 +35,21 @@ public class IngamePathRenderer {
     }
 
     private void renderPath0() {
-        var pathOptional = BARITONE.getPathingBehavior().getPath();
-        if (pathOptional.isEmpty()) return;
-        IPath path = pathOptional.get();
-        int pathPosition = BARITONE.getPathingBehavior().getCurrent().getPosition();
-        List<ClientboundLevelParticlesPacket> packets = CONFIG.client.extra.pathfinder.renderPathDetailed
-            ? buildPathPacketsDetailed(path.positions(), pathPosition)
-            : buildPathPacketsSimple(path.positions(), pathPosition);
+        List<BlockPos> positions;
+        int pathPosition;
+        if (BARITONE.getElytraProcess().isActive()) {
+            positions = BARITONE.getElytraProcess().getPath();
+            pathPosition = BARITONE.getElytraProcess().getPathPosition();
+            positions = positions.subList(0, Math.min(positions.size(), pathPosition + 100));
+        } else {
+            var pathOptional = BARITONE.getPathingBehavior().getPath();
+            if (pathOptional.isEmpty()) return;
+            positions = pathOptional.get().positions();
+            pathPosition = BARITONE.getPathingBehavior().getCurrent().getPosition();
+        }
+        var packets = CONFIG.client.extra.pathfinder.renderPathDetailed
+            ? buildPathPacketsDetailed(positions, pathPosition)
+            : buildPathPacketsSimple(positions, pathPosition);
 
         var connections = Proxy.getInstance().getActiveConnections().getArray();
         for (int i = 0; i < connections.length; i++) {
@@ -66,9 +74,11 @@ public class IngamePathRenderer {
     }
 
     private List<ClientboundLevelParticlesPacket> buildPathPacketsDetailed(List<BlockPos> path, int pathPosition) {
+        if (path.isEmpty()) return Collections.emptyList();
+        if (pathPosition >= path.size()) return Collections.emptyList();
         var middlePosParticle = new Particle(ParticleType.SOUL_FIRE_FLAME, null);
         var lineParticle = new Particle(ParticleType.SMALL_FLAME, null);
-        List<ClientboundLevelParticlesPacket> packets = new ArrayList<>(path.size() - pathPosition);
+        List<ClientboundLevelParticlesPacket> packets = new ArrayList<>(Math.max(1, path.size() - pathPosition));
         BlockPos prevPos = path.get(pathPosition);
         packets.add(new ClientboundLevelParticlesPacket(
             middlePosParticle, true, true,

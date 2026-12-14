@@ -14,7 +14,8 @@ import com.aquarius.event.queue.QueuePositionUpdateEvent;
 import com.aquarius.event.queue.QueueSkipEvent;
 import com.aquarius.event.queue.QueueStartEvent;
 import com.aquarius.event.server.ServerIconBuildEvent;
-import com.aquarius.feature.api.mcsrvstatus.MCSrvStatusApi;
+import com.aquarius.event.system.ProxyLaunchedEvent;
+import com.aquarius.feature.api.mcstatus.MCStatusApi;
 import com.aquarius.feature.autoupdater.AutoUpdater;
 import com.aquarius.feature.autoupdater.NoOpAutoUpdater;
 import com.aquarius.feature.autoupdater.RestAutoUpdater;
@@ -27,8 +28,11 @@ import com.aquarius.network.client.ClientSession;
 import com.aquarius.network.server.LanBroadcaster;
 import com.aquarius.network.server.ProxyServerListener;
 import com.aquarius.network.server.ServerSession;
+import com.aquarius.plugin.bootstrap.BootstrapMessageConsumer;
+import com.aquarius.terminal.logback.TerminalConsoleAppender;
 import com.aquarius.util.ImageInfo;
 import com.aquarius.util.Wait;
+import com.aquarius.util.config.ConfigVerifier;
 import com.aquarius.util.struct.FastArrayList;
 import com.aquarius.via.AquariusClientChannelInitializer;
 import com.aquarius.via.AquariusServerChannelInitializer;
@@ -38,9 +42,9 @@ import lombok.Getter;
 import lombok.Setter;
 import lombok.SneakyThrows;
 import net.kyori.adventure.key.Key;
+import net.kyori.adventure.text.Component;
 import net.raphimc.minecraftauth.bedrock.exception.MinecraftRequestException;
 import org.geysermc.mcprotocollib.auth.GameProfile;
-import org.geysermc.mcprotocollib.network.BuiltinFlags;
 import org.geysermc.mcprotocollib.network.ProxyInfo;
 import org.geysermc.mcprotocollib.network.tcp.TcpConnectionManager;
 import org.geysermc.mcprotocollib.network.tcp.TcpServer;
@@ -123,7 +127,7 @@ public class Proxy {
     public void initEventHandlers() {
         EVENT_BUS.subscribe(
             this,
-            of(ClientDisconnectEvent.class, this::handleDisconnectEvent),
+            of(ClientDisconnectEvent.class, 10, this::handleDisconnectEvent),
             of(ClientConnectEvent.class, this::handleConnectEvent),
             of(QueueStartEvent.class, this::handleStartQueueEvent),
             of(QueuePositionUpdateEvent.class, this::handleQueuePositionUpdateEvent),
@@ -136,34 +140,51 @@ public class Proxy {
     }
 
     public void start() {
+        BootstrapMessageConsumer.drainLogs();
         DEFAULT_LOG.info("Starting AquariusProxy-{}", VERSION);
         var exeReleaseVersion = getExecutableReleaseVersion();
         if (exeReleaseVersion == null) {
             DEFAULT_LOG.warn("Detected unofficial AquariusProxy development build!");
         } else if (!LAUNCH_CONFIG.version.split("\\+")[0].equals(exeReleaseVersion.split("\\+")[0])) {
             DEFAULT_LOG.warn("launch_config.json version: {} and embedded AquariusProxy version: {} do not match!", LAUNCH_CONFIG.version, exeReleaseVersion);
-            if (inDevEnv() && !ImageInfo.inImageRuntimeCode()) {
-                var correctedVersion = exeReleaseVersion.split("\\+")[0] + "+java." + exeReleaseVersion.split("\\+")[1];
-                LAUNCH_CONFIG.version = correctedVersion;
-                LAUNCH_CONFIG.local_version = correctedVersion;
-                saveLaunchConfig();
-                DEFAULT_LOG.warn("Updated version to match embedded AquariusProxy version: {}", exeReleaseVersion);
-            } else if (LAUNCH_CONFIG.auto_update && !inDevEnv()) {
-                DEFAULT_LOG.warn("AutoUpdater is enabled but will break!");
-            }
-            DEFAULT_LOG.warn("Use the official launcher: https://github.com/rfresh2/ZenithProxy/releases/tag/launcher-v3");
+            var correctedVersion = "%s+%s.%s".formatted(
+                exeReleaseVersion.split("\\+")[0],
+                ImageInfo.inImageRuntimeCode() ? "linux" : "java",
+                exeReleaseVersion.split("\\+")[1]
+            );
+            LAUNCH_CONFIG.version = correctedVersion;
+            LAUNCH_CONFIG.local_version = correctedVersion;
+            saveLaunchConfig();
+            DEFAULT_LOG.warn("Updated version to match embedded AquariusProxy version: {}", exeReleaseVersion);
         }
         initEventHandlers();
         try {
+            var configVerifyResult = ConfigVerifier.verifyConfigs();
+            if (!configVerifyResult.pass()) {
+                DEFAULT_LOG.error("Config verification failed: {}", configVerifyResult.msg());
+                System.exit(69);
+                return;
+            }
             if (inDevEnv()) CONFIG.debug.debugLogs = true;
             if (CONFIG.debug.clearOldLogs) EXECUTOR.schedule(Proxy::clearOldLogs, 10L, TimeUnit.SECONDS);
-            if (CONFIG.interactiveTerminal.enable) TERMINAL.start();
+            TerminalConsoleAppender.setPrintStdout(false); // cut-over to jline console
+            TERMINAL.start();
             if (CONFIG.debug.lockFile) tryOpenLockFile();
             MODULE.init();
             this.tcpManager = new TcpConnectionManager();
             if (CONFIG.database.enabled) {
-                DATABASE.start();
-                DEFAULT_LOG.info("Started Databases");
+                try {
+                    EXECUTOR.submit(() -> {
+                        try {
+                            DATABASE.start();
+                            DATABASE_LOG.info("Started Databases");
+                        } catch (final Exception e) {
+                            DATABASE_LOG.error("Failed starting database", e);
+                        }
+                    }).get(10L, TimeUnit.SECONDS);
+                } catch (final Exception e) {
+                    DATABASE_LOG.error("Database start timeout", e);
+                }
             }
             if (CONFIG.discord.enable) {
                 try {
@@ -174,6 +195,7 @@ public class Proxy {
                     DISCORD_LOG.debug("Failed starting discord bot", e);
                 }
             }
+            BootstrapMessageConsumer.drain();
             NotificationEventListener.INSTANCE.subscribeEvents();
             NtfyNotificationListener.INSTANCE.subscribeEvents();
             ChatRelayEventListener.INSTANCE.subscribeEvents();
@@ -231,6 +253,7 @@ public class Proxy {
                 DEFAULT_LOG.info("Proxy IP: {}", CONFIG.server.getProxyAddress());
                 DEFAULT_LOG.info("Use the `connect` command to log in!");
             }
+            EVENT_BUS.post(ProxyLaunchedEvent.INSTANCE);
             Wait.waitSpinLoop();
         } catch (Exception e) {
             DEFAULT_LOG.error("", e);
@@ -330,7 +353,7 @@ public class Proxy {
             SERVER_LOG.debug("Proxy IP is set to localhost, skipping connection test");
             return;
         }
-        MCSrvStatusApi.INSTANCE.getMCSrvStatus(CONFIG.server.getProxyAddress())
+        MCStatusApi.INSTANCE.getMCServerStatus(CONFIG.server.getProxyAddress())
             .ifPresentOrElse(response -> {
                 if (response.online()) {
                     SERVER_LOG.debug("Connection test successful: {}", address);
@@ -386,7 +409,8 @@ public class Proxy {
         try {
             CompletableFuture.runAsync(() -> {
                 if (nonNull(this.client)) this.client.disconnect(SERVER_CLOSING_MESSAGE);
-                MODULE.get(AutoReconnect.class).cancelAutoReconnect();
+                var autoReconnect = MODULE.get(AutoReconnect.class);
+                if (nonNull(autoReconnect)) autoReconnect.cancelAutoReconnect();
                 stopServer();
                 if (nonNull(tcpManager)) tcpManager.close();
                 saveConfig();
@@ -425,7 +449,6 @@ public class Proxy {
     public void kickDisconnect(final String reason, final Throwable cause) {
         if (!isConnected()) return;
         var client = this.client;
-
         try {
             client.send(new ServerboundCookieResponsePacket(Key.key("minecraft", "pls_kick"), null)).get();
         } catch (final Exception e) {
@@ -446,10 +469,13 @@ public class Proxy {
     /**
      * @throws IllegalStateException if already connected
      */
-    public synchronized void connect() {
+    public void connect() {
         connect(CONFIG.client.server.address, CONFIG.client.server.port);
     }
 
+    /**
+     * @throws IllegalStateException if already connected
+     */
     public synchronized void connect(final String address, final int port) {
         if (this.isConnected()) throw new IllegalStateException("Already connected!");
         if (this.client != null && !this.client.isTerminalState()) throw new IllegalStateException("Not Disconnected!");
@@ -460,18 +486,12 @@ public class Proxy {
             minecraftProtocol = this.logIn();
         } catch (final Exception e) {
             EVENT_BUS.post(new ClientLoginFailedEvent(e));
-            var connections = getActiveConnections().getArray();
-            for (int i = 0; i < connections.length; i++) {
-                var connection = connections[i];
-                connection.disconnect("Login failed");
-            }
+            disconnectAllServerSessions(Component.text("Login failed"));
             EXECUTOR.schedule(() -> EVENT_BUS.post(new ClientDisconnectEvent(LOGIN_FAILED)), 1L, TimeUnit.SECONDS);
             return;
         }
         CLIENT_LOG.info("Connecting to {}:{}...", address, port);
         this.client = new ClientSession(address, port, CONFIG.client.bindAddress, minecraftProtocol, getClientProxyInfo(), tcpManager);
-        if (Objects.equals(address, "connect.2b2t.org"))
-            this.client.setFlag(BuiltinFlags.ATTEMPT_SRV_RESOLVE, false);
         this.client.setReadTimeout(CONFIG.client.timeout.enable ? CONFIG.client.timeout.seconds : 0);
         this.client.setFlag(MinecraftConstants.CLIENT_CHANNEL_INITIALIZER, AquariusClientChannelInitializer.FACTORY);
         this.client.connect(true);
@@ -483,15 +503,19 @@ public class Proxy {
     private static ProxyInfo getClientProxyInfo() {
         ProxyInfo proxyInfo = null;
         if (CONFIG.client.connectionProxy.enabled) {
-            if (!CONFIG.client.connectionProxy.user.isEmpty() || !CONFIG.client.connectionProxy.password.isEmpty())
-                proxyInfo = new ProxyInfo(CONFIG.client.connectionProxy.type,
-                                          new InetSocketAddress(CONFIG.client.connectionProxy.host,
-                                                                CONFIG.client.connectionProxy.port),
-                                          CONFIG.client.connectionProxy.user,
-                                          CONFIG.client.connectionProxy.password);
-            else proxyInfo = new ProxyInfo(CONFIG.client.connectionProxy.type,
-                                           new InetSocketAddress(CONFIG.client.connectionProxy.host,
-                                                                 CONFIG.client.connectionProxy.port));
+            if (!CONFIG.client.connectionProxy.user.isEmpty() || !CONFIG.client.connectionProxy.password.isEmpty()) {
+                proxyInfo = new ProxyInfo(
+                    CONFIG.client.connectionProxy.type,
+                    new InetSocketAddress(CONFIG.client.connectionProxy.host, CONFIG.client.connectionProxy.port),
+                    CONFIG.client.connectionProxy.user,
+                    CONFIG.client.connectionProxy.password
+                );
+            } else {
+                proxyInfo = new ProxyInfo(
+                    CONFIG.client.connectionProxy.type,
+                    new InetSocketAddress(CONFIG.client.connectionProxy.host, CONFIG.client.connectionProxy.port)
+                );
+            }
         }
         return proxyInfo;
     }
@@ -809,6 +833,24 @@ public class Proxy {
         return Queue.getEtaStringFromSeconds(getOnlineTimeSecondsWithQueueSkip());
     }
 
+    public void disconnectAllServerSessions(Component reason) {
+        var connections = Proxy.getInstance().getActiveConnections().getArray();
+        for (int i = 0; i < connections.length; i++) {
+            var connection = connections[i];
+            connection.disconnect(reason);
+        }
+        var server = Proxy.getInstance().getServer();
+        if (server != null) {
+            var sessions = server.getSessions();
+            for (int i = 0; i < sessions.size(); i++) {
+                final var session = sessions.get(i);
+                if (session.isConnected()) {
+                    session.disconnect(reason);
+                }
+            }
+        }
+    }
+
     public void handleDisconnectEvent(ClientDisconnectEvent event) {
         CACHE.reset(CacheResetType.FULL);
         this.disconnectTime = Instant.now();
@@ -819,6 +861,9 @@ public class Proxy {
         this.didQueueSkip = false;
         this.queuePosition = 0;
         TPS.reset();
+        var client = this.client;
+        // terminal state unblocks next connect from occurring
+        if (client != null) client.setTerminalState(true);
     }
 
     public void handleConnectEvent(ClientConnectEvent event) {
@@ -834,11 +879,18 @@ public class Proxy {
     public void handleStartQueueEvent(QueueStartEvent event) {
         this.inQueue = true;
         this.queuePosition = 0;
-        if (event.wasOnline()) this.connectTime = Instant.now();
+        if (event.wasOnline()) {
+            this.prevOnlineSeconds = OptionalLong.of(this.prevOnlineSeconds.orElse(0L) + Duration.between(this.connectTime, Instant.now()).toSeconds());
+            this.didQueueSkip = true;
+            this.connectTime = Instant.now();
+        }
     }
 
     public void handleQueuePositionUpdateEvent(QueuePositionUpdateEvent event) {
         this.queuePosition = event.position();
+        // we don't receive position updates when queue skipping
+        this.prevOnlineSeconds = OptionalLong.empty();
+        this.didQueueSkip = false;
     }
 
     public void handleQueueCompleteEvent(QueueCompleteEvent event) {

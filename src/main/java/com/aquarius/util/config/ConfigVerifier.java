@@ -1,6 +1,5 @@
 package com.aquarius.util.config;
 
-import com.aquarius.util.Wait;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Field;
@@ -14,35 +13,34 @@ import static java.lang.reflect.Modifier.isStatic;
 public final class ConfigVerifier {
     private ConfigVerifier() {}
 
-    public static void verifyConfigs() {
-        if (containsNullFields(CONFIG, Config.class)) {
-            failVerify("config");
+    public static ConfigVerificationResult verifyConfigs() {
+        var configRes = containsNullFields(CONFIG, "com.aquarius");
+        if (!configRes.pass()) {
+            return failDueToNullsIn("config", configRes);
         }
-        if (containsNullFields(LAUNCH_CONFIG, LaunchConfig.class)) {
-            failVerify("launch_config");
+        var launchConfigRes = containsNullFields(LAUNCH_CONFIG, "com.aquarius");
+        if (!launchConfigRes.pass()) {
+            return failDueToNullsIn("launch_config", launchConfigRes);
         }
-        for (var config : PLUGIN_MANAGER.getAllPluginConfigs()) {
-            if (containsNullFields(config.instance(), config.getClass())) {
-                // we could drop this down to a warning
-                // plugin authors may intend for null values
-                failVerify("Plugin Config", config.file().getName());
-            }
-        }
+        return new ConfigVerificationResult(true, "");
     }
 
-    private static void failVerify(String configName) {
-        failVerify(configName, configName);
+    public static ConfigVerificationResult verifyPluginConfig(Object config, String name) {
+        var configRes = containsNullFields(config, config.getClass().getPackageName());
+        if (!configRes.pass()) {
+            return failDueToNullsIn(name, configRes);
+        }
+        return new ConfigVerificationResult(true, "");
     }
 
-    private static void failVerify(String id, String configName) {
-        DEFAULT_LOG.error("{} verification failed: null values found", id);
-        DEFAULT_LOG.error("{}.json must be manually fixed or deleted", configName);
-        DEFAULT_LOG.error("Shutting down in 10s");
-        Wait.wait(10);
-        System.exit(1);
+    public record ConfigVerificationResult(boolean pass, String msg) {}
+
+    private static ConfigVerificationResult failDueToNullsIn(String configName, final ConfigVerificationResult configRes) {
+        return new ConfigVerificationResult(false, "Null value in %s.json\n%s".formatted(configName, configRes.msg()));
     }
 
-    private static boolean containsNullFields(Object obj, Class<?> clazz) {
+    private static ConfigVerificationResult containsNullFields(Object obj, String configPackagePrefix) {
+        var clazz = obj.getClass();
         // recursively check all fields for null
         Field[] declaredFields = clazz.getDeclaredFields();
         for (Field field : declaredFields) {
@@ -55,21 +53,23 @@ public final class ConfigVerifier {
                 // skip non-accessible fields
                 if (!field.canAccess(obj)) continue;
                 Object value = field.get(obj);
-                if (value == null && !isNullableField(field)) {
-                    DEFAULT_LOG.error("Field: '{}' in '{}' is null\nIf this is intended, annotate the field with: {}", field.getName(), clazz.getName(), Nullable.class.getName());
-                    return true;
-                }
-                if (field.getType().getName().startsWith("com.aquarius")
-                    && !field.getType().isEnum()) {
-                    if (containsNullFields(value, field.getType())) {
-                        return true;
+                if (value == null) {
+                    if (!isNullableField(field)) {
+                        return new ConfigVerificationResult(false, "'%s' in '%s' is null. Write a value manually or annotate the field with %s if intended".formatted(field.getName(), clazz.getName(), Nullable.class.getName()));
+                    }
+                } else {
+                    if (field.getType().getName().startsWith(configPackagePrefix) && !field.getType().isEnum()) {
+                        var res = containsNullFields(value, configPackagePrefix);
+                        if (!res.pass()) {
+                            return new ConfigVerificationResult(false, res.msg());
+                        }
                     }
                 }
             } catch (Throwable e) {
                 DEFAULT_LOG.error("Error verifying config fields", e);
             }
         }
-        return false;
+        return new ConfigVerificationResult(true, "");
     }
 
     private static boolean isNullableField(Field field) {

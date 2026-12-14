@@ -4,7 +4,6 @@ import com.aquarius.cache.data.entity.Entity;
 import com.aquarius.cache.data.entity.EntityPlayer;
 import com.aquarius.feature.player.World;
 import com.aquarius.mc.block.Block;
-import com.aquarius.mc.block.BlockRegistry;
 import com.aquarius.mc.block.CollisionBox;
 import com.aquarius.mc.block.LocalizedCollisionBox;
 import com.aquarius.mc.entity.EntityData;
@@ -100,9 +99,10 @@ public class RaycastHelper {
 
     public static BlockRaycastResult playerEyeRaycastThroughToBlockTarget(int blockX, int blockY, int blockZ, float yaw, float pitch, double blockReachDistance) {
         var sim = BOT;
-        final double x1 = sim.getX();
-        final double y1 = sim.getEyeY();
-        final double z1 = sim.getZ();
+        return blockRaycastThroughToBlockTarget(blockX, blockY, blockZ, sim.getX(), sim.getEyeY(), sim.getZ(), yaw, pitch, blockReachDistance);
+    }
+
+    public static BlockRaycastResult blockRaycastThroughToBlockTarget(int blockX, int blockY, int blockZ, double x1, double y1, double z1, float yaw, float pitch, double blockReachDistance) {
         var rayEndPos = MathHelper.calculateRayEndPos(x1, y1, z1, yaw, pitch, blockReachDistance);
         final double startX = MathHelper.lerp(-1.0E-7, x1, rayEndPos.getX());
         final double startY = MathHelper.lerp(-1.0E-7, y1, rayEndPos.getY());
@@ -234,12 +234,17 @@ public class RaycastHelper {
         int blockX, int blockY, int blockZ,
         int blockStateId,
         Block block,
-        boolean includeFluids) {
-        if (!includeFluids && World.isWater(block)) {
-            return new BlockRaycastResult(false, 0, 0, 0, null, BlockRegistry.AIR);
-        }
+        // todo: implement correctly, pure fluids won't have interaction boxes so currently this always behaves as if set to false
+        //       need to lookup fluid shape based on flow and use those boxes. might just need to use collision boxes instead of interaction
+        //       not sure if waterlogged states account for fluid shape (could be above or inside the block's shape)
+        //       vanilla raycast has many other options based on fluid state like source, water only, etc.
+        //       but i dont have any real use cases for fluid raycasts yet, and id prefer no api breaks
+        boolean includeFluids
+    ) {
         final List<CollisionBox> collisionBoxes = BLOCK_DATA.getInteractionBoxesFromBlockStateId(blockStateId);
-        if (collisionBoxes == null || collisionBoxes.isEmpty()) return BlockRaycastResult.miss();
+        if (collisionBoxes.isEmpty()) {
+            return BlockRaycastResult.miss();
+        }
 
         BlockRaycastResult result = BlockRaycastResult.miss();
         double prevLen = Double.MAX_VALUE;

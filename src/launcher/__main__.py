@@ -3,6 +3,8 @@ import ssl
 import sys
 import time
 
+import env_config
+
 if sys.version_info[0] < 3 or sys.version_info[1] < 6:
     # f strings added in 3.6
     # it's possible other things will break pre 3.10, not sure tho
@@ -11,6 +13,10 @@ if sys.version_info[0] < 3 or sys.version_info[1] < 6:
 
 if sys.version_info[1] < 10:
     print("WARNING: Python 3.10 or higher is required. Current version: " + str(sys.version_info[0]) + "." + str(sys.version_info[1]))
+
+from launcher_paths import APP_ROOT, CONFIG_FILE
+
+os.chdir(APP_ROOT)
 
 from log import info, critical_error
 
@@ -28,16 +34,10 @@ from update_aquarius import update_aquarius_exec
 
 ssl._create_default_https_context = lambda: ssl.create_default_context(cafile=certifi.where())
 
+os.environ["ZENITH_LAUNCHER"] = "true"
+
 config = LaunchConfig()
 api = github_api.GitHubAPI(config)
-
-# Certain platforms like mac seem to not have the correct cwd set correctly when double clicking the executable
-if launch_platform.is_pyinstaller_bundle():
-    current_cwd = os.getcwd()
-    executable_path = launch_platform.executable_path()
-    expected_cwd = os.path.dirname(executable_path)
-    if current_cwd != expected_cwd:
-        os.chdir(expected_cwd)
 
 # for use with relaunches just so we don't get stuck in an infinite update loop if something goes wrong
 no_launcher_update = False
@@ -45,6 +45,8 @@ no_launcher_update = False
 setup_only = False
 # Initialize configs from env variables
 unattended = False
+# set config.json values from env variables
+env_config_enabled = False
 for arg in sys.argv:
     if arg == "--no-launcher-update":
         no_launcher_update = True
@@ -52,6 +54,8 @@ for arg in sys.argv:
         setup_only = True
     if arg == "--unattended":
         unattended = True
+    if arg == "--env-config":
+        env_config_enabled = True
 
 if setup_only:
     setup_execute(config)
@@ -59,6 +63,11 @@ if setup_only:
 
 if unattended:
     setup_unattended(config)
+
+if env_config_enabled:
+    if not CONFIG_FILE.exists() and not unattended:
+        setup_execute(config)
+    env_config.apply()
 
 try:
     while True:

@@ -28,6 +28,7 @@ public class CommandConfigCommand extends Command {
                 "ingame on/off",
                 "ingame slashCommands on/off",
                 "ingame slashCommands replaceServerCommands on/off",
+                "ingame slashCommands prioritizeServerCommands on/off",
                 "ingame slashCommands suggestions on/off",
                 "ingame prefix <string>",
                 "ingame allowWhitelistedToUseAccountOwnerCommands on/off"
@@ -74,10 +75,15 @@ public class CommandConfigCommand extends Command {
                             .title("Replace Server Commands " + toggleStrCaps(CONFIG.inGameCommands.slashCommandsReplacesServerCommands));
                         syncSlashCommandsToCurrentPlayer();
                     })))
-                    .then(literal("suggestions").then(argument("toggle", toggle()).executes(c -> {
-                        CONFIG.inGameCommands.slashCommands = getToggle(c, "toggle");
+                    .then(literal("prioritizeServerCommands").then(argument("toggle", toggle()).executes(c -> {
+                        CONFIG.inGameCommands.prioritizeServerCommands = getToggle(c, "toggle");
                         c.getSource().getEmbed()
-                            .title("In Game Slash Commands Suggestions " + toggleStrCaps(CONFIG.inGameCommands.slashCommands));
+                            .title("Prioritize Server Commands " + toggleStrCaps(CONFIG.inGameCommands.prioritizeServerCommands));
+                    })))
+                    .then(literal("suggestions").then(argument("toggle", toggle()).executes(c -> {
+                        CONFIG.inGameCommands.suggestions = getToggle(c, "toggle");
+                        c.getSource().getEmbed()
+                            .title("In Game Slash Commands Suggestions " + toggleStrCaps(CONFIG.inGameCommands.suggestions));
                     }))))
                 .then(literal("prefix").then(argument("prefix", wordWithChars()).executes(c -> {
                     final String newPrefix = c.getArgument("prefix", String.class);
@@ -115,7 +121,8 @@ public class CommandConfigCommand extends Command {
             .addField("Ingame Commands", toggleStr(CONFIG.inGameCommands.enable))
             .addField("Ingame Slash Commands", toggleStr(CONFIG.inGameCommands.slashCommands))
             .addField("Ingame Slash Commands Replace Server Commands", toggleStr(CONFIG.inGameCommands.slashCommandsReplacesServerCommands))
-            .addField("Ingame Slash Command Suggestions", toggleStr(CONFIG.inGameCommands.slashCommands))
+            .addField("Ingame Slash Command Prioritize Server Commands", toggleStr(CONFIG.inGameCommands.prioritizeServerCommands))
+            .addField("Ingame Slash Command Suggestions", toggleStr(CONFIG.inGameCommands.suggestions))
             .addField("Ingame Prefix", CONFIG.inGameCommands.prefix)
             .addField("Ingame Allow Whitelisted To Use Account Owner Commands", toggleStr(CONFIG.inGameCommands.allowWhitelistedToUseAccountOwnerCommands))
             .primaryColor();

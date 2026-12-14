@@ -45,6 +45,7 @@ public final class Config {
         public String password = "abc123";
         // updated on successful login
         public String username = "Unknown";
+        public @Nullable UUID offlineUUID = null;
         public boolean prio = false;
         public boolean authTokenRefresh = true;
         public int msaLoginAttemptsBeforeCacheWipe = 2;
@@ -81,7 +82,7 @@ public final class Config {
         public String bindAddress = "0.0.0.0";
         public boolean maxPlaytimeReconnect = false;
         public long maxPlaytimeReconnectMins = 1440;
-        public int defaultClientRenderDistance = 25;
+        public int defaultClientRenderDistance = 16;
         public final ClientTimeout timeout = new ClientTimeout();
         public final Ping ping = new Ping();
         public final ChatSigning chatSigning = new ChatSigning();
@@ -2457,6 +2458,7 @@ public final class Config {
             public static final class PearlLoader {
                 public ArrayList<Pearl> pearls = new ArrayList<>();
                 public boolean returnToStartPos = true;
+                public boolean doubleClick = false;
 
                 /**
                  * @param id player name or some other unique identifier
@@ -2501,6 +2503,7 @@ public final class Config {
                 public boolean getToBlockBlacklistClosestOnFailure = false;
                 public boolean simplifyUnloadedYGoal = false;
                 public boolean placeBlockVerifyAbleToPlace = true;
+                public boolean placeBlockSneak = false;
                 public int interactWithProcessMaxPathTries = 5;
                 public boolean avoidUpdatingFallingBlocks = true;
                 public boolean pauseMiningForFallingBlocks = true;
@@ -2509,6 +2512,11 @@ public final class Config {
                 public boolean itemSaver = false;
                 public int itemSaverThreshold = 5;
                 public boolean preferSilkTouch = false;
+                public boolean mineProcessExitLavaGoal = true;
+                public boolean mineProcessLimitY = false;
+                public int mineProcessMaxY = 360;
+                public int mineProcessMinY = -128;
+                public final Set<String> mineProcessAvoidBiomes = new ObjectArraySet<>();
                 public final Set<String> acceptableThrowawayItems = new ObjectArraySet<>(new String[]{
                     ItemRegistry.DIRT.name(),
                     ItemRegistry.COBBLESTONE.name(),
@@ -2526,6 +2534,8 @@ public final class Config {
                     ItemRegistry.OAK_PLANKS.name()
                 });
                 public final Set<String> allowBreakAnyway = new ObjectArraySet<>();
+                public final Set<String> blocksToDisallowBreaking = new ObjectArraySet<>();
+                public final Set<String> blocksToAvoid = new ObjectArraySet<>();
             }
 
             public static class SessionTimeLimit {
@@ -2538,7 +2548,6 @@ public final class Config {
 
             public static class Click {
                 public @Nullable Integer priority = null;
-                public boolean enabled = true;
                 public boolean holdLeftClick = false;
                 public boolean holdRightClick = false;
                 public boolean hasRotation = false;
@@ -2805,10 +2814,9 @@ public final class Config {
                 public boolean targetHostileMobs = true;
                 public boolean targetNeutralMobs = false;
                 public boolean targetCustom = false;
+                public boolean ignoreNamedMobs = false;
                 public boolean onlyNeutralAggressive = false;
-                public boolean onlyHostileAggressive = false;
                 public boolean switchWeapon = true;
-                public boolean targetArmorStands = false; // soft deprecated
                 public int attackDelayTicks = 10;
                 // When enabled, adjusts attackDelayTicks by current server TPS
                 // so attack rate stays consistent.
@@ -2871,10 +2879,15 @@ public final class Config {
             public static final class AutoOmen {
                 public @Nullable Integer priority = null;
                 public boolean enabled = false;
-                public boolean whileRaidActive = false;
-                public boolean whileOmenActive = false;
-                public int raidCooldownMs = 1000;
-                public int omenCooldownMs = 1000;
+                public boolean consumeFullOmenStack = true;
+                public Mode mode = Mode.EFFECT_AND_RAID_INACTIVE;
+                public int constantTicks = 2000;
+
+                public enum Mode {
+                    EFFECT_AND_RAID_INACTIVE,
+                    EFFECT_INACTIVE,
+                    CONSTANT
+                }
             }
 
             public static final class Stalk {
@@ -2907,7 +2920,7 @@ public final class Config {
                     public boolean rotate = true;
                     public long rotateDelayTicks = 300L;
                     public boolean jump = false;
-                    public boolean jumpOnlyInWater = true;
+                    public boolean jumpOnlyInLiquid = true;
                     public long jumpDelayTicks = 1L;
                     public boolean sneak = false;
                     public long sneakDelayTicks = 200L;
@@ -2937,6 +2950,7 @@ public final class Config {
                 public enum AutoRecordMode {
                     NONE("off"),
                     PROXY_CONNECTED("proxyConnected"),
+                    ONLINE("online"),
                     PLAYER_CONNECTED("playerConnected"),
                     HEALTH("health");
                     private final String name;
@@ -3076,7 +3090,7 @@ public final class Config {
         }
 
         public static final class Server {
-            public String address = "connect.2b2t.org";
+            public String address = "2b2t.org";
             public int port = 25565;
         }
 
@@ -3122,14 +3136,17 @@ public final class Config {
         public boolean inventoryRequestServerSyncOnAction = false;
         public boolean chainBreakSpeed2b2tFix = true;
         public boolean entityPushing = true;
+        public boolean botAutoExitBed = true;
+        public boolean pistonPushSim = true;
+        public double pistonPushSimMaxDistanceFromPlayer = 15;
+        public boolean botUseItemRequiresRightClickHold = true;
 
         public static final class PacketLog {
             public boolean enabled = false;
             public boolean logLevelDebug = true;
             public PacketLogConfig clientPacketLog = new PacketLogConfig();
             public PacketLogConfig serverPacketLog = new PacketLogConfig();
-            // todo: could be more flexible, but this can cover the most basic use cases
-            public String packetFilter = "";
+            public ArrayList<String> packetFilterList = new ArrayList<>();
 
             public static final class PacketLogConfig {
                 public boolean received = false;
@@ -3185,6 +3202,15 @@ public final class Config {
         public boolean updateServerIcon = true;
         public boolean preferLoginAsController = true;
         public final ChatSigning chatSigning = new ChatSigning();
+        public final LoginTimeout loginTimeout = new LoginTimeout();
+        public boolean strictLoginPacketSequence = true;
+
+        public static class LoginTimeout {
+            public boolean enabled = true;
+            public int loginTimeoutTicks = 600;
+            public int statusTimeoutTicks = 100;
+            public int handshakeTimeoutTicks = 40;
+        }
 
         public static final class ChatSigning {
             public ChatSigningMode mode = ChatSigningMode.DISGUISED;
@@ -3212,9 +3238,12 @@ public final class Config {
             public boolean allowSpectator = true;
             public String spectatorEntity = "cat";
             public boolean spectatorPublicChatEnabled = true;
+            public boolean chatSendsPrivateMessage = true;
             public boolean fullCommandsEnabled = true;
             public boolean fullCommandsAcceptSlashCommands = true;
             public boolean fullCommandsRequireRegularWhitelist = true;
+            public boolean fullCommandsServerCommands = true;
+            public boolean fullCommandsPrioritizeServerCommands = true;
             public boolean playerCamOnJoin = false;
             public boolean whitelistEnabled = true;
             public ArrayList<PlayerEntry> whitelist = new ArrayList<>();
@@ -3313,7 +3342,6 @@ public final class Config {
     public static final class InteractiveTerminal {
         public boolean enable = true;
         public boolean logToDiscord = true;
-        public boolean allowDumbTerminal = true;
         public boolean alwaysOnCompletions = true;
     }
 
@@ -3321,6 +3349,7 @@ public final class Config {
         public boolean enable = true;
         public boolean slashCommands = true;
         public boolean slashCommandsReplacesServerCommands = false;
+        public boolean prioritizeServerCommands = true;
         public boolean suggestions = true;
         public String prefix = "!";
         public boolean logToDiscord = true;
@@ -3335,6 +3364,7 @@ public final class Config {
         public String notificationMentionRoleId = "";
         public String prefix = ".";
         public boolean ignoreOtherBots = true;
+        public boolean ignoreWebhooks = true;
         public boolean reportCoords = true;
         public boolean mentionRoleOnConnect = false;
         public boolean mentionRoleOnPlayerOnline = false;
@@ -3357,6 +3387,7 @@ public final class Config {
         public boolean manageDescription = true;
         public boolean managePresence = true;
         public boolean showNonWhitelistLoginIP = true;
+        public int maxQueuedRequestsPerBucket = 100;
         public boolean isUpdating = false; // internal use for update command state persistence
         public final ChatRelay chatRelay = new ChatRelay();
         public final MembersChannel membersChannel = new MembersChannel();

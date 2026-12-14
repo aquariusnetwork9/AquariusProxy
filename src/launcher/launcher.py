@@ -1,20 +1,25 @@
-import os
 import platform
+import shlex
 import subprocess
 import time
 from collections import deque
+from pathlib import Path
 
 import launch_platform
-from jdk_install import get_java_executable, get_java_version_from_subprocess
+from jdk_install import get_java_instance
+from launcher_paths import APP_ROOT, LAUNCH_DIR
 from log import info, warn, critical_error, critical_exception
 
 default_java_xmx = 300
 
 default_java_args = """\
--XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:+PerfDisableSharedMem"""
+-XX:+IgnoreUnrecognizedVMOptions -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -Xms32m -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20 -XX:G1PeriodicGCInterval=30000 -XX:TrimNativeHeapInterval=30000 -XX:+PerfDisableSharedMem -XX:-UseBASE64Intrinsics"""
 
 java24_addnl_args = """\
 -XX:+UseCompactObjectHeaders --sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"""
+
+java26_addnl_args = """\
+--enable-final-field-mutation=ALL-UNNAMED"""
 
 default_linux_xmx = 225
 
@@ -26,14 +31,17 @@ launch_history = deque()
 
 
 def git_build():
-    if platform.system() == "Windows":
-        os.system(".\\gradlew build --no-daemon")
-    else:
-        os.system("./gradlew build --no-daemon")
+    wrapper = APP_ROOT / ("gradlew.bat" if platform.system() == "Windows" else "gradlew")
+    command = f"{_quote_path(wrapper)} build --no-daemon"
+    info(f"> {command}")
+    try:
+        subprocess.run(command, shell=True, cwd=APP_ROOT, check=True)
+    except subprocess.CalledProcessError as e:
+        critical_exception("Error building application")
 
 
 def launch_linux(config):
-    if not os.path.isfile(config.launch_dir + "AquariusProxy"):
+    if not (LAUNCH_DIR / "AquariusProxy").is_file():
         critical_error("AquariusProxy executable not found")
     if config.custom_jvm_args is not None and config.custom_jvm_args != "":
         jvm_args = config.custom_jvm_args
@@ -44,12 +52,12 @@ def launch_linux(config):
         jvm_args = default_linux_args
     if "-Xmx" not in jvm_args:
         jvm_args += f" -Xmx{default_linux_xmx}M"
-    run_script = f"./{config.launch_dir}AquariusProxy {jvm_args}"
-    info(f"> {run_script}")
+    command = f"{_quote_path(LAUNCH_DIR / 'AquariusProxy')} {jvm_args}"
+    info(f"> {command}")
     _record_launch()
     before = time.time()
     try:
-        subprocess.run(run_script, shell=True, check=True)
+        subprocess.run(command, shell=True, cwd=APP_ROOT, check=True)
     except subprocess.CalledProcessError as e:
         if e.returncode == 69:
             critical_error("Shutdown requested by user.")
@@ -64,36 +72,37 @@ def launch_linux(config):
 
 
 def launch_java(config):
-    java_executable = get_java_executable(launch_platform.min_java_version(config))
-    info(f"Using Java installation: {java_executable}")
-    java_version = int(get_java_version_from_subprocess(java_executable))
-    if platform.system() == "Windows":
-        java_executable = '"' + java_executable.replace("/", "\\") + '"'
-    if not os.path.isfile(config.launch_dir + "AquariusProxy.jar"):
+    java_instance = get_java_instance(launch_platform.min_java_version(config))
+    if java_instance is None or java_instance.path is None or java_instance.version is None:
+        critical_error("Java not found")
+    java_executable = java_instance.path
+    info(f"Using Java installation: {java_instance}")
+    java_version = int(java_instance.version.major)
+    if not (LAUNCH_DIR / "AquariusProxy.jar").is_file():
         critical_error("AquariusProxy.jar not found")
     if config.custom_jvm_args is not None and config.custom_jvm_args != "":
         jvm_args = config.custom_jvm_args
         # if jvm args only contain -Xmx<int><unit>, add default args
         if jvm_args.startswith("-Xmx") and len(jvm_args.split(" ")) == 1:
             jvm_args += " " + default_java_args
-            if java_version == 24 or java_version == 25:
+            if java_version in (24, 25, 26, 27):
                 jvm_args += " " + java24_addnl_args
+            if java_version in (26, 27):
+                jvm_args += " " + java26_addnl_args
     else:
         jvm_args = default_java_args
-        if java_version == 24 or java_version == 25:
+        if java_version in (24, 25, 26, 27):
             jvm_args += " " + java24_addnl_args
+        if java_version in (26, 27):
+            jvm_args += " " + java26_addnl_args
     if "-Xmx" not in jvm_args:
         jvm_args += f" -Xmx{default_java_xmx}M"
-    if platform.system() == "Windows":
-        jar_command = "-jar " + config.launch_dir.replace("/", "\\") + "AquariusProxy.jar"
-    else:
-        jar_command = "-jar " + config.launch_dir + "AquariusProxy.jar"
-    run_script = f"{java_executable} {jvm_args} {jar_command}"
-    info(f"> {run_script}")
+    command = f"{_quote_path(java_executable)} {jvm_args} -jar {_quote_path(LAUNCH_DIR / 'AquariusProxy.jar')}"
+    info(f"> {command}")
     _record_launch()
     before = time.time()
     try:
-        subprocess.run(run_script, shell=True, check=True)
+        subprocess.run(command, shell=True, cwd=APP_ROOT, check=True)
     except subprocess.CalledProcessError as e:
         if e.returncode == 69:
             critical_error("Shutdown requested by user.")
@@ -117,18 +126,14 @@ def launch_git(config):
         jvm_args = default_java_args
     if "-Xmx" not in jvm_args:
         jvm_args += f" -Xmx{default_java_xmx}M"
-    if platform.system() == "Windows":
-        toolchain_command = ".\\build\\java_toolchain.bat"
-        jar_command = "-jar build\\libs\\AquariusProxy.jar"
-    else:
-        toolchain_command = "./build/java_toolchain"
-        jar_command = "-jar build/libs/AquariusProxy.jar"
-    run_script = f"{toolchain_command} {jvm_args} {jar_command}"
-    info(f"> {run_script}")
+    toolchain = APP_ROOT / "build" / ("java_toolchain.bat" if platform.system() == "Windows" else "java_toolchain")
+    jar = APP_ROOT / "build" / "libs" / "AquariusProxy.jar"
+    command = f"{_quote_path(toolchain)} {jvm_args} -jar {_quote_path(jar)}"
+    info(f"> {command}")
     _record_launch()
     before = time.time()
     try:
-        subprocess.run(run_script, shell=True, check=True)
+        subprocess.run(command, shell=True, cwd=APP_ROOT, check=True)
     except subprocess.CalledProcessError as e:
         if e.returncode == 69:
             critical_error("Shutdown requested by user.")
@@ -170,3 +175,10 @@ def check_bootloop():
     count = _launch_count_in_window()
     if count > bootloop_threshold:
         critical_error(f"Possible bootloop detected {count} launches within {bootloop_window} seconds. ")
+
+
+def _quote_path(path: Path) -> str:
+    """Quote a native filesystem path without changing the JVM argument string."""
+    if platform.system() == "Windows":
+        return f'"{path}"'
+    return shlex.quote(str(path))

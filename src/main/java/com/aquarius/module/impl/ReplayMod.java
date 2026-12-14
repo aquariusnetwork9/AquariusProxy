@@ -1,14 +1,17 @@
 package com.aquarius.module.impl;
 
 import com.github.rfresh2.EventConsumer;
+import com.aquarius.discord.Embed;
 import com.aquarius.event.client.ClientConnectEvent;
 import com.aquarius.event.client.ClientDisconnectEvent;
+import com.aquarius.event.client.ClientOnlineEvent;
 import com.aquarius.event.client.ClientTickEvent;
 import com.aquarius.event.module.PlayerHealthChangedEvent;
 import com.aquarius.event.module.ReplayStartedEvent;
 import com.aquarius.event.module.ReplayStoppedEvent;
 import com.aquarius.event.player.PlayerConnectedEvent;
 import com.aquarius.event.player.PlayerDisconnectedEvent;
+import com.aquarius.event.queue.QueueStartEvent;
 import com.aquarius.feature.replay.ReplayModPacketHandlerCodec;
 import com.aquarius.feature.replay.ReplayRecording;
 import com.aquarius.module.api.Module;
@@ -35,6 +38,7 @@ public class ReplayMod extends Module {
     private ReplayRecording replayRecording = new ReplayRecording(replayDirectory);
     private final ReplayModPersistentEventListener persistentEventListener = new ReplayModPersistentEventListener(this);
     private @Nullable ScheduledFuture<?> delayedRecordingStopFuture;
+    private final long minFreeSpaceBytes = 10L * 1024L * 1024L;
 
     public ReplayMod() {
         super();
@@ -46,6 +50,7 @@ public class ReplayMod extends Module {
         return List.of(
             of(ClientDisconnectEvent.class, this::onDisconnectEvent),
             of(ClientTickEvent.class, this::onClientTick),
+            of(QueueStartEvent.class, this::handleQueueStart),
             of(PlayerDisconnectedEvent.class, this::handleProxyClientDisconnectedEvent)
         );
     }
@@ -104,6 +109,15 @@ public class ReplayMod extends Module {
         if (!replayRecording.ready()) return;
         var startT = replayRecording.getStartT();
         if (startT == 0L) return;
+        if (replayDirectory.toFile().getUsableSpace() < minFreeSpaceBytes) {
+            discordNotification(Embed.builder()
+                .title("Error")
+                .description("Not enough disk space remaining to continue replay recording")
+                .errorColor()
+            );
+            disable();
+            return;
+        }
         if (CONFIG.client.extra.replayMod.maxRecordingTimeMins <= 0) return;
         if (System.currentTimeMillis() - ((long) CONFIG.client.extra.replayMod.maxRecordingTimeMins * 60 * 1000) > startT) {
             info("Stopping recording due to max recording time");
@@ -139,6 +153,16 @@ public class ReplayMod extends Module {
     @Locked
     private void startRecording() {
         cancelDelayedRecordingStop();
+        replayDirectory.toFile().mkdirs();
+        if (replayDirectory.toFile().exists() && replayDirectory.toFile().getUsableSpace() < minFreeSpaceBytes) {
+            discordNotification(Embed.builder()
+                .title("Error")
+                .description("Not enough disk space remaining to start replay recording")
+                .errorColor()
+            );
+            disable();
+            return;
+        }
         info("Starting recording");
         this.replayRecording = new ReplayRecording(replayDirectory);
         try {
@@ -160,7 +184,7 @@ public class ReplayMod extends Module {
             error("Failed to save recording", e);
         }
         var file = replayRecording.getReplayFile();
-        if (file.exists()) {
+        if (file != null && file.exists()) {
             info("Recording saved to {}", file.getPath());
             EVENT_BUS.postAsync(new ReplayStoppedEvent(replayRecording.getReplayFile()));
         } else {
@@ -171,12 +195,17 @@ public class ReplayMod extends Module {
     }
 
     public void handleProxyClientDisconnectedEvent(final PlayerDisconnectedEvent event) {
-        if (CONFIG.client.extra.replayMod.autoRecordMode == AutoRecordMode.PLAYER_CONNECTED) {
-            info("Stopping recording due to player disconnect");
-            disable();
-        }
+        if (CONFIG.client.extra.replayMod.autoRecordMode != AutoRecordMode.PLAYER_CONNECTED) return;
+        info("Stopping recording due to player disconnect");
+        disable();
     }
 
+    private void handleQueueStart(QueueStartEvent event) {
+        if (CONFIG.client.extra.replayMod.autoRecordMode != AutoRecordMode.ONLINE) return;
+        if (!event.wasOnline()) return;
+        info("Stopping recording because we got kicked to queue");
+        disable();
+    }
     /**
      * Event listeners even when the module is disabled
      */
@@ -192,37 +221,42 @@ public class ReplayMod extends Module {
                 this,
                 of(PlayerConnectedEvent.class, this::handleProxyClientConnectedEvent),
                 of(ClientConnectEvent.class, this::handleConnectEvent),
+                of(ClientOnlineEvent.class, this::handleOnlineEvent),
                 of(PlayerHealthChangedEvent.class, this::handleHealthChangeEvent)
             );
         }
 
-        public void handleProxyClientConnectedEvent(final PlayerConnectedEvent event) {
+        private void handleOnlineEvent(ClientOnlineEvent event) {
+            if (CONFIG.client.extra.replayMod.autoRecordMode != AutoRecordMode.ONLINE) return;
             if (instance.isEnabled()) return;
-            if (CONFIG.client.extra.replayMod.autoRecordMode == AutoRecordMode.PLAYER_CONNECTED) {
-                instance.info("Starting recording because player connected");
-                instance.enable();
-            }
+            instance.info("Starting recording because proxy online");
+            instance.enable();
+        }
+
+        public void handleProxyClientConnectedEvent(final PlayerConnectedEvent event) {
+            if (CONFIG.client.extra.replayMod.autoRecordMode != AutoRecordMode.PLAYER_CONNECTED) return;
+            if (instance.isEnabled()) return;
+            instance.info("Starting recording because player connected");
+            instance.enable();
         }
 
         public void handleConnectEvent(ClientConnectEvent event) {
+            if (CONFIG.client.extra.replayMod.autoRecordMode != AutoRecordMode.PROXY_CONNECTED) return;
             if (instance.isEnabled()) return;
-            if (CONFIG.client.extra.replayMod.autoRecordMode == AutoRecordMode.PROXY_CONNECTED) {
-                instance.info("Starting recording because proxy connected");
-                instance.enable();
-            }
+            instance.info("Starting recording because proxy connected");
+            instance.enable();
         }
 
         public void handleHealthChangeEvent(PlayerHealthChangedEvent event) {
+            if (CONFIG.client.extra.replayMod.autoRecordMode != AutoRecordMode.HEALTH) return;
             if (instance.isEnabled()) return;
-            if (CONFIG.client.extra.replayMod.autoRecordMode == AutoRecordMode.HEALTH
-                && event.newHealth() <= CONFIG.client.extra.replayMod.replayRecordingHealthThreshold) {
-                instance.info("Starting recording because health is below {}", CONFIG.client.extra.replayMod.replayRecordingHealthThreshold);
-                instance.enable();
-                instance.startDelayedRecordingStop(
-                    30,
-                    () -> CACHE.getPlayerCache().getThePlayer().getHealth() > CONFIG.client.extra.replayMod.replayRecordingHealthThreshold
-                );
-            }
+            if (event.newHealth() > CONFIG.client.extra.replayMod.replayRecordingHealthThreshold) return;
+            instance.info("Starting recording because health is below {}", CONFIG.client.extra.replayMod.replayRecordingHealthThreshold);
+            instance.enable();
+            instance.startDelayedRecordingStop(
+                30,
+                () -> CACHE.getPlayerCache().getThePlayer().getHealth() > CONFIG.client.extra.replayMod.replayRecordingHealthThreshold
+            );
         }
     }
 }

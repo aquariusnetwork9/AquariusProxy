@@ -12,7 +12,6 @@ import org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerType;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.MoveToHotbarAction;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundContainerClickPacket;
-import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.inventory.ServerboundSetCreativeModeSlotPacket;
 import org.jspecify.annotations.Nullable;
 
 import static com.aquarius.Globals.CACHE_LOG;
@@ -108,7 +107,18 @@ public class InventoryCache {
 
     public void openContainer(final int containerId, final ContainerType type, final Component title) {
         if (containerId == 0) return;
-        containers.put(containerId, new Container(containerId, type, title));
+        var container = new Container(containerId, type, title);
+        containers.put(containerId, container);
+        var typeInfo = ContainerTypeInfoRegistry.REGISTRY.get(type);
+        if (typeInfo != null && typeInfo.topSlots() + 36 == typeInfo.totalSlots()) {
+            var playerInventory = getPlayerInventory();
+            var playerIndexOffset = 9;
+            var containerIndexOffset = typeInfo.topSlots();
+            for (int i = 0; i < 36; i++) {
+                var playerStack = playerInventory.getItemStack(playerIndexOffset + i);
+                container.setItemStack(containerIndexOffset + i, playerStack);
+            }
+        }
         setOpenContainerId(containerId);
         activeContainerId = containerId;
         if (!Proxy.getInstance().hasActivePlayer()) CACHE_LOG.info("Container {} opened: {}", containerId, type);
@@ -133,11 +143,6 @@ public class InventoryCache {
         packet.getChangedSlots().forEach(container::setItemStack);
         lastContainerClick = System.currentTimeMillis();
         activeContainerId = packet.getContainerId();
-    }
-
-    public void handleSetCreativeModeSlot(ServerboundSetCreativeModeSlotPacket packet) {
-        Container playerInventory = getPlayerInventory();
-        playerInventory.setItemStack(packet.getSlot(), packet.getClickedItem());
     }
 
     public synchronized void reset() {

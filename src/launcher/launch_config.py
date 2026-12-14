@@ -1,22 +1,14 @@
 import json
-import os
 import re
 from typing import Optional
 
+from launcher_paths import LAUNCH_CONFIG_FILE
 from log import info, error, critical_error
-
-
-def version_looks_valid(ver: str) -> bool:
-    return re.match(r"[0-9]+\.[0-9]+\.[0-9]+", ver) or (len(ver) == 8 and re.match(r"[0-9a-f]+", ver))
-
-
-def valid_release_channel(channel: str) -> bool:
-    return channel.startswith("git") or channel.startswith("java") or channel.startswith("linux")
 
 
 def read_launch_config_file() -> Optional[dict]:
     try:
-        with open("launch_config.json") as f:
+        with LAUNCH_CONFIG_FILE.open() as f:
             data = json.load(f)
             return data
     except FileNotFoundError:
@@ -26,6 +18,13 @@ def read_launch_config_file() -> Optional[dict]:
         error("launch_config.json is invalid")
         return None
 
+def _version_looks_valid(ver: str) -> bool:
+    contains_semver = re.match(r"[0-9]+\.[0-9]+\.[0-9]+", ver) is not None
+    matches_git_ver_fmt = re.match(r"[0-9a-f]{8}", ver) is not None
+    return contains_semver or matches_git_ver_fmt
+
+def _valid_release_channel(channel: str) -> bool:
+    return channel.startswith("git") or channel.startswith("java") or channel.startswith("linux")
 
 class LaunchConfig:
 
@@ -38,9 +37,8 @@ class LaunchConfig:
         self.repo_owner = "aquariusnetwork9"
         self.repo_name = "AquariusProxy"
         self.custom_jvm_args = None
-        self.launch_dir = "launcher/"
 
-    def load_launch_config_data(self, data):
+    def load_launch_config_data(self, data: dict):
         if data is None:
             critical_error("No data to read from launch_config.json")
         self.auto_update = data.get("auto_update", self.auto_update)
@@ -50,7 +48,7 @@ class LaunchConfig:
         self.local_version = data.get("local_version", self.local_version)
         self.repo_owner = data.get("repo_owner", self.repo_owner)
         self.repo_name = data.get("repo_name", self.repo_name)
-        self.custom_jvm_args = data.get("custom_jvm_args", self.custom_jvm_args)
+        self.custom_jvm_args = data.get("custom_jvm_args", None)
         if self.custom_jvm_args is not None and self.custom_jvm_args != "":
             info(f"Using custom JVM args: {self.custom_jvm_args}")
 
@@ -66,19 +64,19 @@ class LaunchConfig:
         }
         if (self.custom_jvm_args is not None) and (self.custom_jvm_args != ""):
             output["custom_jvm_args"] = self.custom_jvm_args
-        with open("launch_config.json.tmp", "w") as f:
+        with LAUNCH_CONFIG_FILE.with_suffix(".json.tmp").open("w") as f:
             f.write(json.dumps(output, indent=2))
-        os.replace("launch_config.json.tmp", "launch_config.json")
+        LAUNCH_CONFIG_FILE.with_suffix(".json.tmp").replace(LAUNCH_CONFIG_FILE)
 
     def create_default_launch_config(self):
         info("Creating default launch_config.json")
         self.write_launch_config()
 
     def validate_launch_config(self):
-        if not valid_release_channel(self.release_channel):
+        if not _valid_release_channel(self.release_channel):
             error(f"Invalid release channel: {self.release_channel}")
             return False
-        if not version_looks_valid(self.version):
+        if not _version_looks_valid(self.version):
             error(f"Invalid version string: {self.version}")
             return False
         if self.repo_name == "":

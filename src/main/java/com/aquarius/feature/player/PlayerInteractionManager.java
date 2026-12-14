@@ -63,20 +63,23 @@ public class PlayerInteractionManager {
         MinecraftPacket predict(int sequence);
     }
 
-    void startPrediction(PredictiveAction action) {
+    boolean startPrediction(PredictiveAction action) {
         try (var predictionHandler = CACHE.getChunkCache().getBlockStatePredictionHandler().startPredicting()) {
             int i = predictionHandler.currentSequence();
             var packet = action.predict(i);
             if (packet != null) {
                 Proxy.getInstance().getClient().send(packet);
+            } else {
+                predictionHandler.abortPrediction();
             }
+            return packet != null;
         }
     }
 
     protected boolean startDestroyBlock(final int x, final int y, final int z, Direction face) {
         if (CACHE.getPlayerCache().getGameMode() == GameMode.CREATIVE) {
             BOT.debug("[{}] [{}, {}, {}] StartDestroyBlock START: Creative break", System.currentTimeMillis(), x, y, z);
-            startPrediction(seqId -> {
+            var res = startPrediction(seqId -> {
                 destroyBlock(x, y, z);
                 return new ServerboundPlayerActionPacket(
                     PlayerAction.START_DESTROY_BLOCK,
@@ -86,6 +89,7 @@ public class PlayerInteractionManager {
                 );
             });
             this.destroyDelay = destroyDelayInterval;
+            return res;
         } else if (!this.isDestroying || !this.sameDestroyTarget(x, y, z)) {
             if (this.isDestroying) {
                 BOT.debug("[{}] [{}, {}, {}] StartDestroyBlock CANCEL: Changed destroy target", System.currentTimeMillis(), x, y, z);
@@ -100,7 +104,7 @@ public class PlayerInteractionManager {
                 SpectatorSync.sendBlockBreakProgress(x, y, z, BlockBreakStage.RESET);
             }
 
-            startPrediction(seqId -> {
+            var res = startPrediction(seqId -> {
                 Block block = World.getBlock(x, y, z);
                 if (!block.isAir() && blockBreakSpeed(block) >= 1.0) {
                     destroyBlock(x, y, z);
@@ -130,9 +134,9 @@ public class PlayerInteractionManager {
             if (isDestroying) {
                 SpectatorSync.sendBlockBreakProgress(x, y, z, getDestroyStageMcpl());
             }
+            return res;
         }
-
-        return true;
+        return false;
     }
 
     protected void stopDestroyBlock() {
@@ -154,11 +158,11 @@ public class PlayerInteractionManager {
     protected boolean continueDestroyBlock(final int x, final int y, final int z, Direction directionFacing) {
         if (this.destroyDelay > 0) {
             --this.destroyDelay;
-            return true;
+            return false;
         } else if (CACHE.getPlayerCache().getGameMode() == GameMode.CREATIVE) {
             this.destroyDelay = destroyDelayInterval;
             BOT.debug("[{}] [{}, {}, {}] ContinueDestroyBlock START: Creative Break", System.currentTimeMillis(), x, y, z);
-            startPrediction(seqId -> {
+            return startPrediction(seqId -> {
                 destroyBlock(x, y, z);
                 return new ServerboundPlayerActionPacket(
                     PlayerAction.START_DESTROY_BLOCK,
@@ -167,7 +171,6 @@ public class PlayerInteractionManager {
                     seqId
                 );
             });
-            return true;
         } else if (this.sameDestroyTarget(x, y, z)) {
             Block block = World.getBlock(x, y, z);
             if (block.isAir()) {
@@ -320,7 +323,7 @@ public class PlayerInteractionManager {
         speed *= BOT.getAttributeValue(AttributeType.Builtin.BLOCK_BREAK_SPEED, 1.0f);
 
         boolean isEyeInWater = World.isWater(
-            World.getBlock(
+            World.getBlockStateId(
                 MathHelper.floorI(BOT.getX()),
                 MathHelper.floorI(BOT.getEyeY()),
                 MathHelper.floorI(BOT.getZ())));
@@ -557,6 +560,14 @@ public class PlayerInteractionManager {
 
     // todo: is this allowed if we are not holding a usable item? or any item at all?
     protected InteractionResult useItem(Hand hand) {
+        if (CACHE.getPlayerCache().getGameMode() == GameMode.SPECTATOR) {
+            return InteractionResult.PASS;
+        }
+        // todo: must check item use cooldown state (not tracked yet)
+//        if (player.getCooldowns().isOnCooldown(itemstack)) {
+//
+//        }
+        var result = useItem0(hand);
         startPrediction(seqId -> {
             return new ServerboundUseItemPacket(
                 hand,
@@ -565,7 +576,57 @@ public class PlayerInteractionManager {
                 BOT.getPitch()
             );
         });
-        return InteractionResult.PASS;
+        return result;
+    }
+
+    // InteractionResult.CONSUME -> multi-tick use item
+    // InteractionResult.PASS -> single-tick use item or item is not consumable
+    // InteractionResult.FAIL -> fail to use multi-tick item
+    private InteractionResult useItem0(Hand hand) {
+        var itemStack = CACHE.getPlayerCache().getEquipment(hand);
+        var itemData = ItemRegistry.REGISTRY.get(itemStack.getId());
+        if (itemData == null) return InteractionResult.PASS;
+        var itemWithDefaultComponents = itemStack.withAddedComponents(itemData.components());
+        var consumableComponent = itemWithDefaultComponents.getDataComponentsOrEmpty().get(DataComponentTypes.CONSUMABLE);
+        if (consumableComponent != null) {
+            var foodComponent = itemWithDefaultComponents.getDataComponentsOrEmpty().get(DataComponentTypes.FOOD);
+            if (foodComponent != null) {
+                var canEat = foodComponent.isCanAlwaysEat() || CACHE.getPlayerCache().getThePlayer().getFood() < 20;
+                if (!canEat) {
+                    return InteractionResult.FAIL;
+                }
+            }
+            var consumeTicks = (int) (consumableComponent.consumeSeconds() * 20.0f);
+            if (consumeTicks > 0) {
+                return InteractionResult.CONSUME;
+            } else {
+                // todo: verify this doesn't cause desync
+                //  idk what consumables would even be in this state
+//                if (itemStack.getAmount() == 1) {
+//                    var playerCache = CACHE.getPlayerCache();
+//                    var invCache = playerCache.getPlayerInventory();
+//                    invCache.set(playerCache.getHeldItemSlot() + 36, Container.EMPTY_STACK);
+//                } else {
+//                    itemStack.setAmount(itemStack.getAmount() - 1);
+//                }
+                // todo: vanilla passes item instance in the InteractionResult back up the call stack
+                return InteractionResult.SUCCESS;
+            }
+        } else {
+            if (itemData == ItemRegistry.BOW
+                || itemData == ItemRegistry.CROSSBOW
+                || itemData == ItemRegistry.SHIELD
+                || itemData == ItemRegistry.TRIDENT
+                || itemData == ItemRegistry.SPYGLASS
+                || itemData == ItemRegistry.GOAT_HORN
+                || itemData == ItemRegistry.BRUSH
+            ) {
+                // todo: some of these items have more specific conditions to begin consuming
+                //  for example, bows require an available arrow in inventory
+                return InteractionResult.CONSUME;
+            }
+            return InteractionResult.PASS;
+        }
     }
 
     protected void attackEntity(final EntityRaycastResult entity) {
@@ -574,6 +635,7 @@ public class PlayerInteractionManager {
     }
 
     protected void releaseUsingItem() {
+        BOT.debug("[{}] Release Use Item");
         Proxy.getInstance().getClient().sendAsync(new ServerboundPlayerActionPacket(
             PlayerAction.RELEASE_USE_ITEM,
             0, 0, 0,

@@ -7,11 +7,13 @@ import com.aquarius.command.api.CommandContext;
 import com.aquarius.command.api.CommandUsage;
 import com.aquarius.discord.Embed;
 import com.aquarius.module.impl.AutoOmen;
+import com.aquarius.util.config.Config.Client.Extra.AutoOmen.Mode;
 
 import static com.mojang.brigadier.arguments.IntegerArgumentType.getInteger;
-import static com.mojang.brigadier.arguments.IntegerArgumentType.integer;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
+import static com.aquarius.command.brigadier.CustomStringArgumentType.getString;
+import static com.aquarius.command.brigadier.TimeArgument.time;
 import static com.aquarius.command.brigadier.ToggleArgumentType.getToggle;
 import static com.aquarius.command.brigadier.ToggleArgumentType.toggle;
 
@@ -25,11 +27,19 @@ public class AutoOmenCommand extends Command {
                 Automatically drinks Bad Omen potions in the inventory.
 
                 Useful for raid farms on MC 1.21+ servers.
+
+                Modes:
+                * `effectAndRaid`: drink potion when no omen effect or raid is active
+                * `effect`: drink potion when no omen effect is active
+                * `constant`: drink potion at a constant interval. By default the delay matches the omen effect length: 100 seconds (2000 ticks)
+
+                if `consumeFullOmenStack` is disabled, a single omen potion will be left per stack. Stacks are not combined.
                 """)
             .usageLines(
                 "on/off",
-                "whileRaidActive on/off",
-                "whileOmenActive on/off"
+                "mode <effectAndRaid/effect/constant>",
+                "consumeFullOmenStack on/off",
+                "constantMode delay <ticks>"
             )
             .build();
     }
@@ -43,34 +53,47 @@ public class AutoOmenCommand extends Command {
                     .title("AutoOmen " + toggleStrCaps(CONFIG.client.extra.autoOmen.enabled));
                 MODULE.get(AutoOmen.class).syncEnabledFromConfig();
             }))
-            .then(literal("whileRaidActive").then(argument("toggle", toggle()).executes(c -> {
-                CONFIG.client.extra.autoOmen.whileRaidActive = getToggle(c, "toggle");
+            .then(literal("mode").then(argument("mode", enumStrings("effectAndRaid", "effect", "constant")).executes(c -> {
+                CONFIG.client.extra.autoOmen.mode = strToMode(getString(c, "mode"));
                 c.getSource().getEmbed()
-                    .title("AutoOmen While Raid Active " + toggleStrCaps(CONFIG.client.extra.autoOmen.whileRaidActive));
+                    .title("Mode Set");
             })))
-            .then(literal("whileOmenActive").then(argument("toggle", toggle()).executes(c -> {;
-                CONFIG.client.extra.autoOmen.whileOmenActive = getToggle(c, "toggle");
+            .then(literal("consumeFullOmenStack").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.autoOmen.consumeFullOmenStack = getToggle(c, "toggle");
                 c.getSource().getEmbed()
-                    .title("AutoOmen While Omen Active " + toggleStrCaps(CONFIG.client.extra.autoOmen.whileOmenActive));
+                    .title("Consume Full Omen Stack " + toggleStrCaps(CONFIG.client.extra.autoOmen.consumeFullOmenStack));
             })))
-            .then(literal("raidCooldown").then(argument("ms", integer(1)).executes(c -> {
-                CONFIG.client.extra.autoOmen.raidCooldownMs = getInteger(c, "ms");
+            .then(literal("constantMode").then(literal("delay").then(argument("delay", time(1)).executes(c -> {
+                CONFIG.client.extra.autoOmen.constantTicks = getInteger(c, "delay");
                 c.getSource().getEmbed()
-                    .title("Raid Cooldown Set");
-            })))
-            .then(literal("omenCooldown").then(argument("ms", integer(1)).executes(c -> {
-                CONFIG.client.extra.autoOmen.omenCooldownMs = getInteger(c, "ms");
-                c.getSource().getEmbed()
-                    .title("Omen Cooldown Set");
-            })));
+                    .title("Constant Mode Delay Set");
+            }))));
     }
 
     @Override
     public void defaultEmbed(Embed embed) {
         embed
             .addField("AutoOmen", toggleStr(CONFIG.client.extra.autoOmen.enabled))
-            .addField("While Raid Active", toggleStr(CONFIG.client.extra.autoOmen.whileRaidActive))
-            .addField("While Omen Active", toggleStr(CONFIG.client.extra.autoOmen.whileOmenActive))
+            .addField("Mode", modeStr(CONFIG.client.extra.autoOmen.mode))
+            .addField("Consume Full Omen Stack", toggleStr(CONFIG.client.extra.autoOmen.consumeFullOmenStack))
+            .addField("Constant Mode Delay", CONFIG.client.extra.autoOmen.constantTicks + " ticks")
             .primaryColor();
+    }
+
+    private String modeStr(Mode mode) {
+        return switch (mode) {
+            case EFFECT_AND_RAID_INACTIVE -> "effectAndRaid";
+            case EFFECT_INACTIVE -> "effect";
+            case CONSTANT -> "constant";
+        };
+    }
+
+    private Mode strToMode(String mode) {
+        return switch (mode) {
+            case "effectAndRaid" -> Mode.EFFECT_AND_RAID_INACTIVE;
+            case "effect" -> Mode.EFFECT_INACTIVE;
+            case "constant" -> Mode.CONSTANT;
+            default -> throw new IllegalArgumentException("unknown mode");
+        };
     }
 }

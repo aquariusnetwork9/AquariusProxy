@@ -1,5 +1,6 @@
 package com.aquarius.cache.data.inventory;
 
+import com.aquarius.mc.item.ContainerTypeInfoRegistry;
 import lombok.Data;
 import net.kyori.adventure.text.Component;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerType;
@@ -7,6 +8,7 @@ import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.aquarius.Globals.CACHE_LOG;
 
@@ -17,6 +19,7 @@ public class Container {
     private ContainerType type = ContainerType.GENERIC_9X4;
     private Component title = Component.empty();
     public static final ItemStack EMPTY_STACK = null;
+    private final AtomicInteger stateId = new AtomicInteger(0);
 
     public Container(int containerId, List<ItemStack> contents) {
         this.containerId = containerId;
@@ -32,7 +35,9 @@ public class Container {
         this.containerId = containerId;
         this.type = type;
         this.title = title;
-        this.contents = initializeEmptyContents(0);
+        var typeInfo = ContainerTypeInfoRegistry.REGISTRY.get(type);
+        var size = typeInfo != null ? typeInfo.totalSlots() : 0;
+        this.contents = initializeEmptyContents(size);
     }
 
     private List<ItemStack> initializeEmptyContents(int size) {
@@ -44,7 +49,8 @@ public class Container {
     }
 
     public void setContents(final ItemStack[] inventory) {
-        if (inventory.length != contents.size()) {
+        if (inventory.length > contents.size()) {
+            CACHE_LOG.debug("container: {} type: {} setContents: new len: {} > contents size: {}", containerId, type, inventory.length, contents.size());
             this.contents = initializeEmptyContents(inventory.length);
         }
         for (int i = 0; i < inventory.length; i++) {
@@ -70,5 +76,22 @@ public class Container {
 
     public int getSize() {
         return contents.size();
+    }
+
+    public int getStateId() {
+        return this.stateId.get();
+    }
+
+    @Deprecated
+    public AtomicInteger getStateIdAtomic() {
+        return this.stateId;
+    }
+
+    public int incrementStateId() {
+        return this.stateId.updateAndGet(v -> v + 1 & 32767);
+    }
+
+    public void setStateId(final int stateId) {
+        this.stateId.set(stateId);
     }
 }

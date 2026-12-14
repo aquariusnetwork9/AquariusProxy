@@ -1,13 +1,13 @@
 package com.aquarius.network.client.handler.incoming.entity;
 
+import com.aquarius.Proxy;
 import com.aquarius.event.module.TotemPopEvent;
 import com.aquarius.network.client.ClientSession;
 import com.aquarius.network.codec.ClientEventLoopPacketHandler;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.EntityEvent;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.ClientboundEntityEventPacket;
 
-import static com.aquarius.Globals.CACHE;
-import static com.aquarius.Globals.EVENT_BUS;
+import static com.aquarius.Globals.*;
 
 public class EntityEventHandler implements ClientEventLoopPacketHandler<ClientboundEntityEventPacket, ClientSession> {
     @Override
@@ -24,6 +24,9 @@ public class EntityEventHandler implements ClientEventLoopPacketHandler<Clientbo
         }
         if (packet.getEvent() == EntityEvent.TOTEM_OF_UNDYING_MAKE_SOUND) {
             EVENT_BUS.postAsync(new TotemPopEvent(packet.getEntityId()));
+        }
+        if (!Proxy.getInstance().hasActivePlayer() && packet.getEntityId() == CACHE.getPlayerCache().getEntityId()) {
+            BOT.onEntityEvent(packet.getEvent());
         }
         return true;
     }

@@ -15,11 +15,10 @@ import com.aquarius.feature.ratelimiter.LoginRateLimiter;
 import com.aquarius.feature.ratelimiter.PacketRateLimiter;
 import com.aquarius.feature.spectator.SpectatorEntityRegistry;
 import com.aquarius.feature.spectator.entity.SpectatorEntity;
+import com.aquarius.network.STimeoutTask;
 import com.aquarius.network.codec.PacketCodecRegistries;
 import com.aquarius.util.ComponentSerializer;
-import io.netty.channel.ChannelException;
 import io.netty.channel.EventLoop;
-import io.netty.handler.codec.DecoderException;
 import lombok.Getter;
 import lombok.Setter;
 import net.kyori.adventure.text.Component;
@@ -42,7 +41,6 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.scoreboard.
 import org.geysermc.mcprotocollib.protocol.packet.login.clientbound.ClientboundLoginDisconnectPacket;
 import org.jspecify.annotations.Nullable;
 
-import java.io.IOException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
@@ -94,6 +92,7 @@ public class ServerSession extends TcpServerSession {
     // we have performed the configuration phase at zenith
     // any subsequent configurations should pass through to client
     protected boolean isConfigured = false;
+    protected final ResourcePackSync resourcePackConfiguration = new ResourcePackSync(this);
     // next player move is the initial spawn tp
     protected boolean spawning = false;
     // note: on 1.21.3, the position packet is sent before the teleport accept packet
@@ -123,6 +122,8 @@ public class ServerSession extends TcpServerSession {
     protected ClientInfoCache clientInfoCache = new ClientInfoCache();
     @Getter(lazy = true) private final PacketRateLimiter packetRateLimiter = new PacketRateLimiter();
     public static final LoginRateLimiter LOGIN_RATE_LIMITER = new LoginRateLimiter();
+    protected LoginState loginState = LoginState.HELLO;
+    protected boolean statusRequested = false;
 
     /**
      * Team data
@@ -201,9 +202,31 @@ public class ServerSession extends TcpServerSession {
         return isLoggedIn;
     }
 
+    private int packetsToFlush = 0;
+    public void proxyClientPacket(Packet packet) {
+        getEventLoop().execute(() -> {
+            if (!getChannel().isWritable()) { // will occur if our outbound buffer reaches the watermark
+                flush();
+                packetsToFlush = 0;
+            }
+            sendDelayed(packet);
+            if (++packetsToFlush >= 1024 || !getChannel().isWritable()) {
+                flush();
+                packetsToFlush = 0;
+            }
+        });
+    }
+
+    public void onClientChannelReadComplete() {
+        getEventLoop().execute(() -> {
+            flush();
+            packetsToFlush = 0;
+        });
+    }
+
     @Override
     public void callConnected() {
-
+        getEventLoop().scheduleAtFixedRate(new STimeoutTask(this), 0L, 50L, TimeUnit.MILLISECONDS);
     }
 
     @Override
@@ -218,8 +241,11 @@ public class ServerSession extends TcpServerSession {
         EVENT_BUS.post(new PlayerConnectionRemovedEvent(this));
         var reasonStr = ComponentSerializer.serializePlain(reason);
         if (!this.isPlayer) {
-            if (getPacketProtocol().getOutboundState() == ProtocolState.STATUS || cause instanceof DecoderException || cause instanceof IOException || cause instanceof ChannelException) {
+            if (getPacketProtocol().getOutboundState() == ProtocolState.STATUS
+                || getPacketProtocol().getOutboundState() == ProtocolState.HANDSHAKE
+            ) {
                 // any scanners or TCP connections established result in a lot of these coming in even when they are not speaking mc protocol
+                SERVER_LOG.debug("Connection disconnected: {} : {}", getRemoteAddress(), reasonStr, cause);
                 return;
             }
             SERVER_LOG.info("Connection disconnected: {} : {}", getRemoteAddress(), reasonStr, cause);
@@ -445,5 +471,15 @@ public class ServerSession extends TcpServerSession {
     public void transferToControllingPlayer() {
         cookieCache.getStoreSpectatorDestPacket(this::send, false);
         transfer(connectingServerAddress, connectingServerPort);
+    }
+
+    public enum LoginState {
+        HELLO,
+        KEY,
+        AUTHENTICATING,
+        VERIFYING,
+        WAITING_FOR_COOKIES,
+        PROTOCOL_SWITCHING,
+        ACCEPTED
     }
 }

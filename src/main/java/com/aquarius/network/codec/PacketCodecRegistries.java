@@ -29,6 +29,7 @@ import org.geysermc.mcprotocollib.protocol.packet.common.clientbound.*;
 import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundClientInformationPacket;
 import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundKeepAlivePacket;
 import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundPongPacket;
+import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundResourcePackPacket;
 import org.geysermc.mcprotocollib.protocol.packet.configuration.clientbound.ClientboundFinishConfigurationPacket;
 import org.geysermc.mcprotocollib.protocol.packet.configuration.clientbound.ClientboundRegistryDataPacket;
 import org.geysermc.mcprotocollib.protocol.packet.configuration.clientbound.ClientboundSelectKnownPacks;
@@ -55,6 +56,7 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.Serve
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.ServerboundTeleportToEntityPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.*;
 import org.geysermc.mcprotocollib.protocol.packet.login.clientbound.*;
+import org.geysermc.mcprotocollib.protocol.packet.login.serverbound.ServerboundCustomQueryAnswerPacket;
 import org.geysermc.mcprotocollib.protocol.packet.login.serverbound.ServerboundHelloPacket;
 import org.geysermc.mcprotocollib.protocol.packet.login.serverbound.ServerboundKeyPacket;
 import org.geysermc.mcprotocollib.protocol.packet.login.serverbound.ServerboundLoginAcknowledgedPacket;
@@ -135,6 +137,7 @@ public final class PacketCodecRegistries {
                 .postOutbound(ServerboundFinishConfigurationPacket.class, new PostOutgoingFinishConfigurationHandler())
                 .build())
             .state(ProtocolState.GAME, PacketHandlerStateCodec.clientBuilder()
+                .inbound(ClientboundAnimatePacket.class, new AnimateHandler())
                 .inbound(ClientboundDisconnectPacket.class, CDisconnectHandler.INSTANCE)
                 .inbound(ClientboundStartConfigurationPacket.class, new CStartConfigurationHandler())
                 .inbound(ClientboundDamageEventPacket.class, new DamageEventHandler())
@@ -223,6 +226,7 @@ public final class PacketCodecRegistries {
                 .inbound(ClientboundAddExperienceOrbPacket.class, new AddExperienceOrbHandler())
                 .inbound(ClientboundAddEntityPacket.class, new AddEntityHandler())
                 .inbound(ClientboundSetDefaultSpawnPositionPacket.class, new SpawnPositionHandler())
+                .inbound(ClientboundBlockEventPacket.class, new BlockEventHandler())
                 .outbound(ServerboundChatPacket.class, new OutgoingChatHandler())
                 .outbound(ServerboundChatCommandSignedPacket.class, new OutgoingChatCommandSignedHandler())
                 .outbound(ServerboundContainerClickPacket.class, new OutgoingContainerClickHandler())
@@ -261,6 +265,7 @@ public final class PacketCodecRegistries {
                 .inbound(ServerboundChatCommandPacket.class, new ChatCommandHandler())
                 .inbound(ServerboundChatCommandSignedPacket.class, new SignedChatCommandHandler())
                 .inbound(ServerboundChatPacket.class, new ChatHandler())
+                .inbound(ServerboundChatAckPacket.class, new ChatAckHandler())
                 .inbound(ServerboundCommandSuggestionPacket.class, new CommandSuggestionHandler())
                 .inbound(ServerboundKeepAlivePacket.class, SPlayerKeepAliveHandler.INSTANCE)
                 .inbound(ServerboundSetCarriedItemPacket.class, new SSetCarriedItemHandler())
@@ -292,6 +297,7 @@ public final class PacketCodecRegistries {
                 .outbound(ClientboundCommandsPacket.class, new ClientCommandsSpectatorOutgoingHandler())
                 .outbound(ClientboundGameEventPacket.class, new GameEventSpectatorOutgoingHandler())
                 .outbound(ClientboundPlayerAbilitiesPacket.class, new PlayerAbilitiesSpectatorOutgoingHandler())
+                .outbound(ClientboundRemoveEntitiesPacket.class, new RemoveEntitiesSpectatorHandler())
                 .outbound(ClientboundRespawnPacket.class, new RespawnSpectatorOutgoingPacket())
                 .outbound(ClientboundStartConfigurationPacket.class, new StartConfigurationSpectatorOutgoingHandler())
                 .outbound(ClientboundLoginPacket.class, new LoginSpectatorOutgoingHandler())
@@ -304,6 +310,7 @@ public final class PacketCodecRegistries {
             .setPriority(0)
             .state(ProtocolState.CONFIGURATION, PacketHandlerStateCodec.serverBuilder()
                 .inbound(ServerboundFinishConfigurationPacket.class, new FinishConfigurationHandler())
+                .inbound(ServerboundResourcePackPacket.class, new SResourcePackHandler())
                 .inbound(ServerboundClientInformationPacket.class, SClientInformationHandler.INSTANCE)
                 .outbound(ClientboundKeepAlivePacket.class, KeepAliveOutgoingHandler.INSTANCE)
                 .postOutbound(ClientboundFinishConfigurationPacket.class, new ClientFinishConfigurationPostOutgoingHandler())
@@ -316,11 +323,13 @@ public final class PacketCodecRegistries {
                 .inbound(ServerboundHelloPacket.class, new SHelloHandler())
                 .inbound(ServerboundCookieResponsePacket.class, new SCookieResponseHandler())
                 .inbound(ServerboundLoginAcknowledgedPacket.class, new LoginAckHandler())
+                .inbound(ServerboundCustomQueryAnswerPacket.class, new SCustomQueryAnswerHandler())
                 .outbound(ClientboundLoginFinishedPacket.class, new SLoginFinishedOutgoingHandler())
                 .postOutbound(ClientboundLoginCompressionPacket.class, new LoginCompressionPostOutgoingHandler())
+                .postOutbound(ClientboundCookieRequestPacket.class, new CookieRequestPostOutgoingHandler())
                 .build())
             .state(ProtocolState.STATUS, PacketHandlerStateCodec.serverBuilder()
-                .inbound(ServerboundPingRequestPacket.class, PingRequestHandler.INSTANCE)
+                .inbound(ServerboundPingRequestPacket.class, StatusPingRequestHandler.INSTANCE)
                 .inbound(ServerboundStatusRequestPacket.class, new StatusRequestHandler())
                 .build())
             .state(ProtocolState.GAME, PacketHandlerStateCodec.serverBuilder()

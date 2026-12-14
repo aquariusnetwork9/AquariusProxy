@@ -3,6 +3,9 @@ package com.aquarius.feature.player;
 import com.aquarius.cache.data.chunk.Chunk;
 import com.aquarius.cache.data.entity.Entity;
 import com.aquarius.cache.data.entity.EntityLiving;
+import com.aquarius.feature.player.tickable.block_entity.TickableBlockEntity;
+import com.aquarius.mc.biome.Biome;
+import com.aquarius.mc.biome.BiomeRegistry;
 import com.aquarius.mc.block.*;
 import com.aquarius.mc.block.properties.api.BlockStateProperties;
 import com.aquarius.mc.block.properties.api.Property;
@@ -32,7 +35,7 @@ import static com.aquarius.Globals.*;
 public class World {
     public @Nullable ChunkSection getChunkSection(final int x, final int y, final int z) {
         try {
-            return CACHE.getChunkCache().getChunkSection(x, y, z );
+            return CACHE.getChunkCache().getChunkSection(x, y, z);
         } catch (final Exception e) {
             CLIENT_LOG.error("error finding chunk section for pos: {}, {}, {}", x, y, z, e);
         }
@@ -56,6 +59,27 @@ public class World {
 
     public boolean isChunkLoadedChunkPos(final int chunkX, final int chunkZ) {
         return CACHE.getChunkCache().isChunkLoaded(chunkX, chunkZ);
+    }
+
+    public @Nullable Biome getBiome(final int x, final int y, final int z) {
+        var section = getChunkSection(x, y, z);
+        if (section == null) return null;
+        var biomeData = section.getBiome((x >> 2) & 3, (y >> 2) & 3, (z >> 2) & 3);
+        return BiomeRegistry.REGISTRY.get(biomeData);
+    }
+
+    public int getSurfaceHeight(int x, int z) {
+        var dimension = getCurrentDimension();
+        if (!isChunkLoadedBlockPos(x, z)) {
+            return dimension.buildHeight();
+        }
+        for (int y = dimension.buildHeight() - 1; y >= dimension.minY(); y--) {
+            var b = getBlock(x, y, z);
+            if (!b.isAir()) {
+                return y + 1;
+            }
+        }
+        return dimension.minY();
     }
 
     public boolean isInWorldBounds(final int x, final int y, final int z) {
@@ -84,6 +108,34 @@ public class World {
 
     public BlockState getBlockState(final int x, final int y, final int z) {
         return new BlockState(getBlock(x, y, z), getBlockStateId(x, y, z), x, y, z);
+    }
+
+    public void setBlockState(final int x, final int y, final int z, final int blockStateId) {
+        CACHE.getChunkCache().updateBlock(x, y, z, blockStateId);
+    }
+
+    public void setBlockState(final BlockState blockState) {
+        setBlockState(blockState.x(), blockState.y(), blockState.z(), blockState.id());
+    }
+
+    public @Nullable TickableBlockEntity getTickableBlockEntity(final BlockPos blockPos) {
+        return getTickableBlockEntity(blockPos.x(), blockPos.y(), blockPos.z());
+    }
+
+    public @Nullable TickableBlockEntity getTickableBlockEntity(final int x, final int y, final int z) {
+        return CACHE.getChunkCache().getTickableBlockEntity(x, y, z);
+    }
+
+    public void setTickableBlockEntity(final TickableBlockEntity blockEntity) {
+        CACHE.getChunkCache().setTickableBlockEntity(blockEntity);
+    }
+
+    public void removeTickableBlockEntity(final BlockPos blockPos) {
+        removeTickableBlockEntity(blockPos.x(), blockPos.y(), blockPos.z());
+    }
+
+    public void removeTickableBlockEntity(final int x, final int y, final int z) {
+        CACHE.getChunkCache().removeTickableBlockEntity(x, y, z);
     }
 
     /** Available properties: {@link BlockStateProperties} **/
@@ -212,13 +264,25 @@ public class World {
         return entityType.name().contains("_BOAT") || entityType.name().contains("_RAFT");
     }
 
+    @Deprecated
     public boolean isWater(Block block) {
         return block == BlockRegistry.WATER
             || block == BlockRegistry.BUBBLE_COLUMN;
     }
 
+    public boolean isWater(int blockStateId) {
+        var fluidState = getFluidState(blockStateId);
+        if (fluidState == null) return false;
+        return fluidState.water();
+    }
+
+    @Deprecated
     public boolean isFluid(Block block) {
         return isWater(block) || block == BlockRegistry.LAVA;
+    }
+
+    public boolean isFluid(int blockStateId) {
+        return getFluidState(blockStateId) != null;
     }
 
     public @Nullable FluidState getFluidState(int blockStateId) {
@@ -279,7 +343,31 @@ public class World {
         return blockStates;
     }
 
+    /**
+     * with collision box intersect check
+      */
     public List<BlockState> getCollidingBlockStatesInside(final LocalizedCollisionBox cb) {
+        final List<BlockState> blockStates = new ArrayList<>(4);
+        LongList blockPosList = getBlockPosLongListInCollisionBoxInside(cb);
+        for (int i = 0; i < blockPosList.size(); i++) {
+            var blockPos = blockPosList.getLong(i);
+            var blockState = getBlockState(blockPos);
+            if (blockState.block().isAir()) continue; // air
+            var blockStateCbs = blockState.getLocalizedCollisionBoxes();
+            for (int j = 0; j < blockStateCbs.size(); j++) {
+                if (blockStateCbs.get(j).intersects(cb)) {
+                    blockStates.add(blockState);
+                    break;
+                }
+            }
+        }
+        return blockStates;
+    }
+
+    /**
+     * no collision box clip check
+     */
+    public List<BlockState> getBlockStatesInside(final LocalizedCollisionBox cb) {
         final List<BlockState> blockStates = new ArrayList<>(4);
         LongList blockPosList = getBlockPosLongListInCollisionBoxInside(cb);
         for (int i = 0; i < blockPosList.size(); i++) {

@@ -89,7 +89,9 @@ If this is disabled, spectators only have access to a limited set of core comman
 
   ```spectator entity <entity>```
 
-  ```spectator chat on/off```
+  ```spectator publicChat on/off```
+
+  ```spectator chatSendsPrivateMessage on/off```
 
   ```spectator playerCamOnJoin on/off```
 
@@ -98,6 +100,10 @@ If this is disabled, spectators only have access to a limited set of core comman
   ```spectator fullCommands slashCommands on/off```
 
   ```spectator fullCommands requireRegularWhitelist on/off```
+
+  ```spectator fullCommands serverCommands on/off```
+
+  ```spectator fullCommands prioritizeServerCommands on/off```
 
 
 ### status
@@ -191,6 +197,8 @@ If this still fails, try one of the alternate auth types.
 **Usage**
 
   ```auth clear```
+
+  ```auth refreshNow```
 
   ```auth attempts <int>```
 
@@ -327,7 +335,7 @@ You can configure different schemas for different servers based on the server ad
 
 
 
-Server address is without port, e.g. `connect.2b2t.org` or `192.168.0.5`
+Server address is without port, e.g. `2b2t.org` or `192.168.0.5`
 
 **Usage**
 
@@ -389,6 +397,8 @@ Configures AquariusProxy command prefixes and settings.
 
   ```commandConfig ingame slashCommands replaceServerCommands on/off```
 
+  ```commandConfig ingame slashCommands prioritizeServerCommands on/off```
+
   ```commandConfig ingame slashCommands suggestions on/off```
 
   ```commandConfig ingame prefix <string>```
@@ -398,11 +408,11 @@ Configures AquariusProxy command prefixes and settings.
 
 ### database
 
-Configures the database module used for https://api.2b2t.vc
+Configures the database module used by https://api.2b2t.vc
 
 
 
-This is disabled by default. No AquariusProxy users contribute or collect data, this is purely for use with my own accounts.
+This is disabled by default - no AquariusProxy users contribute or collect data
 
 **Aliases:** `db`
 
@@ -461,14 +471,6 @@ Debug settings for features in testing or for use in development.
 
   ```debug clearEffects```
 
-  ```debug packetLog on/off```
-
-  ```debug packetLog client on/off```
-
-  ```debug packetLog server on/off```
-
-  ```debug packetLog filter <string>```
-
   ```debug kickDisconnect on/off```
 
   ```debug dc```
@@ -522,6 +524,8 @@ The relay is configured using the `chatRelay` command
 
   ```discord ignoreOtherBots on/off```
 
+  ```discord ignoreWebhooks on/off```
+
 
 ### displayCoords
 
@@ -571,7 +575,7 @@ The default `-Xmx` used by the launcher depends on the `java` or `linux` release
 
 * `java`: 300M
 
-* `linux`: 200M
+* `linux`: 225M
 
 
 
@@ -606,10 +610,6 @@ Kicks all players or a specific player. Only usable by account owners.
 
 
 ### plugins
-
-[BETA]
-
-
 
 Configures the AquariusProxy plugin manager.
 
@@ -663,6 +663,8 @@ The release channel is a combination of a platform (java or linux) and a Minecra
 
   ```channel set <platform> <minecraft version>```
 
+  ```channel set <platform> <minecraft version> pre```
+
 
 ### server
 
@@ -673,6 +675,10 @@ Change the MC server AquariusProxy connects to.
   ```server <IP>```
 
   ```server <IP> <port>```
+
+  ```server ping <IP>```
+
+  ```server ping <IP> <port>```
 
 
 ### serverConnection
@@ -891,6 +897,10 @@ All subcommands are only usable from the terminal.
 
   ```unsupported auth offlineUsername <username>```
 
+  ```unsupported auth offlineUUID <uuid>```
+
+  ```unsupported auth offlineUUID clear```
+
 
 
 ## Info Commands
@@ -968,6 +978,8 @@ Configures various discord notifications regarding player and proxy connections,
 
   ```discordNotifications mcVersionMismatchWarning on/off```
 
+  ```discordNotifications prio mention on/off```
+
 
 ### inventory
 
@@ -1040,6 +1052,49 @@ Generated maps cannot be larger than what chunks are currently cached in the pro
   ```map generate <viewDistance>```
 
 
+### packetLog
+
+Logs packets that are sent/received. Requires account owner permissions.
+
+
+
+`client` -> packets between Zenith and destination MC server
+
+`server` -> packets between players and Zenith
+
+
+
+If a filter is set, only packets matching the filter will be logged.
+
+Filters are always lowercase, but matched case-insensitive.
+
+
+
+`logLevelDebug` -> toggles the logger level between INFO and DEBUG
+
+
+
+To enable the debug log: `debug debugLogs on`
+
+And to enable debug log in the terminal: `debug terminalDebugLogs on`
+
+**Usage**
+
+  ```packetLog on/off```
+
+  ```packetLog client on/off```
+
+  ```packetLog server on/off```
+
+  ```packetLog filter add/del <string>```
+
+  ```packetLog filter list```
+
+  ```packetLog filter clear```
+
+  ```packetLog logLevelDebug on/off```
+
+
 ### playtime
 
 Gets the playtime of a player on 2b2t using https://api.2b2t.vc/
@@ -1049,15 +1104,6 @@ Gets the playtime of a player on 2b2t using https://api.2b2t.vc/
 **Usage**
 
   ```playtime <playerName>```
-
-
-### prio
-
-Configure alerts for 2b2t priority queue status
-
-**Usage**
-
-  ```prio mentions on/off```
 
 
 ### queueStatus
@@ -1308,7 +1354,7 @@ For delay settings, 1 tick = 50ms
 
   ```antiAFK jump on/off```
 
-  ```antiAFK jump onlyInWater on/off```
+  ```antiAFK jump onlyInLiquid on/off```
 
   ```antiAFK jump delay <ticks>```
 
@@ -1869,13 +1915,29 @@ Automatically drinks Bad Omen potions in the inventory.
 
 Useful for raid farms on MC 1.21+ servers.
 
+
+
+Modes:
+
+* `effectAndRaid`: drink potion when no omen effect or raid is active
+
+* `effect`: drink potion when no omen effect is active
+
+* `constant`: drink potion at a constant interval. By default the delay matches the omen effect length: 100 seconds (2000 ticks)
+
+
+
+if `consumeFullOmenStack` is disabled, a single omen potion will be left per stack. Stacks are not combined.
+
 **Usage**
 
   ```autoOmen on/off```
 
-  ```autoOmen whileRaidActive on/off```
+  ```autoOmen mode <effectAndRaid/effect/constant>```
 
-  ```autoOmen whileOmenActive on/off```
+  ```autoOmen consumeFullOmenStack on/off```
+
+  ```autoOmen constantMode delay <ticks>```
 
 
 ### autoReconnect
@@ -1989,6 +2051,8 @@ Simulates a click to the block or entity in front of you
 
   ```click hold forceRotation <yaw> <pitch>```
 
+  ```click hold forceRotation sync```
+
   ```click hold sneak on/off```
 
   ```click hold target <any/none/entity/block>```
@@ -1997,10 +2061,6 @@ Simulates a click to the block or entity in front of you
 
 
 ### coordObf
-
-[BETA]
-
-
 
 Obfuscates actual coordinates to players and spectators.
 
@@ -2326,8 +2386,6 @@ Aggressive mobs are mobs that are actively targeting and attacking the player.
 
   ```killAura targetHostileMobs on/off```
 
-  ```killAura targetHostileMobs onlyAggressive on/off```
-
   ```killAura targetNeutralMobs on/off```
 
   ```killAura targetNeutralMobs onlyAggressive on/off```
@@ -2335,6 +2393,8 @@ Aggressive mobs are mobs that are actively targeting and attacking the player.
   ```killAura targetCustom on/off```
 
   ```killAura targetCustom add/del <entityType>```
+
+  ```killAura ignoreNamedMobs on/off```
 
   ```killAura weaponSwitch on/off```
 
@@ -2433,6 +2493,10 @@ Baritone pathfinder. Routes the bot to goals on foot, and can ride bubble column
 
   ```pathfinder goto <waypointId>```
 
+  ```pathfinder elytra <x> <z>```
+
+  ```pathfinder elytra <x> <y> <z>```
+
   ```pathfinder stop```
 
   ```pathfinder follow```
@@ -2490,11 +2554,15 @@ They should be unobstructed and reachable.
 
   ```pearlLoader del <id>```
 
+  ```pearlLoader clear```
+
   ```pearlLoader load <id>```
 
   ```pearlLoader list```
 
   ```pearlLoader returnToStartPos on/off```
+
+  ```pearlLoader doubleClick on/off```
 
 
 ### pearldrop
@@ -2650,7 +2718,7 @@ Additional recording modes can be configured in the `visualRange` command.
 
   ```replay maxRecordingTime <minutes>```
 
-  ```replay autoRecord mode <off/proxyConnected/playerConnected/health>```
+  ```replay autoRecord mode <off/online/proxyConnected/playerConnected/health>```
 
   ```replay autoRecord health <integer>```
 
@@ -2692,6 +2760,8 @@ Rotates the bot in-game.
 Note that many other modules can change the player's rotation after this command is executed.
 
 **Usage**
+
+  ```rotate```
 
   ```rotate <yaw> <pitch>```
 
@@ -2896,10 +2966,6 @@ Sends alerts when players join or leave
 
 
 ### tasks
-
-[BETA]
-
-
 
 Schedules commands to be executed after a delay or after specified events.
 

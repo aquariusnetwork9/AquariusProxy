@@ -38,8 +38,6 @@ public class PluginsCommand extends Command {
             .name("plugins")
             .category(CommandCategory.MANAGE)
             .description("""
-             [BETA]
-
              Configures the AquariusProxy plugin manager.
 
              Plugins are user-created add-ons that add modules and commands.
@@ -81,18 +79,19 @@ public class PluginsCommand extends Command {
                          * URL: %s
                          * Author(s): %s
                          * MC: %s
+                         * Mixins: %s
                          """.formatted(
-                             p.id(),
-                             p.version(),
-                             p.description(),
-                             p.url(),
-                             String.join(", ", p.authors()),
-                             String.join(", ", p.mcVersions())
+                             DiscordBot.escape(p.id()) + (PLUGIN_MANAGER.isPluginDisabled(p.id()) ? " (disabled: transformer unavailable)" : ""),
+                             DiscordBot.escape(p.version().toString()),
+                             DiscordBot.escape(p.description()),
+                             DiscordBot.escape(p.url()),
+                             DiscordBot.escape(String.join(", ", p.authors())),
+                             DiscordBot.escape(String.join(", ", p.mcVersions())),
+                             DiscordBot.escape(p.mixins().isEmpty() ? "no" : "yes")
                     ))
-                    .map(DiscordBot::escape)
                     .collect(Collectors.joining("\n"));
                 c.getSource().getEmbed()
-                    .title("Loaded Plugins (" + plugins.size() + ")")
+                    .title("Plugins (" + plugins.size() + ")")
                     .description(appendWarningToDescription(plugins.isEmpty() ? "None" : info))
                     .primaryColor();
             }))
@@ -102,12 +101,6 @@ public class PluginsCommand extends Command {
                     c.getSource().getEmbed()
                         .title("Invalid URL")
                         .description("The URL must start with `http://` or `https://`");
-                    return ERROR;
-                }
-                if (!requestedUrl.endsWith(".jar")) {
-                    c.getSource().getEmbed()
-                        .title("Invalid URL")
-                        .description("The URL must point to a `.jar` file");
                     return ERROR;
                 }
                 URL url;
@@ -151,6 +144,7 @@ public class PluginsCommand extends Command {
                     .addField("Version", readResult.pluginInfo().version())
                     .addField("URL", readResult.pluginInfo().url())
                     .addField("Author(s)", String.join(", ", readResult.pluginInfo().authors()))
+                    .addField("Mixins", readResult.pluginInfo().mixins().isEmpty() ? "no" : "yes")
                     .addField("Jar", downloadResult.file().toPath().getFileName())
                     .primaryColor();
                 return OK;
