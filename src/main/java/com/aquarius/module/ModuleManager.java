@@ -35,6 +35,8 @@ public class ModuleManager {
             new AutoFish(),
             new AutoDetectModule(),
             new AutoLoadModule(),
+            new PearlRestockModule(),
+            new PearlApi(),
             new PearlDrop(),
             new Bridge(),
             new LitematicaBuilder(),

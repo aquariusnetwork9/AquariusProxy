@@ -6,10 +6,12 @@ import com.aquarius.command.api.CommandCategory;
 import com.aquarius.command.api.CommandContext;
 import com.aquarius.command.api.CommandUsage;
 import com.aquarius.discord.Embed;
+import com.aquarius.feature.player.World;
 import com.aquarius.feature.whitelist.PlayerListsManager;
 import com.aquarius.module.impl.AutoLoadModule;
 import com.aquarius.module.impl.AutoDetectModule;
 import com.aquarius.module.impl.PearlManager;
+import com.aquarius.module.impl.PearlRestockModule;
 
 import java.util.List;
 import java.util.UUID;
@@ -56,12 +58,16 @@ public class PearlPlusCommand extends Command {
                 "load <playerName> <pearlId>",
                 "returnpos <on/off>",
                 "strict <on/off>",
+                "loadcommand <word>",
                 "autodetect <on/off>",
                 "autodetect temp <on/off>",
                 "distancecheck <on/off>",
                 "autodefault <on/off>",
                 "whitelist <on/off / add / clear / list / remove>",
-                "droppearlafterload <on/off>"
+                "droppearlafterload <on/off>",
+                "set-restock-container <x> <y> <z>",
+                "set-restock-container clear",
+                "debug <true/false>"
             )
             .aliases("pp")
             .build();
@@ -135,7 +141,7 @@ public class PearlPlusCommand extends Command {
                                                     manager.recordPearl(uuid, name, pearlId, x, y, z);
                                                     c.getSource().getEmbed()
                                                             .title("Pearl stored for " + name)
-                                                            .description(String.format("%s at %d %d %d", pearlId, x, y, z));
+                                                            .description(String.format("%s at ||%d %d %d||", pearlId, x, y, z));
                                                     return 0;
                                                 })))))));
 
@@ -191,7 +197,7 @@ public class PearlPlusCommand extends Command {
                                 return 0;
                             }
 
-                            manager.loadPearl(playerEntry.pearls.get(resolvedPearlId), null);
+                            manager.loadPearl(playerEntry.pearls.get(resolvedPearlId), null, uuid);
                             c.getSource().getEmbed().title("Loading pearl " + resolvedPearlId + " for " + name);
                             return 0;
                         }))));
@@ -206,6 +212,19 @@ public class PearlPlusCommand extends Command {
                         CONFIG.client.extra.pearlPlus.defaultPearlId = word;
                         c.getSource().getEmbed().title("Pearl ID word set to '" + word + "'");
                     }
+                    return 0;
+                })));
+
+
+        builder.then(literal("loadcommand")
+                .then(argument("word", wordWithChars()).executes(c -> {
+                    String word = getString(c, "word").trim();
+                    if (word.isEmpty()) {
+                        c.getSource().getEmbed().title("Load trigger word cannot be empty");
+                        return 0;
+                    }
+                    CONFIG.client.extra.pearlPlus.autoLoad.loadCommand = word;
+                    c.getSource().getEmbed().title("Load trigger word set to '" + word + "'");
                     return 0;
                 })));
 
@@ -349,6 +368,47 @@ public class PearlPlusCommand extends Command {
                     return 0;
                 })));
 
+        builder.then(literal("set-restock-container")
+                .then(literal("clear").executes(c -> {
+                    CONFIG.client.extra.pearlPlus.restock.enabled = false;
+                    MODULE.get(PearlRestockModule.class).syncEnabledFromConfig();
+                    c.getSource().getEmbed().title("Restock container cleared");
+                    return 0;
+                }))
+                .then(argument("x", integer())
+                        .then(argument("y", integer())
+                                .then(argument("z", integer()).executes(c -> {
+                                    int x = getInteger(c, "x");
+                                    int y = getInteger(c, "y");
+                                    int z = getInteger(c, "z");
+                                    CONFIG.client.extra.pearlPlus.restock.x = x;
+                                    CONFIG.client.extra.pearlPlus.restock.y = y;
+                                    CONFIG.client.extra.pearlPlus.restock.z = z;
+                                    CONFIG.client.extra.pearlPlus.restock.enabled = true;
+                                    MODULE.get(PearlRestockModule.class).syncEnabledFromConfig();
+
+                                    var embed = c.getSource().getEmbed()
+                                            .title("Restock container set")
+                                            .description(String.format("||%d %d %d||", x, y, z));
+                                    if (World.isChunkLoadedBlockPos(x, z)) {
+                                        String blockName = World.getBlock(x, y, z).name();
+                                        embed.addField("Block At Position", blockName);
+                                        if (!looksLikeStorage(blockName)) {
+                                            embed.addField("Warning", "Block may not be a storage container");
+                                        }
+                                    }
+                                    return 0;
+                                })))));
+
+        builder.then(literal("debug")
+                .then(argument("toggle", toggle()).executes(c -> {
+                    boolean enabled = getToggle(c, "toggle");
+                    CONFIG.client.extra.pearlPlus.debug = enabled;
+                    c.getSource().getEmbed()
+                            .title("PearlPlus debug " + toggleStrCaps(enabled));
+                    return 0;
+                })));
+
         return builder;
     }
 
@@ -360,13 +420,36 @@ public class PearlPlusCommand extends Command {
                 .addField("Default Pearl ID", defaultPearlId)
                 .addField("Return Position", toggleStr(CONFIG.client.extra.pearlPlus.autoLoad.returnToStartPos))
                 .addField("Strict", toggleStr(!CONFIG.client.extra.pearlPlus.autoLoad.allowNoiseAfterPearl))
+                .addField("Load Command", CONFIG.client.extra.pearlPlus.autoLoad.loadCommand)
                 .addField("Autodetect", toggleStr(CONFIG.client.extra.pearlPlus.autoDetect.enabled))
                 .addField("Autodetect Temp", toggleStr(CONFIG.client.extra.pearlPlus.autoDetect.temporaryMode))
                 .addField("Distance Check", toggleStr(CONFIG.client.extra.pearlPlus.autoDetect.distanceCheck))
                 .addField("Auto Default", toggleStr(CONFIG.client.extra.pearlPlus.autoLoad.autoDefaultToPresent))
                 .addField("Whitelist", toggleStr(CONFIG.client.extra.pearlPlus.autoLoad.whitelistEnabled))
                 .addField("Drop Pearl After Load", toggleStr(CONFIG.client.extra.pearlPlus.autoLoad.dropPearlAfterLoad))
+                .addField("Restock Container", restockContainerField())
+                .addField("Debug", toggleStr(CONFIG.client.extra.pearlPlus.debug))
                 .primaryColor();
+    }
+
+    private static String restockContainerField() {
+        if (!CONFIG.client.extra.pearlPlus.restock.enabled) {
+            return "unset";
+        }
+        return CONFIG.client.extra.pearlPlus.restock.x + " " + CONFIG.client.extra.pearlPlus.restock.y + " " + CONFIG.client.extra.pearlPlus.restock.z;
+    }
+
+    private static boolean looksLikeStorage(String blockName) {
+        if (blockName == null) {
+            return false;
+        }
+        String name = blockName.toLowerCase();
+        return name.contains("chest")
+                || name.contains("barrel")
+                || name.contains("shulker_box")
+                || name.contains("hopper")
+                || name.contains("dispenser")
+                || name.contains("dropper");
     }
 
     private UUID resolveUuidByUsername(final String username) {

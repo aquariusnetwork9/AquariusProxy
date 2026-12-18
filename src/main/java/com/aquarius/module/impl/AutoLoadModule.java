@@ -2,6 +2,7 @@ package com.aquarius.module.impl;
 
 import com.github.rfresh2.EventConsumer;
 import com.aquarius.event.chat.WhisperChatEvent;
+import com.aquarius.event.client.ClientBotTick;
 import com.aquarius.module.api.Module;
 import com.aquarius.util.ChatUtil;
 
@@ -13,6 +14,21 @@ import static com.aquarius.Globals.*;
 
 public class AutoLoadModule extends Module {
     private final PearlManager pearlManager = new PearlManager(this);
+    private final Object pearlTicker = new Object();
+
+    public AutoLoadModule() {
+        EVENT_BUS.subscribe(
+            pearlTicker,
+            of(ClientBotTick.class, event -> {
+                PearlManager.tickPendingLookClick();
+                PearlManager.tickPendingClaimReleases();
+            }),
+            of(ClientBotTick.Stopped.class, event -> {
+                PearlManager.cancelPendingLookClick();
+                PearlManager.cancelPendingClaimReleases();
+            })
+        );
+    }
 
     @Override
     public boolean enabledSetting() {
@@ -36,6 +52,9 @@ public class AutoLoadModule extends Module {
         var sender = event.sender();
         String name = sender.getName();
         UUID uuid = sender.getProfileId();
+
+        String loadCommand = CONFIG.client.extra.pearlPlus.autoLoad.loadCommand == null || CONFIG.client.extra.pearlPlus.autoLoad.loadCommand.isBlank()
+                ? "load" : CONFIG.client.extra.pearlPlus.autoLoad.loadCommand.toLowerCase();
 
         if (msg.equals("pearls")) {
             var playerEntry = CONFIG.client.extra.pearlPlus.players.get(uuid);
@@ -97,7 +116,7 @@ public class AutoLoadModule extends Module {
             return;
         }
 
-        if (!msg.startsWith("load")) return;
+        if (!msg.startsWith(loadCommand)) return;
 
         // Chat-specific arg-count guard (reject extra words after the pearl id); the shared core handles the rest.
         if (!CONFIG.client.extra.pearlPlus.autoLoad.allowNoiseAfterPearl) {
@@ -171,7 +190,7 @@ public class AutoLoadModule extends Module {
             .addField("Player", name)
             .addField("Pearl", requestedPearl));
 
-        pearlManager.loadPearl(pearl, name);
+        pearlManager.loadPearl(pearl, name, uuid);
         return new PullResult(true, true, feedback);
     }
 }

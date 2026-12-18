@@ -95,6 +95,7 @@ public class CommandManager {
         new PearlDropCommand(),
         new PearlPlusCommand(),
         new PearlPullCommand(),
+        new PearlApiCommand(),
         new BridgeCommand(),
         new LitematicaCommand(),
         new HighwayCommand(),

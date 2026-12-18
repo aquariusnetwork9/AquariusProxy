@@ -287,8 +287,11 @@ public class AutoDetectModule extends Module {
             return false;
         }
 
+        String loadCommand = CONFIG.client.extra.pearlPlus.autoLoad.loadCommand == null || CONFIG.client.extra.pearlPlus.autoLoad.loadCommand.isBlank()
+                ? "load" : CONFIG.client.extra.pearlPlus.autoLoad.loadCommand;
+
         String message = determineBotName()
-                .map(botName -> String.format("Pearl Registered. Load me with /w %s load %s", botName, pearlId))
+                .map(botName -> String.format("Pearl Registered. Load me with /w %s %s %s", botName, loadCommand, pearlId))
                 .orElse(String.format("Pearl Registered as %s.", pearlId));
         sendClientPacketAsync(ChatUtil.getWhisperChatPacket(ownerName, message));
         info(String.format(
@@ -310,7 +313,7 @@ public class AutoDetectModule extends Module {
                 .title("Pearl Registered")
                 .addField("Pearl", pearlId)
                 .addField("Owner", ownerSummary)
-                .addField("Position", String.format("%d %d %d", position.x(), position.y(), position.z()))
+                .addField("Position", String.format("||%d %d %d||", position.x(), position.y(), position.z()))
         );
     }
 
@@ -581,7 +584,7 @@ public class AutoDetectModule extends Module {
                 .title("Pearl Removal Warning")
                 .addField("Owner", trackedPearl.ownerSummary())
                 .addField("Pearl", trackedPearl.pearlId() == null ? "unknown" : trackedPearl.pearlId())
-                .addField("Position", String.format("%d %d %d", trackedPearl.blockX(), trackedPearl.blockY(), trackedPearl.blockZ()));
+                .addField("Position", String.format("||%d %d %d||", trackedPearl.blockX(), trackedPearl.blockY(), trackedPearl.blockZ()));
         discordAndIngameNotification(builder);
     }
 

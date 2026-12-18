@@ -360,15 +360,18 @@ public final class Config {
             }
 
             /**
-             * PearlPlus — stasis-pearl loader baked in from the PearlPlus 2.0.9 plugin (by duccss / steve2b2t).
+             * PearlPlus — stasis-pearl loader baked in from the PearlPlus 2.2.1 plugin (by duccss / steve2b2t).
              * Players whisper "load" / "load &lt;id&gt;" and the bot pulls their pearl. Holds per-player stored
              * pearls + a whitelist. Read everywhere via {@code CONFIG.client.extra.pearlPlus.*}.
              */
             public static class PearlPlus {
                 public final AutoLoadConfig autoLoad = new AutoLoadConfig();
                 public final AutoDetectConfig autoDetect = new AutoDetectConfig();
+                public final RestockConfig restock = new RestockConfig();
+                public final WebApi webApi = new WebApi();
 
                 public String defaultPearlId = "Base";
+                public boolean debug = false;
 
                 public final Map<UUID, PlayerPearls> players = new LinkedHashMap<>();
                 public final Map<UUID, WhitelistedPlayer> whitelist = new LinkedHashMap<>();
@@ -380,6 +383,7 @@ public final class Config {
                     public boolean autoDefaultToPresent = true;
                     public boolean whitelistEnabled = false;
                     public boolean dropPearlAfterLoad = true;
+                    public String loadCommand = "load";
                 }
 
                 public static final class AutoDetectConfig {
@@ -387,6 +391,38 @@ public final class Config {
                     public boolean temporaryMode = false;
                     public boolean distanceCheck = false;
                     public int temporaryRemovalRange = 32; // blocks
+                }
+
+                /** HTTP API for the PearlPlus client mod (from PearlPlusWebAPI). Off by default. */
+                public static final class WebApi {
+                    public boolean enabled = false;
+                    public String bindHost = "0.0.0.0";
+                    public int port = 8080;
+                    /** Master token: may load/view pearls for any player. */
+                    public String authToken = UUID.randomUUID().toString();
+                    public boolean masterTokenEnabled = true;
+                    public boolean rateLimiter = true;
+                    public int rateLimitRequestsPerMinute = 30;
+                    /** Failed logins allowed per minute across all callers before bad tokens get 429. 0 = off. */
+                    public int authFailuresPerMinute = 60;
+                    /** Players with at least one registered pearl can get their own token from the mod (Mojang-verified). */
+                    public boolean selfServiceEnabled = true;
+                    public int selfServiceCooldownMinutes = 10;
+                    /** Per-user tokens keyed by lowercase Minecraft name. Only a SHA-256 hash of each token is stored. */
+                    public final Map<String, ApiUser> users = new LinkedHashMap<>();
+
+                    public static final class ApiUser {
+                        public String playerName;
+                        public String tokenHash;
+                        public long createdAt;
+                    }
+                }
+
+                public static final class RestockConfig {
+                    public boolean enabled = false;
+                    public int x;
+                    public int y;
+                    public int z;
                 }
 
                 public static final class PlayerPearls {

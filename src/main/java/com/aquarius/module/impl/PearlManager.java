@@ -6,16 +6,22 @@ import com.aquarius.discord.MembersFeed;
 import com.aquarius.mc.block.BlockPos;
 import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.mc.item.ItemData;
+import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.actions.DropItem;
 import com.aquarius.feature.inventory.actions.MoveToHotbarSlot;
-import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.util.InventoryUtil;
-import com.aquarius.util.ChatUtil;
-import org.geysermc.mcprotocollib.protocol.data.game.inventory.MoveToHotbarAction;
-import com.aquarius.util.config.Config.Client.Extra.PearlPlus;
+import com.aquarius.mc.block.BlockPos;
+import com.aquarius.mc.item.ItemData;
+import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.module.api.Module;
+import com.aquarius.util.ChatUtil;
+import com.aquarius.util.config.Config.Client.Extra.PearlPlus;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.type.EntityType;
+import org.geysermc.mcprotocollib.protocol.data.game.inventory.MoveToHotbarAction;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,7 +31,36 @@ import java.util.function.Predicate;
 import static com.aquarius.Globals.*;
 
 public class PearlManager {
+    private static final long CLAIM_RELEASE_TIMEOUT_MS = 5_000L;
+
+    private static PendingLookClick pendingLookClick;
+    private static final List<PendingClaimRelease> pendingClaimReleases =
+            Collections.synchronizedList(new ArrayList<>());
+
     private final Module notifier;
+
+    private record PendingLookClick(
+            int x,
+            int y,
+            int z,
+            int lookTicksRemaining,
+            int lookLockTicksRemaining,
+            PearlPlus.StoredPearl pearl,
+            String requesterName,
+            UUID ownerUuid,
+            BlockPos startPos,
+            Module notifier
+    ) {
+    }
+
+    private record PendingClaimRelease(
+            UUID ownerUuid,
+            String pearlId,
+            int x,
+            int z,
+            long deadlineMs
+    ) {
+    }
 
     public PearlManager(Module notifier) {
         this.notifier = notifier;
@@ -67,10 +102,17 @@ public class PearlManager {
     }
 
     public void removePearl(UUID ownerUuid, String pearlId) {
+        releaseStoredPearl(ownerUuid, pearlId);
+    }
+
+    private static void releaseStoredPearl(UUID ownerUuid, String pearlId) {
+        if (ownerUuid == null || pearlId == null) {
+            return;
+        }
         PearlPlus.PlayerPearls entry = CONFIG.client.extra.pearlPlus.players.get(ownerUuid);
         if (entry == null) return;
         entry.pearls.remove(pearlId);
-        if (pearlId != null && pearlId.equals(entry.defaultPearlId)) {
+        if (pearlId.equals(entry.defaultPearlId)) {
             entry.defaultPearlId = entry.pearls.keySet().stream().findFirst().orElse(null);
         }
         if (entry.pearls.isEmpty()) {
@@ -169,51 +211,333 @@ public class PearlManager {
         return distance <= CONFIG.client.extra.pearlPlus.autoDetect.temporaryRemovalRange;
     }
 
-    public void loadPearl(PearlPlus.StoredPearl pearl, String requesterName) {
+    // find the nearest trapdoor block around the stored pearl location.
+    private BlockPos findNearestTrapdoorAround(final PearlPlus.StoredPearl pearl, final int radius) {
+        if (pearl == null || CACHE == null || CACHE.getChunkCache() == null) {
+            return null;
+        }
+
+        var chunkCache = CACHE.getChunkCache();
+
+        final int baseX = pearl.x;
+        final int baseY = pearl.y;
+        final int baseZ = pearl.z;
+
+        BlockPos bestPos = null;
+        int bestDistSq = Integer.MAX_VALUE;
+        StringBuilder candidates = CONFIG.client.extra.pearlPlus.debug ? new StringBuilder() : null;
+
+        for (int dx = -radius; dx <= radius; dx++) {
+            final int x = baseX + dx;
+
+            for (int dy = -radius; dy <= radius; dy++) {
+                final int y = baseY + dy;
+
+                for (int dz = -radius; dz <= radius; dz++) {
+                    final int z = baseZ + dz;
+
+                    var section = chunkCache.getChunkSection(x, y, z);
+                    if (section == null) {
+                        continue;
+                    }
+
+                    int relX = x & 15;
+                    int relY = y & 15;
+                    int relZ = z & 15;
+
+                    int stateId = section.getBlock(relX, relY, relZ);
+                    if (stateId == 0) {
+                        continue; // air / unknown, skip quickly
+                    }
+
+                    var block = BLOCK_DATA.getBlockDataFromBlockStateId(stateId);
+                    if (block == null) {
+                        continue;
+                    }
+
+                    String name = block.name();
+                    if (!name.endsWith("_trapdoor")) {
+                        continue;
+                    }
+
+                    int distSq = dx * dx + dy * dy + dz * dz;
+                    if (candidates != null) {
+                        if (candidates.length() > 0) {
+                            candidates.append('\n');
+                        }
+                        candidates.append(String.format("%s at [%d, %d, %d] distSq=%d", name, x, y, z, distSq));
+                    }
+                    if (distSq < bestDistSq) {
+                        bestDistSq = distSq;
+                        bestPos = new BlockPos(x, y, z);
+                    }
+                }
+            }
+        }
+
+        if (candidates != null) {
+            if (candidates.length() == 0) {
+                debug("No trapdoors in radius " + radius + " of stored pearl ["
+                    + baseX + ", " + baseY + ", " + baseZ + "]");
+            } else {
+                debug("Trapdoor candidates near [" + baseX + ", " + baseY + ", " + baseZ + "]:\n" + candidates);
+            }
+        }
+
+        return bestPos;
+    }
+
+    public void loadPearl(PearlPlus.StoredPearl pearl, String requesterName, UUID ownerUuid) {
         if (pearl == null) {
             return;
         }
         Proxy proxy = Proxy.getInstance();
         if (proxy == null || !proxy.isConnected() || proxy.isInQueue()) {
-            notifier.discordAndIngameNotification(Embed.builder().title("Can't Load Pearl").description("Bot is not online").errorColor());
+            notifier.discordAndIngameNotification(Embed.builder()
+                    .title("Can't Load Pearl")
+                    .description("Bot is not online")
+                    .errorColor());
             return;
         }
         if (proxy.hasActivePlayer()) {
-            notifier.discordAndIngameNotification(Embed.builder().title("Can't Load Pearl").description("Player is controlling").errorColor());
+            notifier.discordAndIngameNotification(Embed.builder()
+                    .title("Can't Load Pearl")
+                    .description("Player is controlling")
+                    .errorColor());
             return;
         }
-        
-        // Make sure there is a pearl to drop for the player before walking.
-        if (CONFIG.client.extra.pearlPlus.autoLoad.dropPearlAfterLoad == true) {
+
+        // make sure there is a pearl to drop for the player before walking.
+        if (CONFIG.client.extra.pearlPlus.autoLoad.dropPearlAfterLoad) {
             ensurePearlsAvailable();
         }
 
+        // remember where we started so we can go back later.
         BlockPos current = CACHE.getPlayerCache().getThePlayer().blockPos();
-        BARITONE.rightClickBlock(pearl.x, pearl.y, pearl.z)
-                .addExecutedListener(f -> {
-                    var builder = Embed.builder()
-                            .title("Pearl Loaded!")
-                            .addField("Pearl ID", pearl.pearlId, false)
-                            .successColor();
-                    if (requesterName != null) {
-                        builder.addField("Requested By", requesterName, false);
-                    }
-                    notifier.discordAndIngameNotification(builder);
-                    MembersFeed.mirror(MembersFeed.Notice.PEARL_PULL, builder);
 
-                     // Drop a pearl when loaded.
-                    if (CONFIG.client.extra.pearlPlus.autoLoad.dropPearlAfterLoad == true) {
-                        handlePearlDropAfterLoad(requesterName);
-                    }
+        BlockPos trapdoorPos = findNearestTrapdoorAround(pearl, 3);
+        final int targetX;
+        final int targetY;
+        final int targetZ;
+        if (trapdoorPos != null) {
+            targetX = (int) trapdoorPos.x();
+            targetY = (int) trapdoorPos.y();
+            targetZ = (int) trapdoorPos.z();
+            info("Loading pearl " + pearl.pearlId + " using trapdoor at ["
+                    + targetX + ", " + targetY + ", " + targetZ + "]");
+        } else {
+            targetX = pearl.x;
+            targetY = pearl.y;
+            targetZ = pearl.z;
+            info("No trapdoor detected for pearl " + pearl.pearlId
+                    + ", falling back to stored block [" + targetX + ", " + targetY + ", " + targetZ + "]");
+        }
 
-                    if (CONFIG.client.extra.pearlPlus.autoLoad.returnToStartPos) {
-                        BARITONE.pathTo(current.x(), current.z())
-                                .addExecutedListener(f2 -> notifier.discordAndIngameNotification(Embed.builder()
-                                        .description("Returned to start pos")
-                                        .successColor()));
+        debugClickTarget(pearl, trapdoorPos, targetX, targetY, targetZ);
+        GrimInteract.pathIntoReach(targetX, targetY, targetZ)
+                .addExecutedListener(f -> startLookThenClick(
+                        targetX, targetY, targetZ, pearl, requesterName, ownerUuid, current, notifier));
+
+        notifier.discordAndIngameNotification(Embed.builder()
+                .title("Loading Pearl")
+                .addField("Pearl", pearl.pearlId, false)
+                .primaryColor());
+    }
+
+    private static void startLookThenClick(
+            int x,
+            int y,
+            int z,
+            PearlPlus.StoredPearl pearl,
+            String requesterName,
+            UUID ownerUuid,
+            BlockPos startPos,
+            Module notifier
+    ) {
+        pendingLookClick = new PendingLookClick(
+                x, y, z,
+                GrimInteract.LOOK_TICKS,
+                GrimInteract.LOOK_LOCK_TIMEOUT_TICKS,
+                pearl, requesterName, ownerUuid, startPos, notifier);
+        GrimInteract.debug("In range of [" + x + ", " + y + ", " + z + "], looking for "
+                + GrimInteract.LOOK_TICKS + " ticks before click");
+    }
+
+    public static void cancelPendingLookClick() {
+        pendingLookClick = null;
+    }
+
+    public static void cancelPendingClaimReleases() {
+        pendingClaimReleases.clear();
+    }
+
+    public static void tickPendingLookClick() {
+        PendingLookClick pending = pendingLookClick;
+        if (pending == null) {
+            return;
+        }
+        GrimInteract.lookAt(pending.x(), pending.y(), pending.z());
+        if (pending.lookTicksRemaining() > 0) {
+            GrimInteract.debug("Looking at trapdoor [" + pending.x() + ", " + pending.y() + ", "
+                    + pending.z() + "], " + pending.lookTicksRemaining() + " ticks left");
+            pendingLookClick = new PendingLookClick(
+                    pending.x(), pending.y(), pending.z(),
+                    pending.lookTicksRemaining() - 1,
+                    pending.lookLockTicksRemaining(),
+                    pending.pearl(), pending.requesterName(), pending.ownerUuid(),
+                    pending.startPos(), pending.notifier());
+            return;
+        }
+        if (!GrimInteract.hasInteractableTarget(pending.x(), pending.y(), pending.z())) {
+            pendingLookClick = null;
+            pending.notifier().discordAndIngameNotification(Embed.builder()
+                    .title("Pearl Load Failed")
+                    .description("No interactable block at the trapdoor position, click aborted")
+                    .errorColor());
+            return;
+        }
+        if (GrimInteract.useItemOnIfLookingAt(pending.x(), pending.y(), pending.z())) {
+            pendingLookClick = null;
+            new PearlManager(pending.notifier())
+                    .onPearlLoaded(pending.pearl(), pending.requesterName(), pending.ownerUuid(), pending.startPos());
+            return;
+        }
+        if (pending.lookLockTicksRemaining() <= 0) {
+            pendingLookClick = null;
+            pending.notifier().discordAndIngameNotification(Embed.builder()
+                    .title("Pearl Load Failed")
+                    .description("Not looking at the trapdoor, click aborted")
+                    .errorColor());
+            return;
+        }
+        pendingLookClick = new PendingLookClick(
+                pending.x(), pending.y(), pending.z(),
+                0,
+                pending.lookLockTicksRemaining() - 1,
+                pending.pearl(), pending.requesterName(), pending.ownerUuid(),
+                pending.startPos(), pending.notifier());
+    }
+
+    public static void tickPendingClaimReleases() {
+        if (pendingClaimReleases.isEmpty()) {
+            return;
+        }
+        Proxy proxy = Proxy.getInstance();
+        if (proxy == null || !proxy.isConnected() || proxy.isInQueue()) {
+            return;
+        }
+        if (CACHE == null || CACHE.getEntityCache() == null) {
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        synchronized (pendingClaimReleases) {
+            Iterator<PendingClaimRelease> iterator = pendingClaimReleases.iterator();
+            while (iterator.hasNext()) {
+                PendingClaimRelease pending = iterator.next();
+                if (hasPearlEntityAt(pending.x(), pending.z())) {
+                    if (now >= pending.deadlineMs()) {
+                        iterator.remove();
+                        MODULE_LOG.info("[PearlPlus] Timed out waiting to release claim " + pending.pearlId()
+                                + "; pearl still present at [" + pending.x() + ", " + pending.z() + "]");
                     }
-                });
-        notifier.discordAndIngameNotification(Embed.builder().title("Loading Pearl").addField("Pearl", pearl.pearlId, false).primaryColor());
+                    continue;
+                }
+                iterator.remove();
+                releaseStoredPearl(pending.ownerUuid(), pending.pearlId());
+                MODULE_LOG.info("[PearlPlus] Released pearl claim " + pending.pearlId() + " after load");
+            }
+        }
+    }
+
+    private void onPearlLoaded(PearlPlus.StoredPearl pearl, String requesterName, UUID ownerUuid, BlockPos startPos) {
+        var builder = Embed.builder()
+                .title("Pearl Loaded!")
+                .addField("Pearl ID", pearl.pearlId, false)
+                .successColor();
+        if (requesterName != null) {
+            builder.addField("Requested By", requesterName, false);
+        }
+        notifier.discordAndIngameNotification(builder);
+        MembersFeed.mirror(MembersFeed.Notice.PEARL_PULL, builder);
+
+        releaseClaimAfterLoad(ownerUuid, pearl);
+
+        int pearlCount = countEnderPearlsInInventory();
+        if (CONFIG.client.extra.pearlPlus.autoLoad.dropPearlAfterLoad) {
+            handlePearlDropAfterLoad(requesterName);
+        }
+        boolean droppedOne = CONFIG.client.extra.pearlPlus.autoLoad.dropPearlAfterLoad
+                && requesterName != null && !requesterName.isBlank()
+                && pearlCount > 0;
+        int remaining = droppedOne ? pearlCount - 1 : pearlCount;
+
+        if (CONFIG.client.extra.pearlPlus.restock.enabled && remaining <= 0) {
+            MODULE.get(PearlRestockModule.class).requestAfterLoad(startPos);
+            return;
+        }
+
+        if (CONFIG.client.extra.pearlPlus.autoLoad.returnToStartPos) {
+            BARITONE.pathTo(startPos.x(), startPos.y(), startPos.z())
+                    .addExecutedListener(f2 -> notifier.discordAndIngameNotification(
+                            Embed.builder()
+                                    .description("Returned to start pos")
+                                    .successColor()
+                    ));
+        }
+    }
+
+    private void releaseClaimAfterLoad(UUID ownerUuid, PearlPlus.StoredPearl pearl) {
+        if (pearl == null || pearl.pearlId == null || pearl.pearlId.isBlank()) {
+            return;
+        }
+        UUID owner = ownerUuid != null ? ownerUuid : findOwnerUuid(pearl);
+        if (owner == null) {
+            info("Cannot release claim for " + pearl.pearlId + " after load: owner unknown");
+            return;
+        }
+        if (CACHE != null && CACHE.getEntityCache() != null && !hasPearlEntityAt(pearl.x, pearl.z)) {
+            removePearl(owner, pearl.pearlId);
+            info("Released pearl claim " + pearl.pearlId + " after load");
+            return;
+        }
+        synchronized (pendingClaimReleases) {
+            pendingClaimReleases.removeIf(pending ->
+                    owner.equals(pending.ownerUuid()) && pearl.pearlId.equals(pending.pearlId()));
+            pendingClaimReleases.add(new PendingClaimRelease(
+                    owner,
+                    pearl.pearlId,
+                    pearl.x,
+                    pearl.z,
+                    System.currentTimeMillis() + CLAIM_RELEASE_TIMEOUT_MS));
+        }
+        info("Pearl still present at [" + pearl.x + ", " + pearl.z + "]; will release claim "
+                + pearl.pearlId + " when it despawns");
+    }
+
+    private UUID findOwnerUuid(PearlPlus.StoredPearl pearl) {
+        if (pearl == null || CONFIG.client.extra.pearlPlus.players == null) {
+            return null;
+        }
+        for (var entry : CONFIG.client.extra.pearlPlus.players.entrySet()) {
+            if (entry.getValue() == null || entry.getValue().pearls == null) {
+                continue;
+            }
+            if (entry.getValue().pearls.containsValue(pearl)) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasPearlEntityAt(int blockX, int blockZ) {
+        if (CACHE == null || CACHE.getEntityCache() == null) {
+            return false;
+        }
+        return CACHE.getEntityCache().getEntities().values().stream()
+                .anyMatch(entity -> entity.getEntityType() == EntityType.ENDER_PEARL
+                        && Math.floor(entity.getX()) == blockX
+                        && Math.floor(entity.getZ()) == blockZ);
     }
 
     public String pearlsList(UUID ownerUuid) {
@@ -310,6 +634,55 @@ public class PearlManager {
         MODULE_LOG.info(message);
     }
 
+    private void debug(String message) {
+        if (!CONFIG.client.extra.pearlPlus.debug) {
+            return;
+        }
+        MODULE_LOG.info("[debug] " + message);
+    }
+
+    private void debugClickTarget(
+            PearlPlus.StoredPearl pearl,
+            BlockPos trapdoorPos,
+            int clickX,
+            int clickY,
+            int clickZ
+    ) {
+        if (!CONFIG.client.extra.pearlPlus.debug) {
+            return;
+        }
+        String blockName = blockNameAt(clickX, clickY, clickZ);
+        String trapdoorField = trapdoorPos == null
+                ? "none (clicking stored pearl block)"
+                : String.format("[%d, %d, %d]", (int) trapdoorPos.x(), (int) trapdoorPos.y(), (int) trapdoorPos.z());
+
+        debug("Flipping trapdoor for " + pearl.pearlId
+                + " stored=[" + pearl.x + ", " + pearl.y + ", " + pearl.z + "]"
+                + " trapdoor=" + trapdoorField
+                + " click=[" + clickX + ", " + clickY + ", " + clickZ + "] (" + blockName + ")");
+
+        notifier.discordAndIngameNotification(Embed.builder()
+                .title("PearlPlus Debug")
+                .addField("Pearl", pearl.pearlId, true)
+                .addField("Stored", String.format("[%d, %d, %d]", pearl.x, pearl.y, pearl.z), true)
+                .addField("Trapdoor", trapdoorField, false)
+                .addField("Clicking", String.format("[%d, %d, %d] %s", clickX, clickY, clickZ, blockName), false)
+                .primaryColor());
+    }
+
+    private static String blockNameAt(int x, int y, int z) {
+        if (CACHE == null || CACHE.getChunkCache() == null) {
+            return "unknown";
+        }
+        var section = CACHE.getChunkCache().getChunkSection(x, y, z);
+        if (section == null) {
+            return "unloaded";
+        }
+        int stateId = section.getBlock(x & 15, y & 15, z & 15);
+        var block = BLOCK_DATA.getBlockDataFromBlockStateId(stateId);
+        return block == null ? "unknown" : block.name();
+    }
+
     // Check if first hotbar slot (slot 0) contains ender pearls
     private boolean hasPearlsInHotbarSlot0() {
         if (CACHE == null || CACHE.getPlayerCache() == null) {
@@ -327,6 +700,30 @@ public class PearlManager {
         }
         
         return isEnderPearl(itemStack);
+    }
+
+    public boolean hasAnyEnderPearls() {
+        return countEnderPearlsInInventory() > 0;
+    }
+
+    public int countEnderPearlsInInventory() {
+        if (CACHE == null || CACHE.getPlayerCache() == null) {
+            return 0;
+        }
+        var playerInventory = CACHE.getPlayerCache().getPlayerInventory();
+        if (playerInventory == null) {
+            return 0;
+        }
+        int count = 0;
+        int end = Math.min(playerInventory.size(), 46);
+        for (int i = 9; i < end; i++) {
+            var itemStack = playerInventory.get(i);
+            if (itemStack instanceof org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack stack
+                    && stack.getId() == ItemRegistry.ENDER_PEARL.id()) {
+                count += stack.getAmount();
+            }
+        }
+        return count;
     }
 
     // Find pearls in inventory and move to hotbar slot 0
