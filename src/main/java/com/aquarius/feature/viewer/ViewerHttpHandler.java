@@ -552,6 +552,18 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return m;
     }
 
+    /** Asset name of a trim pattern/material: the registry key for a reference, else the inline definition's asset id. */
+    private static String trimPart(final org.geysermc.mcprotocollib.protocol.data.game.Holder<?> h, final String registry, final boolean pattern) {
+        if (h == null) return null;
+        if (h.isId()) return CACHE.getRegistriesCache().entryKey(registry, h.id());
+        final Object c = h.custom();
+        if (c instanceof org.geysermc.mcprotocollib.protocol.data.game.item.component.ArmorTrim.TrimPattern p) return stripNs(p.assetId());
+        if (c instanceof org.geysermc.mcprotocollib.protocol.data.game.item.component.ArmorTrim.TrimMaterial mt) return stripNs(mt.assetName());
+        return null;
+    }
+
+    private static String stripNs(final String s) { return s == null ? null : s.substring(s.indexOf(':') + 1); }
+
     /** Compact JSON for one item stack (null for an empty slot): name, count, durability, enchanted flag. */
     private Map<String, Object> itemJson(final ItemStack s) {
         if (s == null) return null;
@@ -567,8 +579,20 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
                 m.put("max", maxDamage);
             }
         }
-        final var ench = s.getDataComponentsOrEmpty().get(DataComponentTypes.ENCHANTMENTS);
-        if (ench != null) m.put("ench", true);
+        final var comps = s.getDataComponentsOrEmpty();
+        final var ench = comps.get(DataComponentTypes.ENCHANTMENTS);
+        if (ench != null && ench.getEnchantments() != null && !ench.getEnchantments().isEmpty()) m.put("ench", true);
+        final var stored = comps.get(DataComponentTypes.STORED_ENCHANTMENTS);
+        if (stored != null && stored.getEnchantments() != null && !stored.getEnchantments().isEmpty()) m.put("ench", true);
+        final Boolean glint = comps.get(DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE);
+        if (glint != null) m.put("glint", glint);           // explicit override wins over the enchant rule, both ways
+        final var trim = comps.get(DataComponentTypes.TRIM);
+        if (trim != null) {
+            final Map<String, Object> t = new LinkedHashMap<>();
+            t.put("pattern", trimPart(trim.pattern(), "minecraft:trim_pattern", true));
+            t.put("material", trimPart(trim.material(), "minecraft:trim_material", false));
+            m.put("trim", t);
+        }
         return m;
     }
 
