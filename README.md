@@ -54,7 +54,7 @@ AquariusProxy is ZenithProxy with the following changes:
 | Area | Change |
 | --- | --- |
 | **Package / branding** | Renamed `com.zenith` → `com.aquarius`; the product identifies as **AquariusProxy** (banner, jar, Discord). |
-| **Inventory engine** | Fixed `ShiftClick` quick-move so shift-clicking actually moves items on 2b2t / Grim-protected servers. Every container-using module depends on it — see [The ShiftClick fix](https://github.com/aquariusnetwork9/AquariusProxy/wiki/The-ShiftClick-Fix). |
+| **Inventory engine** | Fixed `ShiftClick` quick-move so shift-clicking actually moves items on 2b2t / Grim-protected servers. Every container-using module depends on it. |
 | **+ Module** | **AquariusMiner** — AFK single-block quarry with ender-chest storage, auto-restock, tool/food management, anti-stall self-healing. |
 | **+ Module** | **AquariusSniffer** — live/buffered packet capture with scenario templates + substring filters. |
 | **+ Module** | **PearlPlus** — stasis-pearl loader (whisper-to-load), baked in from the PearlPlus 2.2.1 plugin, with the PearlPlusWebAPI HTTP API built in for the PearlPlus client mod. |
@@ -68,7 +68,7 @@ AquariusProxy is ZenithProxy with the following changes:
 | **+ Module** | **Enchanter** — auto-builds max-template gear in an anvil station via the **cheapest anvil combine order**. |
 | **+ Stash system** | **StashScanner** + **OrderFiller** + native **Order System** — a Postgres/Redis-backed stash census, payment-gated order picker, and Discord order intake/manifest. Reuses the proxy's existing database + Discord layers. See the [Order System wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki/OrderSystem). |
 | **+ Access control (RBAC)** _(beta, new in 5.1.0)_ | Per-user **roles + tokens** that replace the whitelist — gating login, commands, movement, and a localhost HTTP API — with a Discord panel and an in-game mod GUI. Ships **off** (zero behavior change until enabled). See the [Access Control wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Access-Control). |
-| **+ Members channel** | An optional **read-only** Discord channel that mirrors a **coordinate-scrubbed** subset of notifications (online/offline/queue/prio/pearl-pulled/visual-range) for non-admin members. RBAC-gated by an **audience role** — coords + proxy IP stripped below their threshold (visual-range coords have a dedicated off-switch); commands never accepted there. Ships **off**. See the [Discord Bot guide](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Discord-Bot-Guide#members-channel-read-only-feed). |
+| **+ Members channel** | An optional **read-only** Discord channel that mirrors a **coordinate-scrubbed** subset of notifications (online/offline/queue/prio/pearl-pulled/visual-range) for non-admin members. RBAC-gated by an **audience role** — coords + proxy IP stripped below their threshold (visual-range coords have a dedicated off-switch); commands never accepted there. Ships **off**. |
 
 These modules are **native built-ins**: no plugin jars, no separate config files. They all default to **off** and add no overhead until enabled. Every setting lives in the main `config.json` under `client.extra.<module>` and is configured entirely through commands ([full reference on the wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Command-Reference)).
 
