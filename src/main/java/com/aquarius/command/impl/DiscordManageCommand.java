@@ -1,6 +1,7 @@
 package com.aquarius.command.impl;
 
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.aquarius.Globals;
 import com.aquarius.command.api.*;
 import com.aquarius.discord.Embed;
 import com.aquarius.util.MentionUtil;
@@ -9,9 +10,12 @@ import net.dv8tion.jda.api.requests.GatewayIntent;
 import net.dv8tion.jda.api.utils.ShutdownException;
 import net.dv8tion.jda.internal.utils.ShutdownReason;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
+import static com.mojang.brigadier.arguments.IntegerArgumentType.getInteger;
+import static com.mojang.brigadier.arguments.IntegerArgumentType.integer;
 import static com.aquarius.Globals.*;
 import static com.aquarius.command.brigadier.CustomStringArgumentType.getString;
 import static com.aquarius.command.brigadier.CustomStringArgumentType.wordWithChars;
@@ -44,7 +48,8 @@ public class DiscordManageCommand extends Command {
                 "manageDescription on/off",
                 "managePresence on/off",
                 "showNonWhitelistIP on/off",
-                "ignoreOtherBots on/off"
+                "ignoreOtherBots on/off",
+                "ignoreWebhooks on/off"
             )
             .build();
     }
@@ -122,20 +127,42 @@ public class DiscordManageCommand extends Command {
             .then(literal("token").requires(DiscordManageCommand::validateTerminalSource).then(argument("token", wordWithChars()).executes(c -> {
                 c.getSource().setSensitiveInput(true);
                 var token = getString(c, "token");
-                var result = validateToken(token);
-                if (!result.success()) {
-                    c.getSource().getEmbed()
-                        .title("Invalid Token")
-                        .description("Discord API returned an error during test login\n\n" + escape(result.error()));
-                    return ERROR;
-                }
-                CONFIG.discord.token = token;
                 c.getSource().getEmbed()
-                    .title("Token set!")
-                    .description("Discord bot will now restart if enabled");
-                if (DISCORD.isRunning())
-                    EXECUTOR.schedule(this::restartDiscordBot, 3, TimeUnit.SECONDS);
-                return OK;
+                    .title("Validating Token...")
+                    .description("May take up to 10 seconds");
+                CompletableFuture.supplyAsync(() -> validateToken(token))
+                    .orTimeout(10L, TimeUnit.SECONDS)
+                    .whenCompleteAsync((r, e) -> {
+                        if (r != null) {
+                            if (!r.success()) {
+                                c.getSource().getSource().logEmbed(c.getSource(), Embed.builder()
+                                    .title("Invalid Token")
+                                    .description("Discord API returned an error during test login\n\n" + escape(r.error()))
+                                    .errorColor());
+                            } else {
+                                CONFIG.discord.token = token;
+                                c.getSource().getEmbed()
+                                    .title("Token set!")
+                                    .description("Discord bot will now restart if enabled");
+                                if (DISCORD.isRunning()) {
+                                    EXECUTOR.schedule(this::restartDiscordBot, 3, TimeUnit.SECONDS);
+                                }
+                                Globals.saveConfigAsync();
+                            }
+                        } else {
+                            if (e != null) {
+                                c.getSource().getSource().logEmbed(c.getSource(), Embed.builder()
+                                    .title("Invalid Token")
+                                    .description("Discord API timeout\n\n" + escape(e.getMessage()))
+                                    .errorColor());
+                            } else {
+                                c.getSource().getSource().logEmbed(c.getSource(), Embed.builder()
+                                    .title("Invalid Token")
+                                    .description("Discord API timeout")
+                                    .errorColor());
+                            }
+                        }
+                    });
             })))
             .then(literal("role").requires(DiscordManageCommand::validateTerminalSource).then(argument("roleId", wordWithChars()).executes(c -> {
                 c.getSource().setSensitiveInput(true);
@@ -183,6 +210,16 @@ public class DiscordManageCommand extends Command {
                 CONFIG.discord.ignoreOtherBots = getToggle(c, "toggle");
                 c.getSource().getEmbed()
                     .title("Ignore Other Bots " + toggleStrCaps(CONFIG.discord.ignoreOtherBots));
+            })))
+            .then(literal("ignoreWebhooks").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.discord.ignoreWebhooks = getToggle(c, "toggle");
+                c.getSource().getEmbed()
+                    .title("Ignore Webhooks " + toggleStrCaps(CONFIG.discord.ignoreWebhooks));
+            })))
+            .then(literal("maxQueuedRequestsPerBucket").then(argument("limit", integer(0)).executes(c -> {
+                CONFIG.discord.maxQueuedRequestsPerBucket = getInteger(c, "limit");
+                c.getSource().getEmbed()
+                    .title("Max Queued Requests Per Bucket Set");
             })));
     }
 
@@ -204,6 +241,7 @@ public class DiscordManageCommand extends Command {
             .addField("Manage Presence", toggleStr(CONFIG.discord.managePresence))
             .addField("Show Non-Whitelist IP", toggleStr(CONFIG.discord.showNonWhitelistLoginIP))
             .addField("Ignore Other Bots", toggleStr(CONFIG.discord.ignoreOtherBots))
+            .addField("Ignore Webhooks", toggleStr(CONFIG.discord.ignoreWebhooks))
             .primaryColor();
     }
 

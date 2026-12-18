@@ -39,6 +39,11 @@ public enum Direction implements StringRepresentable {
         Direction.WEST
     );
 
+    public static final List<Direction> VERTICALS = ImmutableList.of(
+        Direction.UP,
+        Direction.DOWN
+    );
+
     public int x() {
         return this.normal.getX();
     }
@@ -74,6 +79,17 @@ public enum Direction implements StringRepresentable {
             case SOUTH -> org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.SOUTH;
             case WEST -> org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.WEST;
             case EAST -> org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.EAST;
+        };
+    }
+
+    public static Direction fromMcpl(org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction direction) {
+        return switch (direction) {
+            case DOWN -> DOWN;
+            case UP -> UP;
+            case NORTH -> NORTH;
+            case SOUTH -> SOUTH;
+            case WEST -> WEST;
+            case EAST -> EAST;
         };
     }
 

@@ -3,6 +3,7 @@ package com.aquarius.discord;
 import com.aquarius.Proxy;
 import com.aquarius.event.chat.DeathMessageChatEvent;
 import com.aquarius.event.client.*;
+import com.aquarius.event.discord.NotificationSentEvent;
 import com.aquarius.event.module.*;
 import com.aquarius.event.player.*;
 import com.aquarius.event.plugin.PluginLoadFailureEvent;
@@ -48,8 +49,6 @@ import static java.util.Objects.nonNull;
 
 public class NotificationEventListener {
     public static final NotificationEventListener INSTANCE = new NotificationEventListener();
-
-    private NotificationEventListener() {}
 
     public void subscribeEvents() {
         EVENT_BUS.subscribe(
@@ -101,7 +100,7 @@ public class NotificationEventListener {
         );
     }
 
-    private void handleScheduledTaskCommandExecutedEvent(TasksCommandExecutedEvent event) {
+    public void handleScheduledTaskCommandExecutedEvent(TasksCommandExecutedEvent event) {
         if (!CONFIG.client.extra.tasks.taskCommandExecutedNotification) return;
         sendEmbedMessage(Embed.builder()
             .title("Scheduled Task Executed")
@@ -117,7 +116,7 @@ public class NotificationEventListener {
         );
     }
 
-    private void handleSessionTimeLimitEvent(SessionTimeLimitWarningEvent event) {
+    public void handleSessionTimeLimitEvent(SessionTimeLimitWarningEvent event) {
         var embed = Embed.builder()
             .title("Session Time Limit Warning")
             .description(event.sessionTimeLimit().toHoursPart() + "h kick in: " + event.durationUntilKick().toMinutes() + "m")
@@ -129,7 +128,7 @@ public class NotificationEventListener {
         }
     }
 
-    private void handleSpawnPatrolTargetKilledEvent(SpawnPatrolTargetKilledEvent event) {
+    public void handleSpawnPatrolTargetKilledEvent(SpawnPatrolTargetKilledEvent event) {
         var embed = Embed.builder()
             .title("Target Killed")
             .addField("Target", "[" + event.profile().getName() + "](https://namemc.com/profile/" + event.profile().getId() + ")", false)
@@ -139,7 +138,7 @@ public class NotificationEventListener {
         sendEmbedMessage(embed);
     }
 
-    private void handleSpawnPatrolTargetAcquiredEvent(SpawnPatrolTargetAcquiredEvent event) {
+    public void handleSpawnPatrolTargetAcquiredEvent(SpawnPatrolTargetAcquiredEvent event) {
         var profile = event.targetProfile();
         var embed = Embed.builder()
             .title("Target Acquired")
@@ -180,7 +179,7 @@ public class NotificationEventListener {
         MembersFeed.mirror(MembersFeed.Notice.ONLINE, embedBuilder);
     }
 
-    private void handleClientConfigurationEnteringEvent(ClientConfigurationEvent.Entering event) {
+    public void handleClientConfigurationEnteringEvent(ClientConfigurationEvent.Entering event) {
         if (!CONFIG.client.extra.reconfiguringNotification) return;
         var embedBuilder = Embed.builder()
             .title("Reconfiguring...")
@@ -251,7 +250,7 @@ public class NotificationEventListener {
         EXECUTOR.execute(this::updatePresence);
     }
 
-    private void handleQueueWarning(QueueWarningEvent event) {
+    public void handleQueueWarning(QueueWarningEvent event) {
         var embed = Embed.builder()
             .title("Queue Warning")
             .addField("Queue Position", "[" + Queue.queuePositionStr() + "]", false)
@@ -577,7 +576,7 @@ public class NotificationEventListener {
         }
     }
 
-    private void handleBlacklistedPlayerConnectedEvent(BlacklistedPlayerConnectedEvent event) {
+    public void handleBlacklistedPlayerConnectedEvent(BlacklistedPlayerConnectedEvent event) {
         var embed = Embed.builder()
             .title("Blacklisted Player Disconnected")
             .errorColor();
@@ -628,7 +627,7 @@ public class NotificationEventListener {
         sendEmbedMessage(embed);
     }
 
-    private void handleDeathMessageChatEventKillMessage(DeathMessageChatEvent event) {
+    public void handleDeathMessageChatEventKillMessage(DeathMessageChatEvent event) {
         if (!CONFIG.client.extra.killMessage) return;
         event.deathMessage().killer().ifPresent(killer -> {
             if (!killer.name().equals(CONFIG.authentication.username)) return;
@@ -781,9 +780,9 @@ public class NotificationEventListener {
         var replayFile = event.replayFile();
         if (replayFile != null && CONFIG.client.extra.replayMod.sendRecordingsToDiscord) {
             try (InputStream in = new BufferedInputStream(new FileInputStream(replayFile))) {
-                // 10mb discord file attachment size limit
+                // 20mb discord file attachment size limit
                 long replaySizeMb = replayFile.length() / (1024 * 1024);
-                if (replaySizeMb > 10) {
+                if (replaySizeMb > 20) {
                     if (CONFIG.client.extra.replayMod.fileIOUploadIfTooLarge) {
                         DISCORD_LOG.info("Uploading large replay to file.io with size: {}", replayFile.length());
                         var notiEmbed = Embed.builder()
@@ -832,7 +831,7 @@ public class NotificationEventListener {
             sendEmbedMessage(embed);
     }
 
-    private void handlePluginLoadFailure(PluginLoadFailureEvent event) {
+    public void handlePluginLoadFailure(PluginLoadFailureEvent event) {
         String id = event.id() != null ? event.id() : "?";
         var embed = Embed.builder()
             .title("Plugin Load Failure")
@@ -843,7 +842,7 @@ public class NotificationEventListener {
         sendEmbedMessage(embed);
     }
 
-    private void handlePluginLoadedEvent(PluginLoadedEvent event) {
+    public void handlePluginLoadedEvent(PluginLoadedEvent event) {
         var embed = Embed.builder()
             .title("Plugin Loaded")
             .successColor()
@@ -851,7 +850,8 @@ public class NotificationEventListener {
             .addField("Description", escape(event.pluginInfo().description()))
             .addField("Version", escape(event.pluginInfo().version().toString()), false)
             .addField("URL", escape(event.pluginInfo().url()), false)
-            .addField("Author(s)", String.join(", ", event.pluginInfo().authors()), false);
+            .addField("Author(s)", String.join(", ", event.pluginInfo().authors()), false)
+            .addField("Mixins", event.pluginInfo().mixins().isEmpty() ? "no" : "yes");
         sendEmbedMessage(embed);
     }
 
@@ -860,18 +860,23 @@ public class NotificationEventListener {
      */
     public void sendEmbedMessage(Embed embed) {
         DISCORD.sendEmbedMessage(embed);
+        EVENT_BUS.postAsync(new NotificationSentEvent(embed, null));
     }
     public void sendEmbedMessage(String message, Embed embed) {
         DISCORD.sendEmbedMessage(message, embed);
+        EVENT_BUS.postAsync(new NotificationSentEvent(embed, message));
     }
     public void sendMessage(final String message) {
         DISCORD.sendMessage(message);
+        EVENT_BUS.postAsync(new NotificationSentEvent(null, message));
     }
-    void sendEmbedMessageWithButtons(String message, Embed embed, List<Button> buttons, Consumer<ButtonInteractionEvent> mapper, Duration timeout) {
+    public void sendEmbedMessageWithButtons(String message, Embed embed, List<Button> buttons, Consumer<ButtonInteractionEvent> mapper, Duration timeout) {
         DISCORD.sendEmbedMessageWithButtons(message, embed, buttons, mapper, timeout);
+        EVENT_BUS.postAsync(new NotificationSentEvent(embed, message));
     }
-    void sendEmbedMessageWithButtons(Embed embed, List<Button> buttons, Consumer<ButtonInteractionEvent> mapper, Duration timeout) {
+    public void sendEmbedMessageWithButtons(Embed embed, List<Button> buttons, Consumer<ButtonInteractionEvent> mapper, Duration timeout) {
         DISCORD.sendEmbedMessageWithButtons(embed, buttons, mapper, timeout);
+        EVENT_BUS.postAsync(new NotificationSentEvent(embed, null));
     }
     public void updatePresence(final OnlineStatus onlineStatus, final Activity activity) {
         DISCORD.setPresence(onlineStatus, activity);

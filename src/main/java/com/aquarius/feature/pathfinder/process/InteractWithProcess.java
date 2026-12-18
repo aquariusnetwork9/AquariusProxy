@@ -11,8 +11,9 @@ import com.aquarius.feature.pathfinder.PathingCommand;
 import com.aquarius.feature.pathfinder.PathingCommandType;
 import com.aquarius.feature.pathfinder.PathingRequestFuture;
 import com.aquarius.feature.pathfinder.goals.Goal;
+import com.aquarius.feature.pathfinder.goals.GoalBlock;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
-import com.aquarius.feature.pathfinder.movement.MovementHelper;
+import com.aquarius.feature.pathfinder.util.ToolSet;
 import com.aquarius.feature.player.*;
 import com.aquarius.feature.player.raycast.RaycastHelper;
 import com.aquarius.mc.block.*;
@@ -20,6 +21,7 @@ import com.aquarius.mc.item.ItemData;
 import com.aquarius.util.math.MathHelper;
 import lombok.Data;
 import org.cloudburstmc.math.vector.Vector2f;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.Pose;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.MoveToHotbarAction;
 import org.jspecify.annotations.Nullable;
@@ -87,11 +89,14 @@ public class InteractWithProcess extends BaritoneProcessHelper {
         }
         PathingCommand pathingCommand = t.pathingCommand();
         if (pathingCommand == null) {
-            if (t.succeeded() && future != null) {
-                future.complete(true);
-                future.notifyListeners();
+            var f = future;
+            if (t.succeeded() && f != null) {
+                f.complete(true);
             }
             onLostControl();
+            if (f != null && f.isAccepted()) {
+                f.notifyListeners();
+            }
             return new PathingCommand(null, PathingCommandType.DEFER);
         }
         if (calcFailed) {
@@ -144,10 +149,26 @@ public class InteractWithProcess extends BaritoneProcessHelper {
         }
 
         public void interact(Hand hand, PlaceTarget placeTarget, Rotation rotation) {
+            // must be sneaking on prior tick to hit server sneak-place codepath
+            if (CONFIG.client.extra.pathfinder.placeBlockSneak && !BOT.isSneaking()) {
+                INPUTS.submit(
+                    InputRequest.builder()
+                        .owner(this)
+                        .input(Input.builder()
+                            .sneaking(true)
+                            .build())
+                        .yaw(rotation.yaw())
+                        .pitch(rotation.pitch())
+                        .priority(Baritone.getPriority() + 1)
+                        .build()
+                );
+                return;
+            }
             var in = Input.builder()
                 .hand(hand)
                 .clickRequiresRotation(true)
                 .clickTarget(new ClickTarget.BlockPosition(placeTarget.supportingBlockState().x(), placeTarget.supportingBlockState().y(), placeTarget.supportingBlockState().z()))
+                .sneaking(CONFIG.client.extra.pathfinder.placeBlockSneak)
                 .rightClick(true);
             // will often need a second tick to place with rotation
             INPUTS.submit(
@@ -160,7 +181,7 @@ public class InteractWithProcess extends BaritoneProcessHelper {
                     .build()
             ).addInputExecutedListener(f -> {
                 if (futureSucceeded(f, placeTarget)) {
-                    PATH_LOG.info("Placed block at: [{}, {}, {}] with item: {}", x, y, z, placeItem);
+                    PATH_LOG.info("Placed block at: [{}, {}, {}] with item: {}", x, y, z, placeItem.name());
                     succeeded = true;
                 }
             });
@@ -231,7 +252,12 @@ public class InteractWithProcess extends BaritoneProcessHelper {
             }
             // todo: some antistuck func here
             int rangeSq = Math.max(2, ((int) Math.pow(BOT.getBlockReachDistance() - 1, 2)));
-            return new PathingCommand(new GoalNear(x, y, z, rangeSq), PathingCommandType.REVALIDATE_GOAL_AND_PATH);
+            Goal goal = new GoalNear(x, y, z, rangeSq);
+            var player = CACHE.getPlayerCache().getThePlayer().blockPos();
+            if (goal.isInGoal(player.x(), player.y(), player.z())) {
+                goal = new GoalBlock(x, y, z);
+            }
+            return new PathingCommand(goal, PathingCommandType.REVALIDATE_GOAL_AND_PATH);
         }
 
         public boolean targetValid() {
@@ -242,7 +268,7 @@ public class InteractWithProcess extends BaritoneProcessHelper {
             }
             if (World.isChunkLoadedBlockPos(x, z)) {
                 Block block = World.getBlock(x, y, z);
-                if (CONFIG.client.extra.pathfinder.placeBlockVerifyAbleToPlace && !block.isAir()) {
+                if (CONFIG.client.extra.pathfinder.placeBlockVerifyAbleToPlace && !block.replaceable()) {
                     info("A block: {} is already at [{}, {}, {}], stopping", block.name(), x, y, z);
                     return false;
                 }
@@ -255,8 +281,16 @@ public class InteractWithProcess extends BaritoneProcessHelper {
             int placeY = placeTarget.supportingBlockState().y();
             int placeZ = placeTarget.supportingBlockState().z();
             Position center = World.blockInteractionCenter(placeX, placeY, placeZ);
-            Vector2f centerRotation = RotationHelper.rotationTo(center.x(), center.y(), center.z());
-            var centerRaycastResult = RaycastHelper.playerEyeRaycastThroughToBlockTarget(placeX, placeY, placeZ, centerRotation.getX(), centerRotation.getY());
+            double srcX = CACHE.getPlayerCache().getX();
+            double srcY = CONFIG.client.extra.pathfinder.placeBlockSneak
+                ? CACHE.getPlayerCache().getY() + BOT.getEntityDimensions(Pose.SNEAKING).getEyeHeight()
+                : CACHE.getPlayerCache().getEyeY();
+            double srcZ = CACHE.getPlayerCache().getZ();
+            Vector2f centerRotation = RotationHelper.rotationTo(
+                center.x(), center.y(), center.z(),
+                srcX, srcY, srcZ
+            );
+            var centerRaycastResult = RaycastHelper.blockRaycastThroughToBlockTarget(placeX, placeY, placeZ, srcX, srcY, srcZ, centerRotation.getX(), centerRotation.getY(), BOT.getBlockReachDistance());
             if (centerRaycastResult.hit() && centerRaycastResult.x() == placeX && centerRaycastResult.y() == placeY && centerRaycastResult.z() == placeZ && centerRaycastResult.direction() == placeTarget.direction()) {
                 return new Rotation(centerRotation.getX(), centerRotation.getY());
             }
@@ -269,7 +303,7 @@ public class InteractWithProcess extends BaritoneProcessHelper {
             var posList = rotationStepList(center.x(), center.y(), center.z(), step, maxStep);
             for (var pos : posList) {
                 Vector2f rotation = RotationHelper.rotationTo(pos.x(), pos.y(), pos.z());
-                var raycastResult = RaycastHelper.playerEyeRaycastThroughToBlockTarget(placeX, placeY, placeZ, rotation.getX(), rotation.getY());
+                var raycastResult = RaycastHelper.blockRaycastThroughToBlockTarget(placeX, placeY, placeZ, srcX, srcY, srcZ, rotation.getX(), rotation.getY(), BOT.getBlockReachDistance());
                 if (raycastResult.hit() && raycastResult.x() == placeX && raycastResult.y() == placeY && raycastResult.z() == placeZ && raycastResult.direction() == placeTarget.direction()) {
                     return new Rotation(rotation.getX(), rotation.getY());
                 }
@@ -333,16 +367,53 @@ public class InteractWithProcess extends BaritoneProcessHelper {
 
         public List<PlaceTarget> findPlaceTargets() {
             ArrayList<PlaceTarget> validPlaces = new ArrayList<>();
+            var targetBlockState = World.getBlockState(x, y, z);
+            if (targetBlockState.block().replaceable() && !targetBlockState.getInteractionBoxes().isEmpty()) {
+                // blocks like grass will be replaced directly, so we don't need an adjacent block to place against
+                for (var faceVec : placeDirections) {
+                    validPlaces.add(new PlaceTarget(targetBlockState, faceVec));
+                }
+            }
             for (var faceVec : placeDirections) {
                 int dx = x + faceVec.x();
                 int dy = y + faceVec.y();
                 int dz = z + faceVec.z();
                 int blockStateId = World.getBlockStateId(dx, dy, dz);
-                if (!MovementHelper.canPlaceAgainst(blockStateId)) continue;
+                if (CONFIG.client.extra.pathfinder.placeBlockVerifyAbleToPlace && !canPlaceAgainst(blockStateId)) continue;
                 var blockState = World.getBlockState(dx, dy, dz);
                 validPlaces.add(new PlaceTarget(blockState, faceVec.invert()));
             }
             return validPlaces;
+        }
+
+        boolean canPlaceAgainst(int blockStateId) {
+            var interactionBoxes = BLOCK_DATA.getInteractionBoxesFromBlockStateId(blockStateId);
+            if (interactionBoxes.isEmpty()) return false;
+            var block = World.getBlock(blockStateId);
+            if (block.replaceable()) { // we can place, but we will place into the target instead of against, so this isn't valid
+                return false;
+            }
+            if (block.blockEntityType() != null
+                || block.blockTags().contains(BlockTags.TRAPDOORS)
+                || block.blockTags().contains(BlockTags.FENCE_GATES)
+                || block.blockTags().contains(BlockTags.DOORS)
+                || block.blockTags().contains(BlockTags.ANVIL)
+                || block.blockTags().contains(BlockTags.BEDS)
+                || block.blockTags().contains(BlockTags.PORTALS)
+                || block.blockTags().contains(BlockTags.BUTTONS)
+                || block.blockTags().contains(BlockTags.CANDLE_CAKES)
+                || block == BlockRegistry.LEVER
+                || block == BlockRegistry.DRAGON_EGG
+                || block == BlockRegistry.LOOM
+                || block == BlockRegistry.CARTOGRAPHY_TABLE
+                || block == BlockRegistry.GRINDSTONE
+                || block == BlockRegistry.SMITHING_TABLE
+                || block == BlockRegistry.STONECUTTER
+
+            ) {
+                return CONFIG.client.extra.pathfinder.placeBlockSneak;
+            }
+            return true;
         }
 
         @Override
@@ -367,6 +438,8 @@ public class InteractWithProcess extends BaritoneProcessHelper {
         private final boolean autoTool;
         private boolean isBreaking = false;
         private boolean succeeded = false;
+        private int toBreakStateId = -1;
+        private boolean toBreakStateIdentified = false;
 
         @Override
         public PathingCommand pathingCommand() {
@@ -375,7 +448,7 @@ public class InteractWithProcess extends BaritoneProcessHelper {
             if (canInteract()) {
                 Hand hand = Hand.MAIN_HAND;
                 if (autoTool) {
-                    int toolSlot = InventoryUtil.bestToolAgainst(BlockRegistry.STONE);
+                    int toolSlot = ToolSet.getBestInvSlot(BlockRegistry.STONE, CONFIG.client.extra.pathfinder.preferSilkTouch);
                     if (toolSlot >= 9) {
                         if (toolSlot < 36) { // in main inv
                             INVENTORY.submit(InventoryActionRequest.builder()
@@ -399,7 +472,12 @@ public class InteractWithProcess extends BaritoneProcessHelper {
             }
             // todo: some antistuck func here
             int rangeSq = Math.max(2, ((int) Math.pow(BOT.getBlockReachDistance() - 1, 2)));
-            return new PathingCommand(new GoalNear(x, y, z, rangeSq), PathingCommandType.REVALIDATE_GOAL_AND_PATH);
+            Goal goal = new GoalNear(x, y, z, rangeSq);
+            var player = CACHE.getPlayerCache().getThePlayer().blockPos();
+            if (goal.isInGoal(player.x(), player.y(), player.z())) {
+                goal = new GoalBlock(x, y, z);
+            }
+            return new PathingCommand(goal, PathingCommandType.REVALIDATE_GOAL_AND_PATH);
         }
 
         @Override
@@ -410,17 +488,14 @@ public class InteractWithProcess extends BaritoneProcessHelper {
         public boolean targetValid() {
             if (World.isChunkLoadedBlockPos(x, z)) {
                 Block block = World.getBlock(x, y, z);
-                if (block.isAir()) {
+                var currentTargetId = World.getBlockStateId(x, y, z);
+                if (block.isAir() || (toBreakStateIdentified && toBreakStateId != currentTargetId)) {
                     if (isBreaking) {
                         succeeded = true;
                         info("Block [{}, {}, {}] broken!", x, y, z);
                         return false;
                     }
-                    info("No block is at [{}, {}, {}], stopping", x, y, z);
-                    return false;
-                }
-                if (World.isFluid(block)) {
-                    info("A fluid {} is at [{}, {}, {}], stopping", block.name(), x, y, z);
+                    info("No block is at or target block has changed at [{}, {}, {}], stopping", x, y, z);
                     return false;
                 }
                 if (block.destroySpeed() < 0) {
@@ -453,6 +528,10 @@ public class InteractWithProcess extends BaritoneProcessHelper {
                 .leftClick(true);
             Position center = World.blockInteractionCenter(x, y, z);
             Vector2f rot = RotationHelper.rotationTo(center.x(), center.y(), center.z());
+            if (!isBreaking) {
+                toBreakStateId = World.getBlockStateId(x, y, z);
+                toBreakStateIdentified = true;
+            }
             INPUTS.submit(
                 InputRequest.builder()
                     .owner(this)
@@ -495,7 +574,12 @@ public class InteractWithProcess extends BaritoneProcessHelper {
             }
             // todo: some antistuck func here
             int rangeSq = Math.max(2, ((int) Math.pow(BOT.getBlockReachDistance() - 1, 2)));
-            return new PathingCommand(new GoalNear(x, y, z, rangeSq), PathingCommandType.REVALIDATE_GOAL_AND_PATH);
+            Goal goal = new GoalNear(x, y, z, rangeSq);
+            var player = CACHE.getPlayerCache().getThePlayer().blockPos();
+            if (goal.isInGoal(player.x(), player.y(), player.z())) {
+                goal = new GoalBlock(x, y, z);
+            }
+            return new PathingCommand(goal, PathingCommandType.REVALIDATE_GOAL_AND_PATH);
         }
 
         @Override
@@ -598,7 +682,12 @@ public class InteractWithProcess extends BaritoneProcessHelper {
             // todo: some antistuck func here
             int rangeSq = Math.max(2, ((int) Math.pow(BOT.getEntityInteractDistance() - 1, 2)));
             BlockPos entityPos = new BlockPos(MathHelper.floorI(entity.getX()), Math.round(entity.getY()), MathHelper.floorI(entity.getZ()));
-            return new PathingCommand(new GoalNear(entityPos, rangeSq), PathingCommandType.REVALIDATE_GOAL_AND_PATH);
+            Goal goal = new GoalNear(entityPos, rangeSq);
+            var player = CACHE.getPlayerCache().getThePlayer().blockPos();
+            if (goal.isInGoal(player.x(), player.y(), player.z())) {
+                goal = new GoalBlock(entityPos);
+            }
+            return new PathingCommand(goal, PathingCommandType.REVALIDATE_GOAL_AND_PATH);
         }
 
         @Override

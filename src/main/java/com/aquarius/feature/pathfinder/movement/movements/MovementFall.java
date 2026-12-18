@@ -9,7 +9,6 @@ import com.aquarius.feature.pathfinder.util.VecUtils;
 import com.aquarius.feature.player.Rotation;
 import com.aquarius.feature.player.RotationHelper;
 import com.aquarius.feature.player.World;
-import com.aquarius.mc.block.Block;
 import com.aquarius.mc.block.BlockPos;
 import com.aquarius.mc.block.BlockRegistry;
 import com.aquarius.mc.block.Direction;
@@ -71,8 +70,7 @@ public class MovementFall extends Movement {
         Rotation toDest = new Rotation(rotVec.getX(), rotVec.getY());
         Rotation targetRotation = null;
         int destState = BlockStateInterface.getId(dest);
-        Block destBlock = BlockStateInterface.getBlock(destState);
-        boolean isWater = World.isWater(destBlock);
+        boolean isWater = World.isWater(destState);
         if (!isWater && willPlaceBucket() && !playerFeet.equals(dest)) {
             return state.setStatus(MovementStatus.UNREACHABLE);
 //            if (!Inventory.isHotbarSlot(ctx.player().getInventory().findSlotMatchingItem(STACK_BUCKET_WATER)) || ctx.world().dimension() == Level.NETHER) {

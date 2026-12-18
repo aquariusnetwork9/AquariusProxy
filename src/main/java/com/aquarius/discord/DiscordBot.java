@@ -6,8 +6,9 @@ import com.aquarius.Proxy;
 import com.aquarius.command.api.CommandContext;
 import com.aquarius.command.api.CommandOutputHelper;
 import com.aquarius.command.api.DiscordCommandContext;
-import com.aquarius.event.message.DiscordMainChannelCommandReceivedEvent;
-import com.aquarius.event.message.DiscordRelayChannelMessageReceivedEvent;
+import com.aquarius.event.discord.DiscordMainChannelCommandReceivedEvent;
+import com.aquarius.event.discord.DiscordRelayChannelMessageReceivedEvent;
+import com.aquarius.event.discord.MainChannelMessageSentEvent;
 import com.aquarius.feature.autoupdater.AutoUpdater;
 import com.aquarius.feature.queue.Queue;
 import com.aquarius.module.impl.AutoReconnect;
@@ -33,6 +34,7 @@ import net.dv8tion.jda.api.exceptions.PermissionException;
 import net.dv8tion.jda.api.hooks.SimpleEventBusListener;
 import net.dv8tion.jda.api.requests.ErrorResponse;
 import net.dv8tion.jda.api.requests.GatewayIntent;
+import net.dv8tion.jda.api.requests.RestConfig;
 import net.dv8tion.jda.api.utils.FileUpload;
 import net.dv8tion.jda.api.utils.ShutdownException;
 import net.dv8tion.jda.api.utils.messages.MessageCreateBuilder;
@@ -153,6 +155,7 @@ public class DiscordBot {
                 CONFIG.discord.token,
                 asList(GatewayIntent.MESSAGE_CONTENT, GatewayIntent.GUILD_MESSAGES))
             .setActivity(Activity.customStatus("Disconnected"))
+            .setRestConfig(new RestConfig().setMaxQueuedRequestsPerBucket(CONFIG.discord.maxQueuedRequestsPerBucket))
             .setStatus(OnlineStatus.DO_NOT_DISTURB)
             .addEventListeners(new SimpleEventBusListener(jdaEventBus));
         this.jda = builder.build();
@@ -177,14 +180,21 @@ public class DiscordBot {
     }
 
     private void onMessageReceived(MessageReceivedEvent event) {
-        var member = event.getMember();
-        if (member == null) return;
-        if (member.getUser().isBot() && CONFIG.discord.ignoreOtherBots) return;
-        if (member.getId().equals(jda.getSelfUser().getId())) return;
+        var author = event.getAuthor();
+        if (author.getId().equals(jda.getSelfUser().getId())) return;
+        if (author.isBot()) {
+            if (event.isWebhookMessage()) {
+                if (CONFIG.discord.ignoreWebhooks) {
+                    return;
+                }
+            } else if (CONFIG.discord.ignoreOtherBots) {
+                return;
+            }
+        }
         if (CONFIG.discord.chatRelay.enable
             && !CONFIG.discord.chatRelay.channelId.isEmpty()
             && event.getMessage().getChannelId().equals(CONFIG.discord.chatRelay.channelId)
-            && !member.getId().equals(jda.getSelfUser().getId())) {
+            && !author.getId().equals(jda.getSelfUser().getId())) {
             EVENT_BUS.postAsync(new DiscordRelayChannelMessageReceivedEvent(event));
             return;
         }
@@ -221,11 +231,9 @@ public class DiscordBot {
     private void executeDiscordCommand(final DiscordMainChannelCommandReceivedEvent event) {
         try {
             var jdaEvent = event.event();
-            var member = event.member();
+            var author = event.event().getAuthor();
             var inputMessage = event.message().substring(CONFIG.discord.prefix.length());
-            var memberName = member.getUser().getName();
-            var memberId = member.getId();
-            DISCORD_LOG.info("{} ({}) executed discord command: {}", memberName, memberId, inputMessage);
+            DISCORD_LOG.info("{} ({}) executed discord command: {}", author.getName(), author.getId(), inputMessage);
             final CommandContext context = DiscordCommandContext.create(inputMessage, jdaEvent);
             COMMAND.execute(context);
             final MessageCreateData request = commandEmbedOutputToMessage(context);
@@ -308,7 +316,11 @@ public class DiscordBot {
     }
 
     public static String escape(String message) {
-        return message.replaceAll("_", "\\\\_");
+        return message.replace("_", "\\_").replace("*", "\\*").replace("`", "\\`");
+    }
+
+    public static String unescape(String message) {
+        return message.replace("\\_", "_").replace("\\*", "*").replace("\\`", "`");
     }
 
     void tickPresence() {
@@ -428,6 +440,7 @@ public class DiscordBot {
     public void sendEmbedMessage(@Nullable String message, Embed embed) {
         sendEmbedMessageTo(mainChannel, message, embed);
         CommandOutputHelper.logEmbedOutputToTerminal(embed);
+        EVENT_BUS.postAsync(new MainChannelMessageSentEvent(embed, message));
     }
 
     /** Post an embed to a specific channel id; falls back to the main channel if it can't be resolved. */
@@ -476,6 +489,7 @@ public class DiscordBot {
     public void sendMessage(final String message) {
         sendMessageTo(mainChannel, message);
         TERMINAL_LOG.info(message);
+        EVENT_BUS.postAsync(new MainChannelMessageSentEvent(null, message));
     }
 
     public void sendRelayMessage(final String message) {
@@ -526,6 +540,7 @@ public class DiscordBot {
         sendEmbedMessageWithButtonsTo(mainChannel, message, embed, buttons, eventConsumer, timeout);
         TERMINAL_LOG.info(message);
         CommandOutputHelper.logEmbedOutputToTerminal(embed);
+        EVENT_BUS.postAsync(new MainChannelMessageSentEvent(embed, message));
     }
 
     public void sendEmbedMessageWithButtons(Embed embed, List<Button> buttons, Consumer<ButtonInteractionEvent> mapper, Duration timeout) {

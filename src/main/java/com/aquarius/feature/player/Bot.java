@@ -14,7 +14,6 @@ import com.aquarius.mc.block.properties.api.BlockStateProperties;
 import com.aquarius.mc.dimension.DimensionRegistry;
 import com.aquarius.mc.entity.EntityData;
 import com.aquarius.mc.entity.EntityDimensions;
-import com.aquarius.mc.entity.EntityRegistry;
 import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.module.api.ModuleUtils;
 import com.aquarius.util.math.MathHelper;
@@ -25,11 +24,13 @@ import it.unimi.dsi.fastutil.doubles.DoubleSet;
 import lombok.Getter;
 import org.geysermc.mcprotocollib.protocol.data.game.PlayerListEntry;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.Effect;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.EntityEvent;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.EquipmentSlot;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.attribute.Attribute;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.attribute.AttributeModifier;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.attribute.AttributeType;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.attribute.ModifierOperation;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.EntityMetadata;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.MetadataTypes;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.Pose;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.type.ByteEntityMetadata;
@@ -38,6 +39,7 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerState;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PositionElement;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.type.EntityType;
+import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 import org.geysermc.mcprotocollib.protocol.data.game.item.component.DataComponentTypes;
 import org.geysermc.mcprotocollib.protocol.data.game.scoreboard.CollisionRule;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.level.ClientboundExplodePacket;
@@ -49,10 +51,7 @@ import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.Serve
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.level.ServerboundPlayerInputPacket;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.*;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
-import java.util.OptionalInt;
+import java.util.*;
 import java.util.concurrent.TimeUnit;
 
 import static com.github.rfresh2.EventConsumer.of;
@@ -87,6 +86,7 @@ public final class Bot extends ModuleUtils {
     );
     @Getter private boolean isSneaking;
     private boolean wasSneaking;
+    private boolean isSlowMovement;
     @Getter private boolean isSprinting;
     private boolean lastSprinting;
     private boolean isFlying;
@@ -104,7 +104,6 @@ public final class Bot extends ModuleUtils {
     private int ticksSinceLastPositionPacketSent;
     private final MutableVec3d stuckSpeedMultiplier = new MutableVec3d(0, 0, 0);
     @Getter private final MutableVec3d velocity = new MutableVec3d(0, 0, 0);
-    private boolean wasLeftClicking = false;
     private final Input movementInput = new Input();
     private InputRequestFuture inputRequestFuture = InputRequestFuture.rejected;
     private Input lastSentMovementInput = new Input(movementInput);
@@ -183,6 +182,12 @@ public final class Bot extends ModuleUtils {
     // todo: local attribute cache
     private static final Attribute DEFAULT_SPEED_ATTRIBUTE = new Attribute(AttributeType.Builtin.MOVEMENT_SPEED, 0.10000000149011612f);
     private Attribute speedAttribute = DEFAULT_SPEED_ATTRIBUTE;
+    private boolean tickSkipped = false;
+    private final double[] pistonDeltas = new double[]{0.0, 0.0, 0.0};
+    private int pistonDeltasGameTime;
+    private ItemStack useItem = Container.EMPTY_STACK;
+    private Hand usingItemHand = Hand.MAIN_HAND;
+    private boolean startedUsingItem = false;
 
     public Bot() {
         EVENT_BUS.subscribe(
@@ -200,7 +205,7 @@ public final class Bot extends ModuleUtils {
 
     private void tickWhilePlayerControlling(ClientTickEvent event) {
         if (!Proxy.getInstance().hasActivePlayer()) return;
-        syncFromCache(true);
+        syncFromCache(false);
         var currentPose = pose;
         updatePlayerPose();
         if (currentPose != pose) {
@@ -257,10 +262,21 @@ public final class Bot extends ModuleUtils {
 
     private void interactionTick() {
         try {
+            if (isUsingItem()) {
+                if (CONFIG.debug.botUseItemRequiresRightClickHold) {
+                    if (!movementInput.isRightClick()) {
+                        interactions.releaseUsingItem();
+                        releaseUsingItem();
+                    }
+                } else {
+                    // let server decide to release it for us
+                    // breaks ability for inputs API to release used item
+                    // but may be needed for older plugin compat
+                }
+            }
             if (movementInput.clickRequiresRotation) {
                 if (!MathHelper.isYawInRange(requestedYaw, yaw, 0.1f) || !MathHelper.isPitchInRange(requestedPitch, pitch, 0.1f)) {
                     interactions.stopDestroyBlock();
-                    wasLeftClicking = false;
                     return;
                 }
             }
@@ -270,33 +286,31 @@ public final class Bot extends ModuleUtils {
                     int blockX = raycast.block().x();
                     int blockY = raycast.block().y();
                     int blockZ = raycast.block().z();
-                    if (!wasLeftClicking && !interactions.isDestroying()) {
-                        interactions.startDestroyBlock(
+                    if (!interactions.isDestroying(blockX, blockY, blockZ)) {
+                        if (interactions.startDestroyBlock(
                             MathHelper.floorI(blockX),
                             MathHelper.floorI(blockY),
                             MathHelper.floorI(blockZ),
-                            raycast.block().direction());
-                        sendClientPacketAsync(new ServerboundSwingPacket(Hand.MAIN_HAND));
-                        wasLeftClicking = true;
-                        inputRequestFuture.setClickResult(ClickResult.LeftClickResult.startDestroyBlock(blockX, blockY, blockZ, raycast.block().block()));
-                        return;
+                            raycast.block().direction())
+                        ) {
+                            inputRequestFuture.setClickResult(ClickResult.LeftClickResult.startDestroyBlock(blockX, blockY, blockZ, raycast.block().block()));
+                        } else {
+                            interactions.stopDestroyBlock();
+                        }
                     } else {
                         if (interactions.continueDestroyBlock(
                             MathHelper.floorI(blockX),
                             MathHelper.floorI(blockY),
                             MathHelper.floorI(blockZ),
-                            raycast.block().direction())) {
-                            sendClientPacketAsync(new ServerboundSwingPacket(Hand.MAIN_HAND));
-                            wasLeftClicking = true;
+                            raycast.block().direction())
+                        ) {
+                            inputRequestFuture.setClickResult(ClickResult.LeftClickResult.continueDestroyBlock(blockX, blockY, blockZ, raycast.block().block()));
                         } else {
-                            // we could not continue breaking this block for some reason
-                            wasLeftClicking = false;
                             interactions.stopDestroyBlock();
-                            sendClientPacketAsync(new ServerboundSwingPacket(Hand.MAIN_HAND));
                         }
-                        inputRequestFuture.setClickResult(ClickResult.LeftClickResult.continueDestroyBlock(blockX, blockY, blockZ, raycast.block().block()));
-                        return;
                     }
+                    sendClientPacketAsync(new ServerboundSwingPacket(Hand.MAIN_HAND));
+                    return;
                 } else if (raycast.hit() && raycast.isEntity() && raycast.entity().entityData().attackable()) {
                     debug("Click attacking entity: {} [{}, {}, {}]", raycast.entity().entity().getEntityType(), raycast.entity().entity().getX(), raycast.entity().entity().getY(), raycast.entity().entity().getZ());
                     interactions.attackEntity(raycast.entity());
@@ -321,17 +335,23 @@ public final class Bot extends ModuleUtils {
                     interactions.interact(hand, raycast.entity());
                     sendClientPacketAsync(new ServerboundSwingPacket(hand));
                     inputRequestFuture.setClickResult(ClickResult.RightClickResult.useItemOnEntity(raycast.entity().entity()));
-                } else {
-                    debug("Right click {} use item", hand);
-                    interactions.useItem(hand);
-                    sendClientPacketAsync(new ServerboundSwingPacket(hand));
-                    inputRequestFuture.setClickResult(ClickResult.RightClickResult.useItem());
+                } else if (CACHE.getPlayerCache().getEquipment(hand) != Container.EMPTY_STACK) {
+                    if (isUsingItem()) {
+                        debug("Right click {} continue use item", hand);
+                        // todo: new right click result type?
+                        inputRequestFuture.setClickResult(ClickResult.RightClickResult.useItem());
+                    } else {
+                        debug("Right click {} use item", hand);
+                        var res = interactions.useItem(hand);
+                        sendClientPacketAsync(new ServerboundSwingPacket(hand));
+                        inputRequestFuture.setClickResult(ClickResult.RightClickResult.useItem());
+                        if (res == InteractionResult.CONSUME) {
+                            startUsingItem(hand);
+                        }
+                    }
                 }
             }
-            // todo: track ongoing right click item consumes
-            //  and if one is cancelled, do interactions.releaseUsingItem()
             interactions.stopDestroyBlock();
-            wasLeftClicking = false;
         } catch (final Exception e) {
             CLIENT_LOG.error("Error during interaction tick", e);
         }
@@ -339,10 +359,11 @@ public final class Bot extends ModuleUtils {
 
     void onInteractionTickSkipped() {
         interactions.stopDestroyBlock();
-        wasLeftClicking = false;
+        tickSkipped = true;
     }
 
     private void tick(final ClientBotTick event) {
+        tickSkipped = false;
         if (!CACHE.getChunkCache().isChunkLoaded((int) x >> 4, (int) z >> 4)) {
             onInteractionTickSkipped();
             return;
@@ -353,18 +374,23 @@ public final class Bot extends ModuleUtils {
             return;
         }
 
-        if (CACHE.getPlayerCache().getThePlayer().isSleeping()) {
+        if (CACHE.getPlayerCache().getThePlayer().isSleeping() && CONFIG.debug.botAutoExitBed) {
             debug("Player sleeping, sending leave bed packet");
             sendClientPacketAwait(new ServerboundPlayerCommandPacket(CACHE.getPlayerCache().getEntityId(), PlayerState.LEAVE_BED));
             onInteractionTickSkipped();
             return;
         }
 
+        if (CACHE.getPlayerCache().getThePlayer().isInVehicle()) {
+            // vehicle passengers ticked in EntityCache
+            // so player can move outside the bot tick logic in this class
+            syncRiddenPosition();
+        }
+
         // stop movement and interaction inputs while a container is open
         if (handleOpenContainer()) {
             movementInput.reset();
             this.inputRequestFuture.complete(false);
-            this.inputRequestFuture = InputRequestFuture.rejected;
         } else {
             if (!CONFIG.debug.botRotateBeforeInteract) {
                 interactionTick();
@@ -374,7 +400,12 @@ public final class Bot extends ModuleUtils {
             if (CONFIG.debug.botRotateBeforeInteract) {
                 interactionTick();
             }
+            updatingUsingItem();
         }
+
+        // if these aren't equal something has gone wrong
+        wasSneaking = CACHE.getPlayerCache().isSneaking();
+        lastSprinting = CACHE.getPlayerCache().isSprinting();
 
         updateInWaterStateAndDoFluidPushing();
 
@@ -388,10 +419,16 @@ public final class Bot extends ModuleUtils {
 
         updateFallFlying();
 
-        isSneaking = !isFlying
+        isSlowMovement = !isFlying
+            && !isSwimming
             && !CACHE.getPlayerCache().getThePlayer().isInVehicle()
             && canPlayerFitWithinBlocksAndEntitiesWhen(getCollisionBox(Pose.SNEAKING))
-            && (movementInput.sneaking || !CACHE.getPlayerCache().getThePlayer().isSleeping() && !canPlayerFitWithinBlocksAndEntitiesWhen(getCollisionBox(Pose.STANDING)));
+            && (wasSneaking || !CACHE.getPlayerCache().getThePlayer().isSleeping() && !canPlayerFitWithinBlocksAndEntitiesWhen(getCollisionBox(Pose.STANDING)))
+            || ((pose == Pose.SWIMMING || (!isFallFlying && pose == Pose.FALL_FLYING)) && !isTouchingWater);
+        if (CACHE.getPlayerCache().getThePlayer().isInVehicle()) {
+            isSlowMovement = false;
+        }
+        isSneaking = movementInput.sneaking;
         isSprinting = movementInput.sprinting
             && (lastSprinting || isOnGround())
             && (lastSprinting || !CACHE.getPlayerCache().getThePlayer().getPotionEffectMap().containsKey(Effect.BLINDNESS))
@@ -576,7 +613,6 @@ public final class Bot extends ModuleUtils {
             this.lastSprinting = this.isSprinting;
         }
         tickEntityPushing();
-        rideTick();
         var currentPose = pose;
         updatePlayerPose();
         if (currentPose != pose) {
@@ -589,9 +625,88 @@ public final class Bot extends ModuleUtils {
     }
 
     void postTick(ClientBotTick event) {
-        this.inputRequestFuture.notifyListeners();
+        this.inputRequestFuture.complete(!tickSkipped);
+        if (this.inputRequestFuture.getNow()) {
+            this.inputRequestFuture.notifyListeners();
+        }
         this.inputRequestFuture = InputRequestFuture.rejected;
-        sendClientPacket(ServerboundClientTickEndPacket.INSTANCE);
+        sendClientPacketAwait(ServerboundClientTickEndPacket.INSTANCE);
+    }
+
+    void updatingUsingItem() {
+        if (startedUsingItem) {
+            if (useItem != CACHE.getPlayerCache().getEquipment(usingItemHand)) {
+                this.stopUsingItem();
+            }
+        }
+    }
+
+    void startUsingItem(Hand hand) {
+        var item = CACHE.getPlayerCache().getEquipment(hand);
+        if (item != Container.EMPTY_STACK && !startedUsingItem) {
+            startedUsingItem = true;
+            usingItemHand = hand;
+            useItem = item;
+        }
+    }
+
+    void stopUsingItem() {
+        this.useItem = Container.EMPTY_STACK;
+        this.startedUsingItem = false;
+    }
+
+    public boolean isUsingItem() {
+        return startedUsingItem;
+    }
+
+    void releaseUsingItem() {
+        if (useItem != Container.EMPTY_STACK) {
+            // todo: only impl for crossbow
+//            if (this.useItem.useOnRelease()) {
+//                this.updatingUsingItem();
+//            }
+        }
+        stopUsingItem();
+    }
+
+    void completeUsingItem() {
+        if (this.isUsingItem()) {
+            if (!Objects.equals(this.useItem, CACHE.getPlayerCache().getEquipment(usingItemHand))) {
+                releaseUsingItem();
+            } else {
+                if (useItem != Container.EMPTY_STACK && this.isUsingItem()) {
+                    stopUsingItem();
+                }
+            }
+        }
+    }
+
+    public void onEntityEvent(EntityEvent event) {
+        if (event == EntityEvent.PLAYER_FINISH_USING_ITEM) {
+            completeUsingItem();
+        }
+    }
+
+    public void onMetadataUpdated(final List<EntityMetadata<?, ?>> metadata) {
+        for (var m : metadata) {
+            if (m.getId() == 8) { // https://minecraft.wiki/w/Java_Edition_protocol/Entity_metadata?oldid=2849368#Living_Entity
+                Byte mdVal = (Byte) m.getValue();
+                // from LivingEntity
+                if (startedUsingItem && useItem == Container.EMPTY_STACK) {
+                    useItem = CACHE.getPlayerCache().getEquipment(usingItemHand);
+                } else if (!startedUsingItem && useItem != Container.EMPTY_STACK) {
+                    useItem = Container.EMPTY_STACK;
+                }
+                // from LocalPlayer
+                var handActiveFlag = (mdVal & 1) > 0;
+                var hand = (mdVal & 2) > 0 ? Hand.OFF_HAND : Hand.MAIN_HAND;
+                if (handActiveFlag && !startedUsingItem) {
+                    startUsingItem(hand);
+                } else if (!handActiveFlag && startedUsingItem) {
+                    stopUsingItem();
+                }
+            }
+        }
     }
 
     private void tickEntities() {
@@ -702,18 +817,15 @@ public final class Bot extends ModuleUtils {
         float strafe = 0.0F;
         if (movementInput.pressingLeft) ++strafe;
         if (movementInput.pressingRight) --strafe;
-        // todo:
-//        if (isUsingItem && !isPassenger) {
-//            this.input.leftImpulse *= 0.2F;
-//            this.input.forwardImpulse *= 0.2F;
-//            this.sprintTriggerTime = 0;
-//        }
-        if (movementInput.sneaking) strafe *= sneakSpeed;
+        var usingItem = startedUsingItem && !CACHE.getPlayerCache().getThePlayer().isInVehicle();
+        if (usingItem) strafe *= 0.2F;
+        if (isSlowMovement) strafe *= sneakSpeed;
         strafe = strafe * 0.98f;
         float fwd = 0.0F;
         if (movementInput.pressingForward) ++fwd;
         if (movementInput.pressingBack) --fwd;
-        if (movementInput.sneaking) fwd *= sneakSpeed;
+        if (usingItem) fwd *= 0.2F;
+        if (isSlowMovement) fwd *= sneakSpeed;
         fwd = fwd * 0.98f;
         return new MutableVec3d(strafe, 0, fwd);
     }
@@ -748,11 +860,12 @@ public final class Bot extends ModuleUtils {
     }
 
     public void handlePlayerPosRotate(final int teleportId) {
-        syncFromCache(true);
-        CLIENT_LOG.info("Server teleport {} to: {}, {}, {}d", teleportId, this.x, this.y, this.z);
+        syncFromCache(false);
+        CLIENT_LOG.info("Server teleport {} to: {}, {}, {}", teleportId, String.format("%.8f", this.x), String.format("%.8f", this.y), String.format("%.8f", this.z));
         sendClientPacketAwait(new ServerboundAcceptTeleportationPacket(teleportId));
         sendClientPacketAwait(new ServerboundMovePlayerPosRotPacket(false, false, this.x, this.y, this.z, this.yaw, this.pitch));
         CLIENT_LOG.debug("Accepted teleport: {}", teleportId);
+        this.velocity.set(CACHE.getPlayerCache().getVelX(), CACHE.getPlayerCache().getVelY(), CACHE.getPlayerCache().getVelZ());
     }
 
     public void handlePlayerRotate() {
@@ -814,7 +927,7 @@ public final class Bot extends ModuleUtils {
                 waterSlowdown = 0.96f;
             }
             updateVelocity(waterSpeed, movementInputVec);
-            move();
+            move(MoverType.SELF, new MutableVec3d(velocity));
             if (horizontalCollision && onClimbable()) {
                 velocity.setY(0.2);
             }
@@ -828,7 +941,7 @@ public final class Bot extends ModuleUtils {
             velocity.setY(fluidFallingAdjustedY);
         } else { // lava
             updateVelocity(0.02f, movementInputVec);
-            move();
+            move(MoverType.SELF, new MutableVec3d(velocity));
             if (lavaHeight <= 0.4) {
                 velocity.multiply(0.5, 0.8, 0.5);
                 double fluidFallingAdjustedY;
@@ -880,13 +993,13 @@ public final class Bot extends ModuleUtils {
             velocity.add((lookVec.getX() / hLookVec * hVel - velocity.getX()) * 0.1, 0, (lookVec.getZ() / hLookVec * hVel - velocity.getZ()) * 0.1);
         }
         velocity.multiply(0.99, 0.98, 0.99);
-        move();
+        move(MoverType.SELF, new MutableVec3d(velocity));
     }
 
     private void travelInAir(MutableVec3d movementInputVec) {
         final Block floorBlock = World.getBlock(getVelocityAffectingPos());
-        float floorSlipperiness = floorBlock.friction();
-        float friction = this.onGround ? floorSlipperiness * 0.91f : 0.91F;
+        float floorSlipperiness = this.onGround ? floorBlock.friction() : 1.0f;
+        float friction = floorSlipperiness * 0.91f;
         applyMovementInput(movementInputVec, floorSlipperiness);
         if (!isFlying) velocity.setY(velocity.getY() - gravity);
         velocity.multiply(friction, 0.9800000190734863, friction);
@@ -945,8 +1058,11 @@ public final class Bot extends ModuleUtils {
         return adjustedMovement;
     }
 
-    private void move() {
-        MutableVec3d movement = new MutableVec3d(velocity);
+    private void move(MoverType type, MutableVec3d movement) {
+        if (type == MoverType.PISTON) {
+            limitPistonMovement(movement);
+            if (movement.lengthSquared() == 0) return;
+        }
         if (stuckSpeedMultiplier.lengthSquared() > 1.0E-7) {
             movement.multiply(stuckSpeedMultiplier.getX(), stuckSpeedMultiplier.getY(), stuckSpeedMultiplier.getZ());
             stuckSpeedMultiplier.set(0, 0, 0);
@@ -954,7 +1070,9 @@ public final class Bot extends ModuleUtils {
         }
 
         // in-place velocity update
-        maybeBackOffFromEdge(movement);
+        if (type == MoverType.SELF) {
+            maybeBackOffFromEdge(movement);
+        }
 
         var collidedVec = collide(movement);
 
@@ -989,6 +1107,48 @@ public final class Bot extends ModuleUtils {
         velocity.multiply(velocityMultiplier, 1.0, velocityMultiplier);
     }
 
+    private void limitPistonMovement(MutableVec3d movement) {
+        if (movement.lengthSquared() <= 1.0E-7) return;
+        int gameTime = CACHE.getPlayerCache().getThePlayer().getTickCount();
+        if (gameTime != pistonDeltasGameTime) {
+            Arrays.fill(pistonDeltas, 0.0);
+            pistonDeltasGameTime = gameTime;
+        }
+        if (movement.getX() != 0.0) {
+            double d = applyPistonMovementRestriction(Direction.Axis.X, movement.getX());
+            movement.set(Math.abs(d) <= 1.0E-5F ? 0 : d, 0, 0);
+        } else if (movement.getY() != 0.0) {
+            double d = applyPistonMovementRestriction(Direction.Axis.Y, movement.getY());
+            movement.set(0, Math.abs(d) <= 1.0E-5F ? 0 : d, 0);
+        } else if (movement.getZ() != 0.0) {
+            double d = applyPistonMovementRestriction(Direction.Axis.Z, movement.getZ());
+            movement.set(0, 0, Math.abs(d) <= 1.0E-5F ? 0 : d);
+        }
+    }
+
+    private double applyPistonMovementRestriction(Direction.Axis axis, double distance) {
+        int i = axis.ordinal();
+        double clamped = Math.clamp(distance + pistonDeltas[i], -0.51, 0.51);
+        distance = clamped - pistonDeltas[i];
+        pistonDeltas[i] = clamped;
+        return distance;
+    }
+
+    public boolean canBePushedByPistons() {
+        return !Proxy.getInstance().hasActivePlayer()
+            && CACHE.getPlayerCache().getGameMode() != GameMode.SPECTATOR
+            && !CACHE.getPlayerCache().getThePlayer().isInVehicle();
+    }
+
+    public void moveByPiston(MutableVec3d movement) {
+        move(MoverType.PISTON, movement);
+        tryCheckInsideBlocks();
+    }
+
+    public boolean isSupportedBy(BlockPos pos) {
+        return supportingBlockPos.isPresent() && supportingBlockPos.get().equals(pos);
+    }
+
     private boolean isHorizontalCollisionMinor() {
         float yawRads = yaw * (float) (Math.PI / 180.0);
         double sinYaw = Math.sin(yawRads);
@@ -1021,7 +1181,8 @@ public final class Bot extends ModuleUtils {
     }
 
     private void tryCheckInsideBlocks() {
-        var collidingBlockStates = World.getCollidingBlockStatesInside(playerCollisionBox);
+        // blockstates we're checking don't all have collision boxes, so no intersect check
+        var collidingBlockStates = World.getBlockStatesInside(playerCollisionBox);
         if (collidingBlockStates.isEmpty()) return;
         for (int i = 0; i < collidingBlockStates.size(); i++) {
             var localState = collidingBlockStates.get(i);
@@ -1226,7 +1387,7 @@ public final class Bot extends ModuleUtils {
 
             velocity.set(velX, velY, velZ);
         }
-        move();
+        move(MoverType.SELF, new MutableVec3d(velocity));
         if (horizontalCollision || movementInput.jumping) {
             Block inBlock = World.getBlock(MathHelper.floorI(x), MathHelper.floorI(y), MathHelper.floorI(z));
             if (onClimbable() || inBlock == BlockRegistry.POWDER_SNOW) { // todo: or inside powder snow
@@ -1371,15 +1532,25 @@ public final class Bot extends ModuleUtils {
     }
 
     private float getMovementSpeed(float slipperiness) {
-        return this.onGround ? this.speed * (0.21600002f / (slipperiness * slipperiness * slipperiness)) : 0.02f;
+        return this.onGround ? this.speed * (0.21600002f / (slipperiness * slipperiness * slipperiness)) : getPlayerFlyingSpeed();
+    }
+
+    private float getPlayerFlyingSpeed() {
+        if (isFlying && !CACHE.getPlayerCache().getThePlayer().isInVehicle()) {
+            return isSprinting() ? this.flyingSpeed * 2.0f : this.flyingSpeed;
+        } else {
+            return this.isSprinting() ? 0.025999999F : 0.02F;
+        }
     }
 
     private float getBlockSpeedFactor() {
         if (this.isFallFlying || this.isFlying) return 1.0f;
-        Block inBlock = World.getBlock(MathHelper.floorI(x), MathHelper.floorI(y), MathHelper.floorI(z));
+        int blockX = MathHelper.floorI(x);
+        int blockY = MathHelper.floorI(y);
+        int blockZ = MathHelper.floorI(z);
+        Block inBlock = World.getBlock(blockX, blockY, blockZ);
         float inBlockSpeedFactor = inBlock.speedFactor();
-        if (inBlockSpeedFactor != 1.0f || World.isWater(inBlock)) return inBlockSpeedFactor;
-        int blockX, blockY, blockZ;
+        if (inBlockSpeedFactor != 1.0f || World.isWater(World.getBlockStateId(blockX, blockY, blockZ))) return inBlockSpeedFactor;
         if (supportingBlockPos.isPresent()) {
             BlockPos pos = supportingBlockPos.get();
             blockX = pos.x();
@@ -1418,18 +1589,31 @@ public final class Bot extends ModuleUtils {
         this.velocity.set(0, 0, 0);
         this.supportingBlockPos = Optional.empty();
         this.onGroundNoBlocks = false;
+        this.startedUsingItem = false;
+        this.useItem = Container.EMPTY_STACK;
+        this.usingItemHand = Hand.MAIN_HAND;
         if (full) {
-            this.isSneaking = this.wasSneaking = false;
+            this.isSneaking = this.wasSneaking = isSlowMovement = false;
             this.isSprinting = this.lastSprinting = false;
         } else {
-            this.isSneaking = this.wasSneaking = CACHE.getPlayerCache().isSneaking();
+            this.isSneaking = this.wasSneaking = isSlowMovement = CACHE.getPlayerCache().isSneaking();
             this.isSprinting = this.lastSprinting = CACHE.getPlayerCache().isSprinting();
         }
         this.isSwimming = CACHE.getPlayerCache().getThePlayer().isSwimming();
         updateFallFlying();
-        rideTick();
         syncPlayerCollisionBox();
         updateAttributes();
+    }
+
+    // will cause desync unless we know that player is in a vehicle
+    private void syncRiddenPosition() {
+        if (!CACHE.getPlayerCache().getThePlayer().isInVehicle()) return;
+        this.x = CACHE.getPlayerCache().getX();
+        this.y = CACHE.getPlayerCache().getY();
+        this.z = CACHE.getPlayerCache().getZ();
+        this.yaw = CACHE.getPlayerCache().getYaw();
+        this.pitch = CACHE.getPlayerCache().getPitch();
+        syncPlayerCollisionBox();
     }
 
     private void updateInWaterStateAndDoFluidPushing() {
@@ -1485,9 +1669,13 @@ public final class Bot extends ModuleUtils {
                     var fluidState = World.getFluidState(blockState.id());
                     if (fluidState == null) continue;
                     if (waterFluid) {
-                        if (!World.isWater(blockState.block())) continue;
+                        if (!fluidState.water()) {
+                            continue;
+                        }
                     } else {
-                        if (blockState.block() != BlockRegistry.LAVA) continue;
+                        if (!fluidState.lava()) {
+                            continue;
+                        }
                     }
                     float fluidHeight = World.getFluidHeight(fluidState, x, y, z);
                     if (fluidHeight == 0 || (fluidHeightToWorld = y + fluidHeight) < playerCollisionBox.minY() + 0.001) continue;
@@ -1574,11 +1762,28 @@ public final class Bot extends ModuleUtils {
     }
 
     private boolean suffocatesAt(int blockPosX, int blockPosY, int blockPosZ) {
-        var cb = new LocalizedCollisionBox(blockPosX, blockPosX + 1, playerCollisionBox.minY(), playerCollisionBox.maxY(), blockPosZ, blockPosZ + 1, blockPosX, blockPosY, blockPosZ);
+        var cb = new LocalizedCollisionBox(blockPosX, blockPosX + 1, playerCollisionBox.minY(), playerCollisionBox.maxY(), blockPosZ, blockPosZ + 1, blockPosX, blockPosY, blockPosZ)
+            .inflate(-1.0E-7, -1.0E-7, -1.0E-7);
         var states = World.getCollidingBlockStatesInside(cb);
         // todo: this is not correct, there's more state we don't have in the blockstate
-        //  but falling blocks do indeed suffocate us
-        return states.stream().anyMatch(state -> state.block().fallingBlock());
+        // todo: extract all this logic from data generator, vanilla has a `isSuffocating` lambda property on blockstate
+        return states.stream().anyMatch(state -> {
+            if (state.block() == BlockRegistry.FARMLAND
+                || state.block() == BlockRegistry.SOUL_SAND
+                || state.block() == BlockRegistry.DIRT_PATH
+                || state.block() == BlockRegistry.MUD
+            ) {
+                return true;
+            }
+            return state.block() != BlockRegistry.COBWEB
+                && state.block() != BlockRegistry.BAMBOO_SAPLING
+                && state.block() != BlockRegistry.MANGROVE_ROOTS
+                && state.block() != BlockRegistry.MOVING_PISTON
+                && state.block() != BlockRegistry.COPPER_GRATE
+                && !state.block().blockTags().contains(BlockTags.LEAVES)
+                && !state.block().name().contains("glass")
+                && state.isSolidBlock() && state.isShapeFullBlock();
+        });
     }
 
     private boolean resyncTeleport() {
@@ -1600,7 +1805,8 @@ public final class Bot extends ModuleUtils {
                     .setYaw((packet.getRelatives().contains(PositionElement.Y_ROT) ? cache.getYaw() : 0.0f) + packet.getYaw())
                     .setPitch((packet.getRelatives().contains(PositionElement.X_ROT) ? cache.getPitch() : 0.0f) + packet.getPitch());
                 debug("Sending queued teleport: {}", packet.getId());
-                syncFromCache(true);
+                syncFromCache(false);
+                this.velocity.set(CACHE.getPlayerCache().getVelX(), CACHE.getPlayerCache().getVelY(), CACHE.getPlayerCache().getVelZ());
                 sendClientPacketAwait(new ServerboundAcceptTeleportationPacket(packet.getId()));
                 sendClientPacketAwait(new ServerboundMovePlayerPosRotPacket(false, false, x, y, z, yaw, pitch));
             }
@@ -1712,28 +1918,10 @@ public final class Bot extends ModuleUtils {
         return levelCbs;
     }
 
-    private void rideTick() {
-        var player = CACHE.getPlayerCache().getThePlayer();
-        if (!player.isInVehicle()) return;
-        var vehicle = CACHE.getEntityCache().get(player.getVehicleId());
-        if (vehicle == null) return;
-        var vehicleEntityData = vehicle.getEntityData();
-        var vehicleAttachment = vehicleEntityData.entityAttachment();
-        if (vehicleAttachment == null) return;
-        var playerAttachment = EntityRegistry.PLAYER.entityAttachment();
-        if (playerAttachment == null) return;
-        var vehicleAttachY = vehicle.getY() + vehicleAttachment.passenger();
-        var playerAttachY = playerAttachment.vehicle();
-        x = vehicle.getX();
-        y = vehicleAttachY - playerAttachY;
-        z = vehicle.getZ();
-        CACHE.getPlayerCache().getThePlayer().setX(x).setY(y).setZ(z);
-    }
-
     // ============================== Boat control (AbstractBoat tick port) ==============================
     // Engaged by the Boat module. While active and seated in a boat, the in-vehicle branch of tick() calls
     // tickBoatControl(): we run Minecraft's boat physics locally, write the result onto the boat entity in the
-    // cache (so the existing rideTick() snaps the bot onto it), and report it to the server via MoveVehicle —
+    // cache (so EntityCache's passenger tick snaps the bot onto it), and report it to the server via MoveVehicle —
     // the same packets a vanilla client sends while rowing.
 
     public void startBoatControl() {
@@ -1783,7 +1971,7 @@ public final class Bot extends ModuleUtils {
 
         tickBoatPhysics();
 
-        // Publish the new transform onto the boat entity so rideTick() positions the bot on the moved boat.
+        // Publish the new transform onto the boat entity so the passenger tick positions the bot on the moved boat.
         vehicle.setX(boatX).setY(boatY).setZ(boatZ).setYaw(boatYaw).setPitch(0f);
         this.yaw = boatYaw; // face the bot along the boat heading
 

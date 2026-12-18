@@ -39,7 +39,9 @@ public class ReleaseChannelCommand extends Command {
         "1.21.10",
         "1.21.11",
         "26.1.1",
-        "26.1.2"
+        "26.1.2",
+        "26.2.0",
+        "26.3.0"
     );
 
     @Override
@@ -56,7 +58,8 @@ public class ReleaseChannelCommand extends Command {
             """)
             .usageLines(
                 "list",
-                "set <platform> <minecraft version>"
+                "set <platform> <minecraft version>",
+                "set <platform> <minecraft version> pre"
             )
             .aliases(
                 "release",
@@ -76,41 +79,41 @@ public class ReleaseChannelCommand extends Command {
                     .primaryColor();
             }))
             .then(literal("set").requires(Command::validateAccountOwner)
-                .then(argument("channel", enumStrings(PLATFORMS))
+                .then(argument("platform", enumStrings(PLATFORMS))
                     .then(argument("minecraft_version", enumStrings(MINECRAFT_VERSIONS)).executes(c -> {
-                            final String channel = getString(c, "channel");
+                            final String platform = getString(c, "platform");
                             final String minecraft_version = getString(c, "minecraft_version");
-                            setChannel(c, channel, minecraft_version, null, false);
+                            setChannel(c, platform, minecraft_version, null, false);
                             return OK;
                         })
                         .then(literal("force").executes(c -> {
-                            final String channel = getString(c, "channel");
+                            final String platform = getString(c, "platform");
                             final String minecraft_version = getString(c, "minecraft_version");
-                            setChannel(c, channel, minecraft_version, null, true);
+                            setChannel(c, platform, minecraft_version, null, true);
                             return OK;
                         }))
                         .then(literal("pre").executes(c -> {
-                                final String channel = getString(c, "channel");
+                                final String platform = getString(c, "platform");
                                 final String minecraft_version = getString(c, "minecraft_version");
-                                setChannel(c, channel, minecraft_version, "pre", false);
+                                setChannel(c, platform, minecraft_version, "pre", false);
                                 return OK;
                             })
                             .then(literal("force").executes(c -> {
-                                final String channel = getString(c, "channel");
+                                final String platform = getString(c, "platform");
                                 final String minecraft_version = getString(c, "minecraft_version");
-                                setChannel(c, channel, minecraft_version, "pre", true);
+                                setChannel(c, platform, minecraft_version, "pre", true);
                                 return OK;
                             })))
                         .then(literal("dev").executes(c -> {
-                                final String channel = getString(c, "channel");
+                                final String platform = getString(c, "platform");
                                 final String minecraft_version = getString(c, "minecraft_version");
-                                setChannel(c, channel, minecraft_version, "dev", false);
+                                setChannel(c, platform, minecraft_version, "dev", false);
                                 return OK;
                             })
                             .then(literal("force").executes(c -> {
-                                final String channel = getString(c, "channel");
+                                final String platform = getString(c, "platform");
                                 final String minecraft_version = getString(c, "minecraft_version");
-                                setChannel(c, channel, minecraft_version, "dev", true);
+                                setChannel(c, platform, minecraft_version, "dev", true);
                                 return OK;
                             }))))));
     }
@@ -121,8 +124,8 @@ public class ReleaseChannelCommand extends Command {
             .addField("Current Release Channel", LAUNCH_CONFIG.release_channel, false);
     }
 
-    private void setChannel(com.mojang.brigadier.context.CommandContext<CommandContext> c, String channel, String minecraft_version, String suffix, boolean force) {
-        if (!PLATFORMS.contains(channel) && !force) {
+    private void setChannel(com.mojang.brigadier.context.CommandContext<CommandContext> c, String platform, String minecraft_version, String suffix, boolean force) {
+        if (!PLATFORMS.contains(platform) && !force) {
             c.getSource().getEmbed()
                 .title("Invalid Platform!")
                 .description("Available platforms: " + PLATFORMS)
@@ -136,7 +139,22 @@ public class ReleaseChannelCommand extends Command {
                 .errorColor();
             return;
         }
-        if (channel.equals("linux") && !force) {
+        if (!LAUNCH_CONFIG.auto_update && !force) {
+            c.getSource().getEmbed()
+                .title("Error: AutoUpdate Disabled")
+                .description("""
+                    You cannot change release channels while AutoUpdate is disabled.
+
+                    AquariusProxy will be unable to restart.
+
+                    `autoUpdate on` then try again.
+
+                    or override this check with the `force` arg: `channel set <platform> <minecraft_version> force`
+                    """)
+                .errorColor();
+            return;
+        }
+        if (platform.equals("linux") && !force) {
             if (!validateLinuxPlatform()) {
                 c.getSource().getEmbed()
                     .title("Invalid Platform!")
@@ -145,7 +163,7 @@ public class ReleaseChannelCommand extends Command {
                 return;
             }
         }
-        LAUNCH_CONFIG.release_channel = channel + "." + minecraft_version;
+        LAUNCH_CONFIG.release_channel = platform + "." + minecraft_version;
         if (suffix != null) LAUNCH_CONFIG.release_channel += "." + suffix;
         c.getSource().getEmbed()
             .title("Release Channel Updated!")

@@ -34,7 +34,7 @@ public final class MovementHelper {
 //            return true;
 //        }
         Block b = BlockStateInterface.getBlock(state);
-        return // Baritone.settings().blocksToDisallowBreaking.value.contains(b) ||
+        return CONFIG.client.extra.pathfinder.blocksToDisallowBreaking.contains(b.name()) ||
             b == BlockRegistry.ICE // ice becomes water, and water can mess up the path
                 || b.name().startsWith("infested_") // b instanceof InfestedBlock // obvious reasons
                 // call context.get directly with x,y,z. no need to make 5 new BlockPos for no reason
@@ -68,7 +68,7 @@ public final class MovementHelper {
         }
         // only pure liquids for now
         // waterlogged blocks can have closed bottom sides and such
-        if (isLiquid(block)) {
+        if (isLiquid(state)) {
             if (directlyAbove) {
                 return true;
             }
@@ -76,19 +76,20 @@ public final class MovementHelper {
             if (fluidState != null && fluidState.source()) return true; // source blocks like to flow horizontally
 
             // everything else will prefer flowing down
-            return !isLiquid(BlockStateInterface.getBlock(x, y -1, z)); // assume everything is in a static state
+            return !isLiquid(BlockStateInterface.getId(x, y -1, z)); // assume everything is in a static state
         }
         return World.getFluidState(x, y, z) != null;
     }
 
     static boolean freeForFallingBlock(int x, int y, int z) {
         var block = BlockStateInterface.getBlock(x, y, z);
+        var state = BlockStateInterface.getId(x, y, z);
         if (block.fallingBlock()) {
             return freeForFallingBlock(x, y - 1, z);
         }
         return block.isAir()
             || block == BlockRegistry.FIRE || block == BlockRegistry.SOUL_FIRE
-            || isLiquid(block)
+            || isLiquid(state)
             || block.replaceable();
 
     }
@@ -150,9 +151,9 @@ public final class MovementHelper {
         if (block == BlockRegistry.POWDER_SNOW) {
             return NO;
         }
-//        if (Baritone.settings().blocksToAvoid.value.contains(block)) {
-//            return NO;
-//        }
+        if (CONFIG.client.extra.pathfinder.blocksToAvoid.contains(block.name())) {
+            return NO;
+        }
         if (block.blockTags().contains(BlockTags.DOORS) || block.blockTags().contains(BlockTags.FENCE_GATES)) {
             // TODO this assumes that all doors in all mods are openable
             if (block == BlockRegistry.IRON_DOOR) {
@@ -173,8 +174,12 @@ public final class MovementHelper {
             // it would otherwise make long distance pathing through snowy biomes impossible
             return MAYBE;
         }
-        boolean isFluid = World.isFluid(block);
+        boolean isFluid = World.isFluid(blockStateId);
         if (isFluid) {
+            // can't walk through waterlogged blocks with collision boxes
+            if (!BLOCK_DATA.getCollisionBoxesFromBlockStateId(blockStateId).isEmpty()) {
+                return NO;
+            }
             FluidState fluidState = World.getFluidState(blockStateId);
             if (fluidState != null) {
                 return MAYBE;
@@ -213,11 +218,22 @@ public final class MovementHelper {
             // ok, it's low enough we could walk through it, but is it supported?
             return canWalkOn(x, y - 1, z);
         }
-
-        boolean isFluid = World.isFluid(block);
+        boolean isFluid = World.isFluid(blockStateId);
         if (isFluid) {
-            var playerInLava = PlayerContext.INSTANCE.player().isTouchingLava() || MovementHelper.isLava(World.getBlock(PlayerContext.INSTANCE.playerFeet()));
-            var playerInWater = PlayerContext.INSTANCE.player().isTouchingWater() || MovementHelper.isWater(World.getBlock(PlayerContext.INSTANCE.playerFeet()));
+            var feet = PlayerContext.INSTANCE.playerFeet();
+            var playerInLava = PlayerContext.INSTANCE.player().isTouchingLava();
+            var playerInWater = PlayerContext.INSTANCE.player().isTouchingWater();
+            for (int yy = 0; yy < 2; yy++) {
+                var b = World.getBlockState(feet.below(yy));
+                if (b.block().isAir()) continue;
+                if (MovementHelper.isLava(b.id())) {
+                    playerInLava = true;
+                }
+                if (MovementHelper.isWater(b.id())) {
+                    playerInWater = true;
+                }
+                break;
+            }
             var playerInFluid = playerInLava || playerInWater;
             if (isFlowing(x, y, z) && !playerInFluid) {
                 return false;
@@ -228,13 +244,14 @@ public final class MovementHelper {
 //            }
 
             Block up = BlockStateInterface.getBlock(x, y + 1, z);
-            if (World.isFluid(up) || up == BlockRegistry.LILY_PAD) {
+            var upState = BlockStateInterface.getId(x, y + 1, z);
+            if (World.isFluid(upState) || up == BlockRegistry.LILY_PAD) {
                 return false;
             }
-            if (isLava(block)) {
+            if (isLava(blockStateId)) {
                 return playerInLava;
             }
-            return World.isWater(block);
+            return World.isWater(blockStateId);
         }
 
         return BlockStateInterface.isPathfindable(blockStateId);
@@ -260,7 +277,7 @@ public final class MovementHelper {
             || block.blockTags().contains(BlockTags.DOORS)
             || block.blockTags().contains(BlockTags.FENCE_GATES)
             || block == BlockRegistry.SNOW
-            || World.isFluid(block)
+            || World.isFluid(state)
             || block.blockTags().contains(BlockTags.TRAPDOORS)
             || block == BlockRegistry.END_PORTAL
             || block == BlockRegistry.END_PORTAL_FRAME
@@ -372,8 +389,9 @@ public final class MovementHelper {
         return requireNonNullElse(openProperty, true);
     }
 
-    public static boolean avoidWalkingInto(Block block) {
-        return World.isFluid(block)
+    public static boolean avoidWalkingInto(int blockStateId) {
+        var block = BlockStateInterface.getBlock(blockStateId);
+        return World.isFluid(blockStateId)
             || block == BlockRegistry.MAGMA_BLOCK
             || block == BlockRegistry.CACTUS
             || block == BlockRegistry.SWEET_BERRY_BUSH
@@ -401,6 +419,10 @@ public final class MovementHelper {
 
     public static Ternary canWalkOnBlockState(int blockStateId) {
         Block block = BlockStateInterface.getBlock(blockStateId);
+
+        if (block.blockTags().contains(BlockTags.SHULKER_BOXES)) {
+            // todo: check shulker box open state
+        }
         if (isBlockNormalCube(blockStateId) && block != BlockRegistry.MAGMA_BLOCK && block != BlockRegistry.BUBBLE_COLUMN && block != BlockRegistry.HONEY_BLOCK) {
             return YES;
         }
@@ -435,7 +457,7 @@ public final class MovementHelper {
         if (block.blockTags().contains(BlockTags.STAIRS)) {
             return YES;
         }
-        if (isLiquid(block)) {
+        if (isLiquid(blockStateId)) {
             return MAYBE;
         }
 //        MovementHelper.isLava(block);
@@ -446,33 +468,26 @@ public final class MovementHelper {
     }
 
     public static boolean canWalkOnPosition(int x, int y, int z, int blockStateId) {
-        Block block = BlockStateInterface.getBlock(blockStateId);
-        if (isLiquid(block)) {
-            var playerInLava = PlayerContext.INSTANCE.player().isTouchingLava() || MovementHelper.isLava(World.getBlock(PlayerContext.INSTANCE.playerFeet()));
-            if (isLava(block) && !playerInLava) {
+        if (isLiquid(blockStateId)) {
+            var playerInLava = PlayerContext.INSTANCE.player().isTouchingLava() || MovementHelper.isLava(World.getBlockStateId(PlayerContext.INSTANCE.playerFeet()));
+            if (isLava(blockStateId) && !playerInLava) {
                 return false;
             }
 
-            // since this is called literally millions of times per second, the benefit of not allocating millions of useless "pos.up()"
-            // BlockPos s that we'd just garbage collect immediately is actually noticeable. I don't even think its a decrease in readability
             int upState = BlockStateInterface.getId(x, y + 1, z);
-            Block up = BlockStateInterface.getBlock(upState);
-            if (up == BlockRegistry.LILY_PAD || up.name().endsWith("_carpet")) {
+            var up = BlockStateInterface.getBlock(upState);
+            if (up == BlockRegistry.LILY_PAD || up.blockTags().contains(BlockTags.WOOL_CARPETS)) {
                 return true;
             }
-            if (MovementHelper.isFlowing(x, y, z) || MovementHelper.isFlowing(x, y + 1, z)) {
-                // the only scenario in which we can walk on flowing water is if it's under still water with jesus off
-                return isLiquid(up);
+            // avoid if above fluid is flowing with a short height
+            // otherwise we'll have our y pos constantly shifting inside this fluid we will supposedly be walking on
+            if (MovementHelper.isFlowing(x, y + 1, z)) {
+                var upFluidState = World.getFluidState(x, y + 1, z);
+                var upHeight = World.getFluidHeight(upFluidState, x, y + 1, z);
+                return upHeight >= 8 / 9f;
             }
-            // if assumeWalkOnWater is on, we can only walk on water if there isn't water above it
-            // if assumeWalkOnWater is off, we can only walk on water if there is water above it
-            return isLiquid(up);
+            return isLiquid(upState);
         }
-
-//        if (MovementHelper.isLava(state) && !MovementHelper.isFlowing(x, y, z, state, bsi) && Baritone.settings().assumeWalkOnLava.value) { // if we get here it means that assumeWalkOnLava must be true, so put it last
-//            return true;
-//        }
-
         return false; // If we don't recognise it then we want to just return false to be safe.
     }
 
@@ -532,7 +547,10 @@ public final class MovementHelper {
         if (block.blockTags().contains(BlockTags.CLIMBABLE)) {
             return false;
         }
-        if (World.isFluid(block)) { // todo: waterlogged state check
+        if (World.isFluid(blockStateId)) { // todo: waterlogged state check
+            if (BLOCK_DATA.isShapeFullBlock(blockStateId)) {
+                return true;
+            }
             return false;
             // used for frostwalker so only includes blocks where we are still on ground when leaving them to any side
 //            if (block instanceof SlabBlock) {
@@ -583,7 +601,13 @@ public final class MovementHelper {
         // can we look at the center of a side face of this block and likely be able to place?
         // (thats how this check is used)
         // therefore dont include weird things that we technically could place against (like carpet) but practically can't
-        return isBlockNormalCube(blockStateId) || block == BlockRegistry.GLASS || block.name().endsWith("_stained_glass");
+        if (block.blockTags().contains(BlockTags.SHULKER_BOXES)) {
+            return false;
+        }
+        return isBlockNormalCube(blockStateId)
+            || block == BlockRegistry.GLASS
+            || block.name().endsWith("_stained_glass")
+            || block == BlockRegistry.SOUL_SAND;
     }
 
     public static double getMiningDurationTicks(CalculationContext context, int x, int y, int z, boolean includeFalling) {
@@ -593,7 +617,7 @@ public final class MovementHelper {
     public static double getMiningDurationTicks(CalculationContext context, int x, int y, int z, int blockStateId, boolean includeFalling) {
         Block block = BlockStateInterface.getBlock(blockStateId);
         if (!canWalkThrough(context, x, y, z, blockStateId)) {
-            if (World.isFluid(block)) {
+            if (World.isFluid(blockStateId)) {
                 return COST_INF;
             }
             double mult = context.breakCostMultiplierAt(x, y, z, blockStateId);
@@ -663,7 +687,7 @@ public final class MovementHelper {
      */
     public static void switchToBestToolFor(Block b, ToolSet ts, boolean preferSilkTouch) {
         if (CONFIG.client.extra.pathfinder.autoTool && !CONFIG.client.extra.pathfinder.assumeExternalAutoTool) {
-            int hotbarSlotId = ts.getBestSlot(b, preferSilkTouch);
+            int hotbarSlotId = ToolSet.getBestSlot(b, preferSilkTouch);
             INVENTORY.submit(InventoryActionRequest.builder()
                 .owner(BARITONE)
                 .actions(new SetHeldItem(hotbarSlotId))
@@ -777,6 +801,11 @@ public final class MovementHelper {
      * Returns whether or not the specified block is
      * water, regardless of whether or not it is flowing.
      */
+    public static boolean isWater(int blockStateId) {
+        return World.isWater(blockStateId);
+    }
+
+    @Deprecated
     public static boolean isWater(Block block) {
         return World.isWater(block);
     }
@@ -789,11 +818,17 @@ public final class MovementHelper {
      * @return Whether or not the block is water
      */
     public static boolean isWater(BlockPos bp) {
-        return isWater(BlockStateInterface.getBlock(bp));
+        return isWater(BlockStateInterface.getId(bp));
     }
 
+    @Deprecated
     public static boolean isLava(Block block) {
         return block == BlockRegistry.LAVA;
+    }
+
+    public static boolean isLava(int blockStateId) {
+        var fluidState = World.getFluidState(blockStateId);
+        return fluidState != null && fluidState.lava();
     }
 
     /**
@@ -803,9 +838,14 @@ public final class MovementHelper {
      * @return Whether or not the block is a liquid
      */
     public static boolean isLiquid(BlockPos p) {
-        return isLiquid(BlockStateInterface.getBlock(p));
+        return isLiquid(BlockStateInterface.getId(p));
     }
 
+    public static boolean isLiquid(int blockStateId) {
+        return World.isFluid(blockStateId);
+    }
+
+    @Deprecated
     public static boolean isLiquid(Block block) {
         return World.isFluid(block);
     }
@@ -835,11 +875,11 @@ public final class MovementHelper {
     }
 
     public static boolean isPlayerTouchingWater() {
-        return PlayerContext.INSTANCE.player().isTouchingWater() || MovementHelper.isWater(World.getBlock(PlayerContext.INSTANCE.playerFeet()));
+        return PlayerContext.INSTANCE.player().isTouchingWater() || MovementHelper.isWater(World.getBlockStateId(PlayerContext.INSTANCE.playerFeet()));
     }
 
     public static boolean isPlayerTouchingLava() {
-        return PlayerContext.INSTANCE.player().isTouchingLava() || MovementHelper.isLava(World.getBlock(PlayerContext.INSTANCE.playerFeet()));
+        return PlayerContext.INSTANCE.player().isTouchingLava() || MovementHelper.isLava(World.getBlockStateId(PlayerContext.INSTANCE.playerFeet()));
     }
 
     public static boolean isPlayerTouchingLiquid() {
@@ -874,7 +914,7 @@ public final class MovementHelper {
         if (block == BlockRegistry.BAMBOO
             || block == BlockRegistry.MOVING_PISTON
             || block == BlockRegistry.SCAFFOLDING
-            || block.blockTags().contains(BlockTags.SHULKER_BOXES)
+//            || block.blockTags().contains(BlockTags.SHULKER_BOXES)
             || block == BlockRegistry.POINTED_DRIPSTONE
             || (block.name().contains("amethyst") && block != BlockRegistry.AMETHYST_BLOCK)
         ) {

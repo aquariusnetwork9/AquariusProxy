@@ -89,6 +89,7 @@ public class CommandManager {
         new MembersChannelCommand(),
         new ModulePriorityCommand(),
         new MultiCommand(),
+        new PacketLogCommand(),
         new PathfinderCommand(),
         new PearlLoader(),
         new PearlDropCommand(),
@@ -100,7 +101,6 @@ public class CommandManager {
         new PermsCommand(),
         new PlaytimeCommand(),
         new PluginsCommand(),
-        new PrioCommand(),
         new QueueStatusCommand(),
         new QueueWarningCommand(),
         new RateLimiterCommand(),
@@ -188,6 +188,7 @@ public class CommandManager {
             DEFAULT_LOG.warn("Duplicate command being registered: {}", cmdBuilder.getLiteral(), new RuntimeException());
         }
         final LiteralCommandNode<CommandContext> node = dispatcher.register(cmdBuilder);
+        dispatcher.register(command.redirect("zenith:" + cmdBuilder.getLiteral(), node));
         command.commandUsage().getAliases().forEach(alias -> dispatcher.register(command.redirect(alias, node)));
         commandByLiteral.put(cmdBuilder.getLiteral().toLowerCase(Locale.ROOT), command);
         command.commandUsage().getAliases().forEach(alias -> commandByLiteral.put(alias.toLowerCase(Locale.ROOT), command));

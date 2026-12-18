@@ -24,6 +24,7 @@ import com.aquarius.util.math.MathHelper;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg;
 import static com.mojang.brigadier.arguments.DoubleArgumentType.getDouble;
@@ -40,8 +41,7 @@ import static com.aquarius.command.brigadier.CustomStringArgumentType.getString;
 import static com.aquarius.command.brigadier.CustomStringArgumentType.wordWithChars;
 import static com.aquarius.command.brigadier.ItemArgument.getItem;
 import static com.aquarius.command.brigadier.ItemArgument.item;
-import static com.aquarius.command.brigadier.RegistryDataArgument.entity;
-import static com.aquarius.command.brigadier.RegistryDataArgument.getEntity;
+import static com.aquarius.command.brigadier.RegistryDataArgument.*;
 import static com.aquarius.command.brigadier.ToggleArgumentType.getToggle;
 import static com.aquarius.command.brigadier.ToggleArgumentType.toggle;
 import static com.aquarius.command.brigadier.Vec2Argument.getVec2;
@@ -62,6 +62,8 @@ public class PathfinderCommand extends Command {
                 "goto <x> <z>",
                 "goto <x> <y> <z>",
                 "goto <waypointId>",
+                "elytra <x> <z>",
+                "elytra <x> <y> <z>",
                 "stop",
                 "follow",
                 "follow <playerName>",
@@ -188,6 +190,31 @@ public class PathfinderCommand extends Command {
                         .title("Pathing")
                         .addField("Goal", CONFIG.discord.reportCoords
                             ? "||[" + x + ", " + y + ", " + z + "]||"
+                            : "Coords disabled")
+                        .primaryColor();
+                    return OK;
+                })))
+            .then(literal("elytra")
+                .then(argument("xz", vec2()).executes(c -> {
+                    if (!verifyAbleToPathfind(c.getSource().getEmbed())) return ERROR;
+                    var pos = getVec2(c, "xz");
+                    BARITONE.elytraTo(MathHelper.floorI(pos.getX()), MathHelper.floorI(pos.getY()));
+                    c.getSource().getEmbed()
+                        .title("Elytra Pathing")
+                        .addField("Goal", CONFIG.discord.reportCoords
+                            ? "||[" + pos.getX() + ", " + pos.getY() + "]||"
+                            : "Coords disabled")
+                        .primaryColor();
+                    return OK;
+                }))
+                .then(argument("xyz", blockPos()).executes(c -> {
+                    if (!verifyAbleToPathfind(c.getSource().getEmbed())) return ERROR;
+                    var pos = getBlockPos(c, "xyz");
+                    BARITONE.elytraTo(pos.x(), pos.y(), pos.z());
+                    c.getSource().getEmbed()
+                        .title("Elytra Pathing")
+                        .addField("Goal", CONFIG.discord.reportCoords
+                            ? "||[" + pos.x() + ", " + pos.y() + ", " + pos.z() + "]||"
                             : "Coords disabled")
                         .primaryColor();
                     return OK;
@@ -878,6 +905,13 @@ public class PathfinderCommand extends Command {
                     .addField("Place Block Verify Able To Place", CONFIG.client.extra.pathfinder.placeBlockVerifyAbleToPlace)
                     .primaryColor();
             })))
+            .then(literal("placeBlockSneak").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.pathfinder.placeBlockSneak = getToggle(c, "toggle");
+                c.getSource().getEmbed()
+                    .title("Pathfinder")
+                    .addField("Place Block Sneak", CONFIG.client.extra.pathfinder.placeBlockSneak)
+                    .primaryColor();
+            })))
             .then(literal("interactWithProcessMaxPathTries").then(argument("count", integer(1)).executes(c -> {
                 CONFIG.client.extra.pathfinder.interactWithProcessMaxPathTries = getInteger(c, "count");
                 c.getSource().getEmbed()
@@ -965,6 +999,72 @@ public class PathfinderCommand extends Command {
                         .description(String.join("\n", CONFIG.client.extra.pathfinder.allowBreakAnyway))
                         .primaryColor();
                 })))
+            .then(literal("blocksToDisallowBreaking")
+                .then(literal("list").executes(c -> {
+                    CONFIG.client.extra.pathfinder.blocksToDisallowBreaking.removeIf(blockName -> BlockRegistry.REGISTRY.get(blockName) == null);
+                    c.getSource().getEmbed()
+                        .title("Pathfinder")
+                        .description(String.join("\n", CONFIG.client.extra.pathfinder.blocksToDisallowBreaking))
+                        .primaryColor();
+                }))
+                .then(literal("add").then(argument("block", block()).executes(c -> {
+                    var block = getBlock(c, "block");
+                    CONFIG.client.extra.pathfinder.blocksToDisallowBreaking.add(block.name());
+                    CONFIG.client.extra.pathfinder.blocksToDisallowBreaking.removeIf(blockName -> BlockRegistry.REGISTRY.get(blockName) == null);
+                    c.getSource().getEmbed()
+                        .title("Pathfinder")
+                        .description(String.join("\n", CONFIG.client.extra.pathfinder.blocksToDisallowBreaking))
+                        .primaryColor();
+                })))
+                .then(literal("del").then(argument("block", block()).executes(c -> {
+                    var block = getBlock(c, "block");
+                    CONFIG.client.extra.pathfinder.blocksToDisallowBreaking.remove(block.name());
+                    CONFIG.client.extra.pathfinder.blocksToDisallowBreaking.removeIf(blockName -> BlockRegistry.REGISTRY.get(blockName) == null);
+                    c.getSource().getEmbed()
+                        .title("Pathfinder")
+                        .description(String.join("\n", CONFIG.client.extra.pathfinder.blocksToDisallowBreaking))
+                        .primaryColor();
+                })))
+                .then(literal("clear").executes(c -> {
+                    CONFIG.client.extra.pathfinder.blocksToDisallowBreaking.clear();
+                    c.getSource().getEmbed()
+                        .title("Pathfinder")
+                        .description(String.join("\n", CONFIG.client.extra.pathfinder.blocksToDisallowBreaking))
+                        .primaryColor();
+                })))
+            .then(literal("blocksToAvoid")
+                .then(literal("list").executes(c -> {
+                    CONFIG.client.extra.pathfinder.blocksToAvoid.removeIf(blockName -> BlockRegistry.REGISTRY.get(blockName) == null);
+                    c.getSource().getEmbed()
+                        .title("Pathfinder")
+                        .description(String.join("\n", CONFIG.client.extra.pathfinder.blocksToAvoid))
+                        .primaryColor();
+                }))
+                .then(literal("add").then(argument("block", block()).executes(c -> {
+                    var block = getBlock(c, "block");
+                    CONFIG.client.extra.pathfinder.blocksToAvoid.add(block.name());
+                    CONFIG.client.extra.pathfinder.blocksToAvoid.removeIf(blockName -> BlockRegistry.REGISTRY.get(blockName) == null);
+                    c.getSource().getEmbed()
+                        .title("Pathfinder")
+                        .description(String.join("\n", CONFIG.client.extra.pathfinder.blocksToAvoid))
+                        .primaryColor();
+                })))
+                .then(literal("del").then(argument("block", block()).executes(c -> {
+                    var block = getBlock(c, "block");
+                    CONFIG.client.extra.pathfinder.blocksToAvoid.remove(block.name());
+                    CONFIG.client.extra.pathfinder.blocksToAvoid.removeIf(blockName -> BlockRegistry.REGISTRY.get(blockName) == null);
+                    c.getSource().getEmbed()
+                        .title("Pathfinder")
+                        .description(String.join("\n", CONFIG.client.extra.pathfinder.blocksToAvoid))
+                        .primaryColor();
+                })))
+                .then(literal("clear").executes(c -> {
+                    CONFIG.client.extra.pathfinder.blocksToAvoid.clear();
+                    c.getSource().getEmbed()
+                        .title("Pathfinder")
+                        .description(String.join("\n", CONFIG.client.extra.pathfinder.blocksToAvoid))
+                        .primaryColor();
+                })))
             .then(literal("autoTool").then(argument("toggle", toggle()).executes(c -> {
                 CONFIG.client.extra.pathfinder.autoTool = getToggle(c, "toggle");
                 c.getSource().getEmbed()
@@ -1006,7 +1106,64 @@ public class PathfinderCommand extends Command {
                     .title("Pathfinder")
                     .addField("Lava Walk Cost", CONFIG.client.extra.pathfinder.lavaWalkCost)
                     .primaryColor();
-            })));
+            })))
+            .then(literal("mineProcessExitLavaGoal").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.pathfinder.mineProcessExitLavaGoal = getToggle(c, "toggle");
+                c.getSource().getEmbed()
+                    .title("Pathfinder")
+                    .addField("Mine Process Exit Lava Goal", toggleStr(CONFIG.client.extra.pathfinder.mineProcessExitLavaGoal))
+                    .primaryColor();
+            })))
+            .then(literal("mineProcessLimitY").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.pathfinder.mineProcessLimitY = getToggle(c, "toggle");
+                c.getSource().getEmbed()
+                    .title("Pathfinder")
+                    .addField("Mine Process Limit Y", toggleStr(CONFIG.client.extra.pathfinder.mineProcessLimitY))
+                    .primaryColor();
+            })))
+            .then(literal("mineProcessMaxY").then(argument("y", integer()).executes(c -> {
+                CONFIG.client.extra.pathfinder.mineProcessMaxY = getInteger(c, "y");
+                c.getSource().getEmbed()
+                    .title("Pathfinder")
+                    .addField("Mine Process Max Y", CONFIG.client.extra.pathfinder.mineProcessMaxY)
+                    .primaryColor();
+            })))
+            .then(literal("mineProcessMinY").then(argument("y", integer()).executes(c -> {
+                CONFIG.client.extra.pathfinder.mineProcessMinY = getInteger(c, "y");
+                c.getSource().getEmbed()
+                    .title("Pathfinder")
+                    .addField("Mine Process Min Y", CONFIG.client.extra.pathfinder.mineProcessMinY)
+                    .primaryColor();
+            })))
+            .then(literal("mineProcessAvoidBiomes")
+                .executes(c -> {
+                    showAvoidBiomes(c);
+                })
+                .then(literal("list").executes(c -> {
+                    showAvoidBiomes(c);
+                }))
+                .then(literal("add").then(argument("biome", biome()).executes(c -> {
+                    CONFIG.client.extra.pathfinder.mineProcessAvoidBiomes.add(getBiome(c, "biome").name());
+                    showAvoidBiomes(c);
+                })))
+                .then(literal("del").then(argument("biome", biome()).executes(c -> {
+                    CONFIG.client.extra.pathfinder.mineProcessAvoidBiomes.remove(getBiome(c, "biome").name());
+                    showAvoidBiomes(c);
+                })))
+                .then(literal("clear").executes(c -> {
+                    CONFIG.client.extra.pathfinder.mineProcessAvoidBiomes.clear();
+                    showAvoidBiomes(c);
+                })));
+    }
+
+    private void showAvoidBiomes(final com.mojang.brigadier.context.CommandContext<CommandContext> c) {
+        final var avoided = CONFIG.client.extra.pathfinder.mineProcessAvoidBiomes;
+        c.getSource().getEmbed()
+            .title("Pathfinder")
+            .addField("Avoided Biomes", avoided.isEmpty()
+                ? "none"
+                : avoided.stream().sorted().map(b -> "`" + b + "`").collect(Collectors.joining("\n")))
+            .primaryColor();
     }
 
     private Map<String, String> getSettingsMap() {
@@ -1044,6 +1201,13 @@ public class PathfinderCommand extends Command {
         settingsMap.put("assumeExternalAutoTool", toggleStr(CONFIG.client.extra.pathfinder.assumeExternalAutoTool));
         settingsMap.put("itemSaver", toggleStr(CONFIG.client.extra.pathfinder.itemSaver));
         settingsMap.put("itemSaverThreshold", String.valueOf(CONFIG.client.extra.pathfinder.itemSaverThreshold));
+        settingsMap.put("placeBlockVerifyAbleToPlace", toggleStr(CONFIG.client.extra.pathfinder.placeBlockVerifyAbleToPlace));
+        settingsMap.put("placeBlockSneak", toggleStr(CONFIG.client.extra.pathfinder.placeBlockSneak));
+        settingsMap.put("mineProcessExitLavaGoal", toggleStr(CONFIG.client.extra.pathfinder.mineProcessExitLavaGoal));
+        settingsMap.put("mineProcessLimitY", toggleStr(CONFIG.client.extra.pathfinder.mineProcessLimitY));
+        settingsMap.put("mineProcessMaxY", String.valueOf(CONFIG.client.extra.pathfinder.mineProcessMaxY));
+        settingsMap.put("mineProcessMinY", String.valueOf(CONFIG.client.extra.pathfinder.mineProcessMinY));
+        settingsMap.put("mineProcessAvoidBiomes", String.join(",", CONFIG.client.extra.pathfinder.mineProcessAvoidBiomes));
         return settingsMap;
     }
 

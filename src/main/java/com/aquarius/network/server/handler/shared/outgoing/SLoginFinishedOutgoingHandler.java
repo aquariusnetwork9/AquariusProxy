@@ -30,7 +30,10 @@ public class SLoginFinishedOutgoingHandler implements PacketHandler<ClientboundL
     public ClientboundLoginFinishedPacket apply(@NonNull ClientboundLoginFinishedPacket packet, @NonNull ServerSession session) {
         try {
             // finishLogin will send a second ClientboundLoginFinishedPacket, just return it as is
-            if (session.isWhitelistChecked()) return packet;
+            if (session.isWhitelistChecked()) {
+                session.setLoginState(ServerSession.LoginState.PROTOCOL_SWITCHING);
+                return packet;
+            }
             final GameProfile clientGameProfile = session.getProfileCache().getProfile();
             if (clientGameProfile == null) {
                 session.disconnect("Failed to Login");
@@ -174,7 +177,7 @@ public class SLoginFinishedOutgoingHandler implements PacketHandler<ClientboundL
     private void finishLogin(ServerSession session, GameProfile clientGameProfile, final AuthorizationState authState) {
         synchronized (this) {
             if (!Proxy.getInstance().isConnected()) {
-                    if (CONFIG.client.extra.autoConnectOnLogin && authState != AuthorizationState.SPECTATOR) {
+                if (CONFIG.client.extra.autoConnectOnLogin && authState != AuthorizationState.SPECTATOR) {
                     try {
                         SERVER_LOG.info("Auto connecting client on player login...");
                         Proxy.getInstance().connect();
