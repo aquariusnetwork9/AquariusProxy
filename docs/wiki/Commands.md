@@ -609,6 +609,102 @@ Kicks all players or a specific player. Only usable by account owners.
   ```kick <player>```
 
 
+### members
+
+Configures the read-only Discord members channel.
+
+
+
+A second channel that mirrors a curated, coordinate-scrubbed subset of notifications
+
+(online, offline, queue, prio, pearl-pulled) for non-admin members. RBAC-gated: the channel has an
+
+audience role, and each notice + sensitive detail (coords, proxy IP) has a minimum role. A notice
+
+shows only when the audience role is at least the notice's role; sensitive fields are stripped below
+
+their threshold. Commands are never accepted here — that stays the admin channel.
+
+
+
+Ships off. Set the channel and audience, then turn it on. Restrict who can see the channel using
+
+Discord's own per-role channel permissions.
+
+**Usage**
+
+  ```members on/off```
+
+  ```members channel <channelId>```
+
+  ```members audience <role>```
+
+  ```members notice <online|offline|queue|prio|pearlpull|visualrange> <role|off>```
+
+  ```members coords <role>```
+
+  ```members proxyip <role>```
+
+  ```members visualrangecoords on/off```
+
+  ```members panel```
+
+
+### perms
+
+Role-based access control: roles, user assignments, and API tokens (replaces the whitelist).
+
+**Usage**
+
+  ```perms enable <on/off>            (turn RBAC on/off; replaces the whitelist while on)```
+
+  ```perms api <on/off>               (token-authorized HTTP command API)```
+
+  ```perms api host <ip>              (bind address; 0.0.0.0 to expose — firewall it)```
+
+  ```perms api port <n>```
+
+  ```perms api rpm <n>                (rate limit per token; 0 = unlimited)```
+
+  ```perms status```
+
+  ```perms reload                     (re-sync RBAC modules from config)```
+
+  ```perms user list```
+
+  ```perms user add <name> <role>     (resolve + assign a role)```
+
+  ```perms user role <name> <role>```
+
+  ```perms user remove <name>```
+
+  ```perms user mode <name> <control|spectate>```
+
+  ```perms user grant <name> <perm>   (e.g. group.combat, module.killaura)```
+
+  ```perms user ungrant <name> <perm>```
+
+  ```perms user deny <name> <perm>```
+
+  ```perms user undeny <name> <perm>```
+
+  ```perms user info <name>```
+
+  ```perms token issue <name>         (prints the token once)```
+
+  ```perms token revoke <name> <index>```
+
+  ```perms role list```
+
+  ```perms group list```
+
+  ```perms migrate [apply]            (import the legacy whitelist + spectators; dry-run unless 'apply')```
+
+  ```perms export                     (JSON snapshot for the mod GUI; token counts only, no hashes)```
+
+  ```perms panel                      (post the interactive Discord control panel)```
+
+
 ### plugins
 
 Configures the AquariusProxy plugin manager.
@@ -654,6 +750,10 @@ Configures the current AutoUpdater release channel.
 
 
 The release channel is a combination of a platform (java or linux) and a Minecraft protocol version.
+
+Append `pre` to opt into release-candidate prereleases, or `dev` to opt into unversioned dev builds
+
+published from dev/* branches (untested, no version bump per build).
 
 **Aliases:** `release` / `releaseChannel`
 
@@ -759,6 +859,27 @@ Shuts down AquariusProxy, without letting the launcher restart it.
 **Usage**
 
   ```shutdown```
+
+
+### sixb6ttpa
+
+Manage the whitelist for 6b6t /tpa auto-accept (SixB6TTpaAutoAccept).
+
+
+
+Only names on this whitelist are auto-accepted with "/tpy <name>" -- 6b6t delivers
+
+player chat as a system message too, so an un-whitelisted name is never trusted just
+
+because a request-shaped line named it.
+
+**Usage**
+
+  ```sixb6ttpa add <name>```
+
+  ```sixb6ttpa del <name>```
+
+  ```sixb6ttpa list```
 
 
 ### spectatorEntity
@@ -896,6 +1017,8 @@ All subcommands are only usable from the terminal.
   ```unsupported auth type offline```
 
   ```unsupported auth offlineUsername <username>```
+
+  ```unsupported auth crackedLoginPassword <password>```
 
   ```unsupported auth offlineUUID <uuid>```
 
@@ -1419,7 +1542,11 @@ Simulates Minecraft boat physics server-side and reports it via MoveVehicle.
 
   ```boat on/off              (enable/disable boat control)```
 
-  ```boat goto <x> <z>        (autopilot: steer to open-water coords, then stop)```
+  ```boat goto <x> <z>        (autopilot: route around land to the coords, then stop)```
+
+  ```boat avoid <on|off>      (route around land vs. steer straight at the target; default on)```
+
+  ```boat radius <8-256>      (A* search window half-size in blocks; default 64)```
 
   ```boat fwd                 (manual: hold forward)```
 
@@ -1570,6 +1697,25 @@ kit shulker, empty it, return it, then gear up. One-shot. Short alias: .rg
   ```regear panel  (post an interactive Regear panel to Discord: match-mode dropdown + toggles + kit/threshold modals + run)```
 
 
+### kit
+
+Manage named kit profiles shared by spawn-regear / nether-flight gear-up / e-bounce resupply.
+
+**Usage**
+
+  ```kit list```
+
+  ```kit add <name>     del <name>     <name>  (show)```
+
+  ```kit <name> shulker <text>   <name> color <text>   <name> match <name|color|contents|elytracount>```
+
+  ```kit <name> elytracount <n>   <name> elytraonly on/off   <name> elytratarget <n>```
+
+  ```kit <name> equiparmor on/off   <name> equipelytra on/off   <name> totem on/off   <name> return on/off```
+
+  ```kit <name> elytras <n>   fireworks <n>   totems <n>   egaps <n>   echests <n>```
+
+
 ### kitmaker
 
 Mass-produce kit shulkers from a template chest + a floor-level chest layout. Reads the
@@ -1595,6 +1741,8 @@ example kit, auto-classifies nearby ground containers, then fills + deposits kit
   ```kitmaker enchantlevels on/off  (smart match: ignore enchant levels)```
 
   ```kitmaker maxkits <n>  (0 = until shulkers/materials run out)```
+
+  ```kitmaker fillmode shulker/bundle  (set the ACTIVE kit's container: place-a-shulker vs fill-a-bundle in-inventory)```
 
   ```kitmaker partial on/off  (build a kit even if sources can't fully fill it; missing slots left empty)```
 
@@ -2183,6 +2331,30 @@ Needs an elytra worn + firework rockets in the hotbar. Short alias: .fly
 
   ```elytrapilot clearance <blocks>    (min height above ground before a flight-dropping swap is attempted)```
 
+  ```elytrapilot lastelytra dur <n>    (no spare left: worn elytra at this durability triggers the graceful emergency landing; 0-432, 0 = failsafe off)```
+
+  ```elytrapilot lastelytra logout <on/off> (on the last-elytra emergency landing, also log out to preserve the bot + kit where it lands)```
+
+  ```elytrapilot lastelytra            (show the last-elytra failsafe config)```
+
+  ```elytrapilot grief                 (show the blockage-handling escalation ladder)```
+
+  ```elytrapilot grief gaps <on/off>   (destroyed road surface but open band: power-fly across on fireworks)```
+
+  ```elytrapilot grief walls <on/off>  (full-height blockage near spawn: reroute via the ring-road web)```
+
+  ```elytrapilot grief detour <on/off> (full-height blockage far out: descend below the road, fly past, climb back — no side highway needed)```
+
+  ```elytrapilot grief detourahead <n> (first detour's length along the road axis; each attempt doubles it)```
+
+  ```elytrapilot grief detourattempts <n> (detour attempts before giving up on the nether route)```
+
+  ```elytrapilot grief ringmax <blocks>(farther than this from a ring crossing, skip the web and detour locally)```
+
+  ```elytrapilot grief overworld <on/off> (LAST RESORT: portal out, fly 8x the distance overworld, portal back past the blockage)```
+
+  ```elytrapilot grief logout <on/off> (log out after giving up on a blockage; separate from lastelytra logout)```
+
   ```elytrapilot ebounce <on/off>      (bounce-highway mode: skip along a flat road, no fireworks)```
 
   ```elytrapilot road <y>              (the flat road's surface Y, for ebounce)```
@@ -2265,7 +2437,7 @@ Needs an elytra worn + firework rockets in the hotbar. Short alias: .fly
 
   ```elytrapilot trip highways <on/off>(nether transit leg: e-bounce a highway vs fly open-nether straight to the target)```
 
-  ```elytrapilot trip radius <blocks>  (overworld-direct cutoff: targets within this of 0,0 fly direct, beyond it route via the nether)```
+  ```elytrapilot trip radius <blocks>  (overworld-direct cutoff: targets within this distance OF THE BOT fly direct, beyond it route via the nether)```
 
   ```elytrapilot trip acquire <blocks> (within this perpendicular distance of the chosen highway, Baritone walks onto the road instead of nether-flying)```
 
@@ -2308,6 +2480,30 @@ Needs an elytra worn + firework rockets in the hotbar. Short alias: .fly
   ```elytrapilot relaunchpitch <deg>   (relaunch pitch when a CEILING is above: shallow ~-20 = slide forward out from under it)```
 
   ```elytrapilot relaunchpitchup <deg> (relaunch pitch when OPEN SKY is above: steep ~-75 = punch straight up out of a lava ocean)```
+
+  ```elytrapilot pitstop at <x> <z>    (program an INTERMEDIATE stop coordinate, in the bot's current dimension)```
+
+  ```elytrapilot pitstop logout <on/off>   (on reaching the pitstop, land + log out; relogin after the timer)```
+
+  ```elytrapilot pitstop setspawn <on/off> (at the pitstop, set a bed (overworld) / glowstone-charged respawn anchor (nether))```
+
+  ```elytrapilot pitstop nether <on/off>   (the pitstop coordinate is a NETHER coordinate)```
+
+  ```elytrapilot pitstop radius <blocks>   (how close to the pitstop counts as reached)```
+
+  ```elytrapilot pitstop timer <minutes>   (minutes logged out before relogging in; `pitstop timer off` = stay out)```
+
+  ```elytrapilot pitstop relogonfail <on/off> (off = a FAILED spawn-set keeps the bot logged out, ignoring the timer)```
+
+  ```elytrapilot pitstop off / pitstop     (disarm / show the pitstop + goal stop config)```
+
+  ```elytrapilot goal logout <on/off>      (log out on reaching the ULTIMATE destination; relogin after the goal timer)```
+
+  ```elytrapilot goal setspawn <on/off>    (set a bed/respawn-anchor spawn point at the destination)```
+
+  ```elytrapilot goal timer <minutes> | off   (relogin delay at the destination; off/0 = stay parked, logged out)```
+
+  ```elytrapilot goal relogonfail <on/off> (off = a FAILED spawn-set keeps the bot logged out at the destination)```
 
 
 ### extraChat
@@ -2405,6 +2601,45 @@ Aggressive mobs are mobs that are actively targeting and attacking the player.
   ```killAura raycast on/off```
 
   ```killAura priority <none/nearest>```
+
+
+### autobow
+
+Ranged combat: draw+fire a bow / charge+fire a crossbow at hostiles in a distance band. Gravity-compensated
+
+aim with target leading and line-of-sight gating. Leaves point-blank targets to KillAura's melee.
+
+**Aliases:** `bow`
+
+**Usage**
+
+  ```autobow on/off```
+
+  ```autobow range <min> <max>        (engage band in blocks; default 4..32)```
+
+  ```autobow draw <ticks>             (bow full-draw ticks; default 20)```
+
+  ```autobow crossbowcharge <ticks>   (crossbow charge ticks; default 25)```
+
+  ```autobow tpssync <on/off>         (scale charge by server TPS; default on)```
+
+  ```autobow lead <on/off>            (lead moving targets; default on)```
+
+  ```autobow los <on/off>             (require line-of-sight to fire; default on)```
+
+  ```autobow aimheight <0..1>         (aim point up the target's body; default 0.6)```
+
+  ```autobow hostiles <on/off>        (fire at hostile mobs; default on)```
+
+  ```autobow players <on/off>         (fire at players; default off)```
+
+  ```autobow prefercrossbow <on/off>  (prefer crossbow over bow; default off)```
+
+  ```autobow cooldown <ticks>         (wait between shots; default 10)```
+
+  ```autobow mobile <on/off>          (strafe/kite while aiming instead of standing still; default on)```
+
+  ```autobow dodge <on/off>           (sidestep incoming arrows; default on)```
 
 
 ### modulePriority
@@ -2649,6 +2884,140 @@ Allow players to load pearls without whitelist through whispers.
   ```pearlplus whitelist <on/off / add / clear / list / remove>```
 
   ```pearlplus droppearlafterload <on/off>```
+
+
+### pearlpull
+
+Pull YOUR OWN stored pearl (PearlPlus). Gated by the `pearl.pull` permission.
+
+
+
+Resolves the caller's identity automatically, so a member with a token can pull over the HTTP API
+
+(or in-game) without naming themselves. Admins use `pearlplus load <name> <id>` to pull anyone's.
+
+**Usage**
+
+  ```pearlpull```
+
+  ```pearlpull <pearlId>```
+
+
+### bridge
+
+Bidirectional link to the ProxyBridge client mod (a Meteor addon, MC 1.21.4) over the
+
+proxybridge:main plugin channel. Pushes live waypoints (e.g. PearlDrop's empty stasis chambers)
+
+for the mod to render, and routes allow-listed commands the mod sends back.
+
+**Aliases:** `proxybridge` / `wpbridge`
+
+**Usage**
+
+  ```bridge on/off```
+
+  ```bridge status                  (connected mods, published groups, settings)```
+
+  ```bridge test                    (push a debug waypoint at the bot to verify rendering)```
+
+  ```bridge test clear              (remove the debug waypoint)```
+
+  ```bridge pearldrop <on/off>      (auto-publish PearlDrop empties as waypoints)```
+
+  ```bridge spectators <on/off>     (also send to spectators, not just the controlling player)```
+
+  ```bridge strip <on/off>          (hide proxybridge:main from the real server)```
+
+  ```bridge interval <ticks>        (min ticks between waypoint publishes)```
+
+  ```bridge allow list              (show the cmd/invoke allow-list)```
+
+  ```bridge allow add <command>     (allow the mod to invoke a command)```
+
+  ```bridge allow remove <command>  (disallow a command)```
+
+
+### litematica
+
+Auto-build a structure from a Litematica .litematic (or vanilla .nbt) schematic: paths with Baritone,
+
+places blocks, and restocks materials from nearby chests / placed shulker boxes. v1 builds full
+
+solid blocks only (orientation / block-states are not reproduced).
+
+**Aliases:** `lite` / `schematic`
+
+**Usage**
+
+  ```litematica on/off```
+
+  ```litematica load <file>             (parse a schematic from the schematics dir)```
+
+  ```litematica list                    (list available schematic files)```
+
+  ```litematica origin <x> <y> <z>      (where the schematic's min corner is built)```
+
+  ```litematica origin here             (use the bot's current position)```
+
+  ```litematica start                   (begin building)```
+
+  ```litematica pause                   (soft-pause; resume with start)```
+
+  ```litematica stop                    (stop and disarm)```
+
+  ```litematica status                  (schematic, progress, missing materials)```
+
+  ```litematica restock chests <on/off>```
+
+  ```litematica restock shulkers <on/off>```
+
+  ```litematica restock radius <blocks>```
+
+  ```litematica panel                   (open the Discord control panel)```
+
+
+### highway
+
+Auto-build a nether highway (Meteor-style): clears the head/flight room and lays an obsidian road in
+
+one of the 8 directions (n/s/e/w/ne/nw/se/sw) from the bot's position, restocking the block from nearby
+
+chests / placed shulker boxes. Baritone handles the movement. Position the bot on the highway line first.
+
+**Aliases:** `hwy` / `highwaybuilder`
+
+**Usage**
+
+  ```highway on/off```
+
+  ```highway start [direction]       (begin from here; uses the set direction if omitted)```
+
+  ```highway pause                   (soft-pause; resume with start)```
+
+  ```highway stop                    (stop and disarm)```
+
+  ```highway status```
+
+  ```highway dir <n/s/e/w/ne/nw/se/sw>```
+
+  ```highway width <blocks>          (to each side of centre; 2 => 5-wide)```
+
+  ```highway height <blocks>         (air clearance above the road)```
+
+  ```highway distance <blocks>       (0 = until stopped / world border)```
+
+  ```highway block <item>            (building block, default obsidian)```
+
+  ```highway floor <on/off>```
+
+  ```highway walls <on/off>          (1-high edge railings)```
+
+  ```highway restock chests <on/off>```
+
+  ```highway restock shulkers <on/off>```
+
+  ```highway restock radius <blocks>```
 
 
 ### rateLimiter
@@ -2926,6 +3295,45 @@ Patrols spawn and paths to any player it finds, killing them if you have kill au
   ```spawnPatrol ignore list```
 
 
+### whispercontrol
+
+Let authorized players whisper the bot commands: protect, come, goto, patrol, mine, stop.
+
+Authorization is RBAC when enabled (module.whispercontrol + the verb's perm), else owner-only.
+
+**Aliases:** `wc`
+
+**Usage**
+
+  ```whispercontrol on/off```
+
+  ```whispercontrol followradius <blocks>          (`protect` leash + hostile-scan radius; default 32)```
+
+  ```whispercontrol engageradius <blocks>          (`protect` how close it chases a mob — ≤ melee reach; default 2)```
+
+  ```whispercontrol wander <on/off>                (`protect` roams the perimeter when no mob is near; default on)```
+
+  ```whispercontrol wanderradius <blocks>          (`protect` how far it roams while wandering; default 12)```
+
+  ```whispercontrol comethreshold <blocks>         (`come`/`goto` walk within this, fly beyond it; default 200)```
+
+  ```whispercontrol killaura <on/off>              (`protect` also turns on KillAura)```
+
+  ```whispercontrol bow <on/off>                   (`protect` also turns on AutoBow — shoots ranged threats, stays mobile)```
+
+  ```whispercontrol chestplateswap <on/off>        (`protect` trades a worn elytra for a chestplate in combat range)```
+
+  ```whispercontrol goto <x> <y> <z>               (send the bot to coords; used by the mod's off-chat /pb goto)```
+
+  ```whispercontrol whisper <verb> [args]          (dispatch any verb via HTTP, bypassing 2b2t's chat spam filter)```
+
+  ```whispercontrol patrol <x> <y> <z> <range>     (set the `patrol` preset area)```
+
+  ```whispercontrol mine <x1> <z1> <x2> <z2> <minY> <maxY>  (set the `mine` preset box)```
+
+  ```whispercontrol panel                          (post the interactive control panel to Discord)```
+
+
 ### swap
 
 Swaps the current controlling player to spectator mode.
@@ -3076,11 +3484,35 @@ See `set help` for additional commands that modify trade settings, like enchantm
 
   ```trader set help```
 
+  ```trader set <id> group <groupId|none>  (share a group's supply profile; none = ungroup)```
+
+  ```trader set <id> cycleCooldown <0-1200s>  (wait after this trade's sweep so its villagers restock; inherited from the group if grouped)```
+
+  ```trader set <id> priceControl on/off  (ON by default: only buy out this trade's offer once every tradeEveryNRestocks DETECTED restocks, so bot buying doesn't drive demand up; off = unlimited buying)```
+
+  ```trader set <id> tradeEveryNRestocks <N>  (default 3 = flat long-run price; higher trends price down, lower still rises but slower than every restock)```
+
+  ```trader group add <id>  /  group del <id>  /  group list```
+
+  ```trader group <id> <field> <value>  (shared supply: chests, restock, carry caps, postTradeStore, overflowChest, minEmeralds, cycleCooldown, on/off)```
+
+  ```trader targeting on/off  (only revisit villagers known to offer a configured trade; skip useless ones)```
+
+  ```trader rescan  (forget learned villager offers and re-learn the hall)```
+
+  ```trader villagers  (how many villagers are known / skipped)```
+
+  ```trader cycleCooldown <seconds>  (0-1200; idle this long after a full sweep so villagers can restock; 0 = no wait)```
+
   ```trader waitForInteractTimeout <ticks>```
 
   ```trader logTradeStatusToDiscord on/off```
 
   ```trader panel  (post an interactive trader panel to Discord: toggle trades + timeout modal + run)```
+
+  ```trader price status [id]  (live per-villager-offer uses/demand/restock telemetry for priceControlEnabled trades)```
+
+  ```trader price reset  (forget all learned per-villager restock/demand memory)```
 
 
 ### visualRange
