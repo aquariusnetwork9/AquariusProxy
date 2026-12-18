@@ -8,6 +8,8 @@ import com.aquarius.module.impl.ElytraPilot;
 import com.aquarius.module.impl.ElytraTrip;
 import com.aquarius.util.config.Config.Client.Extra.ElytraPilot.HighwayDir;
 import com.aquarius.util.config.Config.Client.Extra.ElytraPilot.BounceKick;
+import com.aquarius.util.config.Config.Client.Extra.ElytraPilot.BouncePitchMode;
+import com.aquarius.util.config.Config.Client.Extra.ElytraPilot.BounceStyle;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 
 import java.util.ArrayList;
@@ -45,7 +47,7 @@ public class ElytraPilotCommand extends Command {
             .usageLines(
                 "on/off",
                 "to <x> <z>            (fly to coords using the climb/glide profile, then land)",
-                "heading <degrees>     (free-fly a compass bearing until stopped)",
+                "heading <degrees>     (free-fly a Minecraft yaw until stopped: 0 south, 90 west, 180 north, -90 east)",
                 "ceiling <y>           (top of the climb — ascend to here on fireworks)",
                 "floor <y>             (bottom of the glide — climb again when you sink to here)",
                 "glidepitch <deg>      (nose-down pitch while gliding; ~+2 = max distance)",
@@ -84,6 +86,10 @@ public class ElytraPilotCommand extends Command {
                 "bouncehop <on/off>    (e-bounce: proactively glide over terrain ahead; off = bounce through + walk-past real walls)",
                 "bouncestall <ticks>   (ticks of near-zero bounce speed before giving up to a walk-past)",
                 "redeploy <ticks>      (min ticks between START_FALL_FLYING re-sends during e-bounce)",
+                "bouncestyle <jumptoggle|legacy>  (e-bounce input style; jumptoggle deploys only on a fresh jump press)",
+                "bouncepitchmode <fixed|optimal>  (jumptoggle pitch: the fastest pitch for each tick of the hop (default), or a fixed angle)",
+                "bouncefixedpitch <deg>  (jumptoggle fixed pitch; default 72.4)",
+                "bounceedgedeploy <on/off>  (jumptoggle: re-deploy the same tick the server ends the glide)",
                 "bouncedebug <on/off>  (log per-tick bounce telemetry: y / speeds / pitch / fall-flying, for tuning)",
                 "bouncekick <firework|sprint>  (how the bounce reaches speed: firework boost, or RUN-to-start then ramp)",
                 "bouncekickpitch <deg> (firework-kickstart dive pitch; shallow so the boost goes horizontal)",
@@ -411,6 +417,33 @@ public class ElytraPilotCommand extends Command {
                 CONFIG.client.extra.elytraPilot.bounceDiagonalPitch = (float) getDouble(c, "deg");
                 c.getSource().getEmbed().title("ElytraPilot diagonal bounce pitch = " + CONFIG.client.extra.elytraPilot.bounceDiagonalPitch + "°")
                     .description("The constant nose-down pitch held on a diagonal highway (musheor uses ~72). Lower = higher apex; too high spikes the dive.");
+            })))
+            .then(literal("bouncestyle").then(argument("style", word()).executes(c -> {
+                String m = getString(c, "style").toLowerCase();
+                var cfg = CONFIG.client.extra.elytraPilot;
+                if (m.startsWith("j") || m.startsWith("t")) cfg.bounceStyle = BounceStyle.JumpToggle;
+                else if (m.startsWith("l")) cfg.bounceStyle = BounceStyle.Legacy;
+                else { c.getSource().getEmbed().title("Usage: fly bouncestyle <jumptoggle|legacy>"); return; }
+                c.getSource().getEmbed().title("ElytraPilot e-bounce style = " + cfg.bounceStyle)
+                    .description(cfg.bounceStyle == BounceStyle.JumpToggle
+                        ? "Deploys only on a fresh jump press while airborne, like the vanilla client."
+                        : "Holds jump and re-deploys every airborne tick (fails Grim's ElytraInput/ElytraFrequency checks).");
+            })))
+            .then(literal("bouncepitchmode").then(argument("mode", word()).executes(c -> {
+                String m = getString(c, "mode").toLowerCase();
+                var cfg = CONFIG.client.extra.elytraPilot;
+                if (m.startsWith("f")) cfg.bouncePitchMode = BouncePitchMode.Fixed;
+                else if (m.startsWith("o")) cfg.bouncePitchMode = BouncePitchMode.Optimal;
+                else { c.getSource().getEmbed().title("Usage: fly bouncepitchmode <fixed|optimal>"); return; }
+                c.getSource().getEmbed().title("ElytraPilot e-bounce pitch mode = " + cfg.bouncePitchMode);
+            })))
+            .then(literal("bounceedgedeploy").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.elytraPilot.bounceEdgeDeploy = getToggle(c, "toggle");
+                c.getSource().getEmbed().title("ElytraPilot e-bounce same-tick re-deploy " + toggleStrCaps(CONFIG.client.extra.elytraPilot.bounceEdgeDeploy));
+            })))
+            .then(literal("bouncefixedpitch").then(argument("deg", doubleArg(0, 90)).executes(c -> {
+                CONFIG.client.extra.elytraPilot.bounceFixedPitch = (float) getDouble(c, "deg");
+                c.getSource().getEmbed().title("ElytraPilot e-bounce fixed pitch = " + CONFIG.client.extra.elytraPilot.bounceFixedPitch + "°");
             })))
             .then(literal("bounceredeployvy").then(argument("vy", doubleArg()).executes(c -> {
                 CONFIG.client.extra.elytraPilot.bounceRedeployMaxVy = getDouble(c, "vy");

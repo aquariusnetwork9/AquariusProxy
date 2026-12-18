@@ -31,6 +31,9 @@ import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.module.api.Module;
 import com.aquarius.util.config.Config.Client.Extra.ElytraPilot.HighwayDir;
 import com.aquarius.util.config.Config.Client.Extra.ElytraPilot.BounceKick;
+import com.aquarius.util.config.Config.Client.Extra.ElytraPilot.BouncePitchMode;
+import com.aquarius.util.config.Config.Client.Extra.ElytraPilot.BounceStyle;
+import com.aquarius.feature.elytra.BouncePitchOptimizer;
 import com.aquarius.util.math.MathHelper;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerState;
@@ -166,6 +169,7 @@ public class ElytraPilot extends Module {
     private boolean bounceRampStarted;         // e-bounce Sprint-start: true once we've finished the ground RUN and begun deploying+ramping the injected speed from the moving state (so we don't drop back to running mid-ramp)
     private double synthPerTick;                // e-bounce Synth: current synthesized horizontal speed (b/tick), ramped 0 -> target so the packet stream has no cold-start jump
     private int bounceRestoreTicksLeft;         // e-bounce HOLD bleed-and-restore: ticks of restore injection remaining this cycle (re-armed to bounceRestoreTicks on each ground touch)
+    private boolean bounceJumpToggle;           // jump-toggle e-bounce: this tick's jump input while airborne without fall-flying
     private boolean bounceClimbing;             // airborne-glide e-bounce: vertical porpoise phase (true = climbing toward the band ceiling, false = sinking)
 
     // --- nether grief-hardening (per-capability flags under cfg.netherHardening; gap/wall handling default ON) ---
@@ -1602,6 +1606,11 @@ public class ElytraPilot extends Module {
         // INSIDE its own tick, after it reads the server metadata but before physics, so the server's ground-clear echo
         // can't race in and drop the physics to air-drag for a frame (that 1-tick divergence from Grim was the ~24 b/s
         // setback wall). minY keeps the deploy above the ground (deploying too low gets server-rejected).
+        if (cfg.bounceStyle == BounceStyle.JumpToggle) {
+            tickBounceJumpToggle(y, speed, onGround, flying, yaw, frontierCoast);
+            return;
+        }
+
         BOT.requestBounceRedeploy(cfg.roadY + cfg.bounceDeployHeight);
 
         // Speed governor without input-fighting: hold forward+jump always; drop SPRINT once at/over the cap so the
@@ -1636,6 +1645,53 @@ public class ElytraPilot extends Module {
         }
 
         if (cfg.hasTarget && horizDist(x, z, cfg.targetX, cfg.targetZ) <= cfg.arriveRadius) {
+            phase = Phase.LAND;
+            landTicks = 0;
+            info("Reached target - landing");
+        }
+    }
+
+    /**
+     * Jump-toggle bounce (the Hyperglide BounceFly / musheor KekBounce input pattern). Jump is held on the ground so
+     * every touchdown is a sprint-jump, released while gliding, and toggled while airborne without fall-flying so the
+     * Bot's vanilla deploy path fires START_FALL_FLYING on a fresh press: the previous tick's input had jump=false and
+     * this tick's input packet (sent after the deploy) has jump=true. That is what Grim's ElytraInput check wants, and
+     * a press every other tick at most keeps ElytraFrequency quiet. Nothing else is forced: fall-flying ends when the
+     * server says so, and the pitch decides the hop shape.
+     */
+    private void tickBounceJumpToggle(double y, double speed, boolean onGround, boolean flying, float yaw, boolean frontierCoast) {
+        var cfg = CONFIG.client.extra.elytraPilot;
+        boolean jump;
+        if (onGround) {
+            jump = true;
+            bounceJumpToggle = true;
+        } else if (flying) {
+            jump = false;
+            bounceJumpToggle = false;
+        } else {
+            bounceJumpToggle = !bounceJumpToggle;
+            jump = bounceJumpToggle;
+        }
+
+        float pitch = cfg.bounceFixedPitch;
+        if (cfg.bouncePitchMode == BouncePitchMode.Optimal) {
+            var policy = BouncePitchOptimizer.get();
+            if (policy != null) pitch = policy.pitchFor(y - cfg.roadY, BOT.getVelocity().getY(), onGround);
+        }
+
+        double bps = speed * 20.0;
+        boolean wantSprint = bps < cfg.bounceSpeed && !frontierCoast;
+        submitMove(true, jump, wantSprint, false, yaw, pitch);
+        if (!onGround && flying && cfg.bounceEdgeDeploy) BOT.requestBounceEdgeDeploy();
+
+        if (cfg.bounceDebug) {
+            var v = BOT.getVelocity();
+            info(String.format("[bounce/jt] og=%b ff=%b jump=%b y=%.2f spd=%.1fb/s vx=%.3f vy=%.3f sprint=%b pitch=%.1f setback=%d %s",
+                onGround, flying, jump, y, bps, Math.hypot(v.getX(), v.getZ()), v.getY(), wantSprint, pitch, setbackHoldTicks,
+                BOT.bounceDebugState()));
+        }
+
+        if (cfg.hasTarget && horizDist(BOT.getX(), BOT.getZ(), cfg.targetX, cfg.targetZ) <= cfg.arriveRadius) {
             phase = Phase.LAND;
             landTicks = 0;
             info("Reached target - landing");

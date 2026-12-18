@@ -1281,6 +1281,24 @@ public final class Config {
                  *  {@link #bounceConstantPitchOnDiagonal} is on. ~72 (the musheor value). */
                 public float bounceDiagonalPitch = 72.0f;
 
+                /**
+                 * E-bounce input style. JumpToggle (default) deploys the elytra only through a fresh jump press while
+                 * airborne, like the vanilla client: jump held on the ground, released while gliding, toggled while
+                 * airborne without fall-flying. Grim's ElytraInput ("no release") and ElytraFrequency checks reject
+                 * the Legacy style, which holds jump and re-sends START_FALL_FLYING every airborne tick.
+                 */
+                public BounceStyle bounceStyle = BounceStyle.JumpToggle;
+                /** JumpToggle pitch: Fixed holds {@link #bounceFixedPitch}; Optimal picks the fastest pitch each tick. */
+                public BouncePitchMode bouncePitchMode = BouncePitchMode.Optimal;
+                /** JumpToggle fixed pitch. 72.4 is the best single pitch for flat-ground bouncing. */
+                public float bounceFixedPitch = 72.4f;
+                /** JumpToggle: if the server's fall-flying clear lands mid-tick, press jump that same tick to re-deploy
+                 *  (jump was released while gliding, so it is a fresh press). Saves one air-drag tick per hop. */
+                public boolean bounceEdgeDeploy = true;
+
+                public enum BounceStyle { JumpToggle, Legacy }
+                public enum BouncePitchMode { Fixed, Optimal }
+
                 /** E-bounce: clear fall-flying LOCALLY the tick the bot is onGround, mirroring what Grim does the tick it
                  *  sees onGround=true in the move packet. Our Bot otherwise leaves ff=true until the server's metadata echo
                  *  (~2 ticks later), so for those ticks WE glide (0.99 drag, -0.02 grav) while GRIM predicts ballistic

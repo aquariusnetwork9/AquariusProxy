@@ -60,6 +60,9 @@ public class AntiAFK extends Module {
     }
 
     public void handleClientTickEvent(final ClientBotTick event) {
+        // ElytraPilot drives every input while flying; an AntiAFK walk/rotate (same or higher priority) would replace a
+        // tick of it and, mid e-bounce, cost the elytra re-deploy.
+        if (MODULE.get(ElytraPilot.class).isEnabled()) return;
         if (CACHE.getPlayerCache().getThePlayer().isAlive()) {
             if (CONFIG.client.extra.antiafk.actions.swingHand) {
                 swingTick();

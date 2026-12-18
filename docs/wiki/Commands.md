@@ -2295,7 +2295,7 @@ Needs an elytra worn + firework rockets in the hotbar. Short alias: .fly
 
   ```elytrapilot to <x> <z>            (fly to coords using the climb/glide profile, then land)```
 
-  ```elytrapilot heading <degrees>     (free-fly a compass bearing until stopped)```
+  ```elytrapilot heading <degrees>     (free-fly a Minecraft yaw until stopped: 0 south, 90 west, 180 north, -90 east)```
 
   ```elytrapilot ceiling <y>           (top of the climb — ascend to here on fireworks)```
 
@@ -2372,6 +2372,14 @@ Needs an elytra worn + firework rockets in the hotbar. Short alias: .fly
   ```elytrapilot bouncestall <ticks>   (ticks of near-zero bounce speed before giving up to a walk-past)```
 
   ```elytrapilot redeploy <ticks>      (min ticks between START_FALL_FLYING re-sends during e-bounce)```
+
+  ```elytrapilot bouncestyle <jumptoggle|legacy>  (e-bounce input style; jumptoggle deploys only on a fresh jump press)```
+
+  ```elytrapilot bouncepitchmode <fixed|optimal>  (jumptoggle pitch: the fastest pitch for each tick of the hop (default), or a fixed angle)```
+
+  ```elytrapilot bouncefixedpitch <deg>  (jumptoggle fixed pitch; default 72.4)```
+
+  ```elytrapilot bounceedgedeploy <on/off>  (jumptoggle: re-deploy the same tick the server ends the glide)```
 
   ```elytrapilot bouncedebug <on/off>  (log per-tick bounce telemetry: y / speeds / pitch / fall-flying, for tuning)```
 

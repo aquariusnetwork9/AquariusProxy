@@ -124,6 +124,7 @@ public final class Bot extends ModuleUtils {
     // updateFallFlying() reads the server metadata but BEFORE physics, so the server's ground-clear echo (0x08) can't
     // race in and leave the physics on air-drag for a tick — that 1-tick drag divergence from Grim's prediction was
     // what set the bounce back at ~24 b/s. (Re-deploying from the module's earlier onTick lost that race.)
+    private boolean bounceEdgeDeploy;
     private boolean bounceRedeploy;
     private double bounceRedeployMinY;
 
@@ -418,6 +419,13 @@ public final class Bot extends ModuleUtils {
         }
 
         updateFallFlying();
+
+        // Jump-toggle e-bounce: when the server's fall-flying clear lands mid-tick and jump was released last tick,
+        // press jump now so the vanilla edge-deploy below re-engages the glide this tick instead of next.
+        if (bounceEdgeDeploy) {
+            bounceEdgeDeploy = false;
+            if (!isFallFlying && !onGround && !wasJumpPressed && !movementInput.jumping) movementInput.jumping = true;
+        }
 
         isSlowMovement = !isFlying
             && !isSwimming
@@ -2296,6 +2304,18 @@ public final class Bot extends ModuleUtils {
      * module must call this every airborne bounce tick; it's consumed once. {@code minY} = the world Y above which the
      * deploy is allowed (deploying too near the ground gets server-rejected).
      */
+    /** One-line physics state for e-bounce telemetry. */
+    public String bounceDebugState() {
+        return "pose=" + pose + " njd=" + noJumpDelay + " slow=" + isSlowMovement + " hcol=" + horizontalCollision
+            + " ffInt=" + isFallFlying + " skip=" + tickSkipped
+            + " chunk=" + CACHE.getChunkCache().isChunkLoaded(MathHelper.floorI(x) >> 4, MathHelper.floorI(z) >> 4);
+    }
+
+    /** Jump-toggle e-bounce: allow a same-tick jump press if fall-flying is found cleared this tick. Consume-once. */
+    public void requestBounceEdgeDeploy() {
+        this.bounceEdgeDeploy = true;
+    }
+
     public void requestBounceRedeploy(double minY) {
         this.bounceRedeploy = true;
         this.bounceRedeployMinY = minY;
