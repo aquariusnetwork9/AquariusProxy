@@ -248,7 +248,6 @@ jobs:
 
   release-artifacts:
     needs:
-      - backup-existing
       - build-pyinstaller
       - build-alpine
       - package-python
@@ -261,7 +260,6 @@ jobs:
           merge-multiple: true
           skip-decompress: true
           path: artifacts/
-          skip-decompress: true
 
       - name: Compile Hashes
         run: |
