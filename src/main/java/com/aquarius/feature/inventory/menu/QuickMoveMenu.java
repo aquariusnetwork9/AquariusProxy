@@ -41,6 +41,7 @@ public abstract class QuickMoveMenu {
         return switch (container.getType()) {
             case GENERIC_9X1, GENERIC_9X2, GENERIC_9X3, GENERIC_9X4, GENERIC_9X5, GENERIC_9X6 -> new ChestQuickMoveMenu(typeInfo.topSlots());
             case SHULKER_BOX -> new ShulkerBoxQuickMoveMenu(typeInfo.topSlots());
+            case ANVIL -> new AnvilQuickMoveMenu();
             default -> new GenericQuickMoveMenu(container.getSize());
         };
     }
