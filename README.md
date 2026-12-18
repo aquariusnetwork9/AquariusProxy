@@ -60,7 +60,9 @@ AquariusProxy is ZenithProxy with the following changes:
 | **Inventory engine** | Fixed `ShiftClick` quick-move so shift-clicking actually moves items on 2b2t / Grim-protected servers. Every container-using module depends on it — see [The ShiftClick fix](https://github.com/aquariusnetwork9/AquariusProxy/wiki/The-ShiftClick-Fix). |
 | **+ Module** | **AquariusMiner** — AFK single-block quarry with ender-chest storage, auto-restock, tool/food management, anti-stall self-healing. |
 | **+ Module** | **AquariusSniffer** — live/buffered packet capture with scenario templates + substring filters. |
-| **+ Module** | **PearlPlus** — stasis-pearl loader (whisper-to-load), baked in from the PearlPlus 2.0.9 plugin. |
+| **+ Module** | **PearlPlus** — stasis-pearl loader (whisper-to-load), baked in from the PearlPlus 2.2.1 plugin, with the PearlPlusWebAPI HTTP API built in for the PearlPlus client mod. |
+| **+ Built-in plugin** | **AquariusSentry** — logs and alerts on what players do around the bot (blocks, containers, combat, entities, chunk history, changes made while the bot was away). |
+| **+ Built-in plugin** | **World Saver** — saves the world the bot loads into a singleplayer save. |
 | **+ Module** | **VillagerTrader** — fully automatic villager buy/sell/restock/store, baked in from the ZenithProxyVillagerTrader 2.0.3 plugin. |
 | **+ Module** | **PearlDrop** — throws ender pearls **into** stasis chambers to stock them (the deposit counterpart to PearlPlus). |
 | **+ Module** | **KitMaker** — mass-produces filled kit shulkers from a template shulker + a floor of supply chests. |
@@ -131,10 +133,20 @@ A live/buffered packet inspector for debugging behaviour against the destination
 
 ### PearlPlus — stasis pearl loader
 
-A stasis-pearl loader baked in from the [PearlPlus 2.0.9](https://github.com/duccss/PearlPlus) plugin (by duccss / steve2b2t). Players whisper the bot to teleport themselves home via a stored ender pearl trapped in a stasis chamber. Coexists with ZenithProxy's separate `PearlLoader`.
+A stasis-pearl loader baked in from the [PearlPlus 2.2.1](https://github.com/duccss/PearlPlus) plugin (by duccss / steve2b2t / Leonetic). Players whisper the bot to teleport themselves home via a stored ender pearl trapped in a stasis chamber. Coexists with ZenithProxy's separate `PearlLoader`.
 
 - Per-player stored pearls (several each, by id + trigger location), an optional default, and a whitelist.
-- Whisper `load` / `load <id>` to fire; auto-detect of newly placed pearls, optional return-to-start and drop-after-load.
+- Whisper `load` / `load <id>` to fire (the word is configurable with `pp loadcommand`); auto-detect of newly placed pearls, optional return-to-start and drop-after-load.
+- Grim-safe loading: the bot looks at the trapdoor before clicking, aims at its real interaction box, and releases the chamber claim after a load.
+- Optional restock from a configured container after a load, when the bot runs out of pearls.
+
+#### PearlPlus web API
+
+The [PearlPlusWebAPI](https://github.com/aquariusnetwork9/PearlPlusWebAPI) HTTP API is part of AquariusProxy, so the [PearlPlus client mod](https://github.com/aquariusnetwork9/PearlPlusMod-NG) can load pearls without whispering. It is off by default: `ppApi on`, then `ppApi port <port>` / `ppApi bindHost <host>`.
+
+- `POST /pearlplus/status` and `POST /pearlplus/load` with an `Authorization` token; `POST /pearlplus/auth/challenge` + `/verify` for Mojang-verified self-service tokens.
+- Per-player tokens that only work for that player's pearls (`ppApi user add|reset|remove <player>`), an optional master token, per-token and failed-login rate limits.
+- Settings live in `config.json` under `client.extra.pearlPlus.webApi`. A `PearlPlusWebAPI` or `PearlPlus` jar in `plugins/` is ignored.
 
 📖 [PearlPlus wiki →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/PearlPlus)
 
@@ -147,6 +159,10 @@ Fully automatic villager trading baked in from the [ZenithProxyVillagerTrader 2.
 - The natural way to mass-produce the single-enchant books the [Enchanter](#enchanter--anvil-auto-enchanting) consumes.
 
 📖 [VillagerTrader wiki →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/VillagerTrader)
+
+### AquariusSentry and World Saver — built-in plugins
+
+[AquariusSentry](https://github.com/aquariusnetwork9/AquariusSentry) and [World Saver](https://github.com/aquariusnetwork9/World-Saver) ship inside the jar and load like plugins: same `sentry` / `worldsaver` commands, same config files in `plugins/config/`. A copy of either jar in `plugins/` is ignored, so remove it after updating.
 
 ### PearlDrop — stasis pearl filler *(⚠️ not yet validated live)*
 
@@ -264,7 +280,8 @@ Java 21+ to run; Gradle installs the toolchain it needs to compile.
 
 - **Original project:** [ZenithProxy](https://github.com/rfresh2/ZenithProxy) by **rfresh2** — AquariusProxy is a fork and would not exist without it.
 - **VillagerTrader** module: ported from [ZenithProxyVillagerTrader](https://github.com/rfresh2/ZenithProxyVillagerTrader) by **rfresh2**.
-- **PearlPlus** module: ported from [PearlPlus](https://github.com/duccss/PearlPlus) by **duccss / steve2b2t**.
+- **PearlPlus** module: ported from [PearlPlus](https://github.com/duccss/PearlPlus) by **duccss / steve2b2t / Leonetic**.
+- **PearlPlus web API**: ported from [PearlPlusWebAPI](https://github.com/duccss/PearlPlusWebAPI) by **duccss / rfresh2**.
 
 AquariusProxy is licensed under the [GNU Affero General Public License v3.0](https://www.gnu.org/licenses/agpl-3.0.en.html), the same license as ZenithProxy. The original copyright and license are retained — see [LICENSE](LICENSE). As an AGPL work, the full source is available in this repository.
 

@@ -2873,6 +2873,8 @@ Allow players to load pearls without whitelist through whispers.
 
   ```pearlplus strict <on/off>```
 
+  ```pearlplus loadcommand <word>```
+
   ```pearlplus autodetect <on/off>```
 
   ```pearlplus autodetect temp <on/off>```
@@ -2884,6 +2886,12 @@ Allow players to load pearls without whitelist through whispers.
   ```pearlplus whitelist <on/off / add / clear / list / remove>```
 
   ```pearlplus droppearlafterload <on/off>```
+
+  ```pearlplus set-restock-container <x> <y> <z>```
+
+  ```pearlplus set-restock-container clear```
+
+  ```pearlplus debug <true/false>```
 
 
 ### pearlpull
@@ -2901,6 +2909,45 @@ Resolves the caller's identity automatically, so a member with a token can pull 
   ```pearlpull```
 
   ```pearlpull <pearlId>```
+
+
+### ppApi
+
+Manages the PearlPlus web API used by the PearlPlus client mod.
+
+Per-user tokens only work for that player's own pearls. A new token is shown once,
+
+in this reply (so the admin Discord log keeps it) and in the console log.
+
+**Usage**
+
+  ```ppApi on/off```
+
+  ```ppApi port <port>```
+
+  ```ppApi bindHost <host>```
+
+  ```ppApi auth <token>```
+
+  ```ppApi auth regenerate```
+
+  ```ppApi masterToken on/off```
+
+  ```ppApi selfService on/off```
+
+  ```ppApi selfService cooldown <minutes>```
+
+  ```ppApi user add <playerName>```
+
+  ```ppApi user reset <playerName>```
+
+  ```ppApi user remove <playerName>```
+
+  ```ppApi user list```
+
+  ```ppApi rateLimiter on/off```
+
+  ```ppApi rateLimiter requestsPerMinute <requestCount>```
 
 
 ### bridge
