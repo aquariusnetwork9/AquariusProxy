@@ -1,0 +1,9 @@
+{
+  "entrypoint": "com.aquariusnetwork.sentry.SentryPlugin",
+  "id": "aquarius-sentry",
+  "version": "1.0.2",
+  "description": "Logs and alerts on what players do around the bot: blocks, containers, items, combat, entities, signs, maps, explosions, chunk history and changes made while the bot was away.",
+  "url": "https://github.com/aquariusnetwork9/AquariusSentry",
+  "authors": ["aquariusnetwork9"],
+  "mcVersions": ["1.21.4"]
+}

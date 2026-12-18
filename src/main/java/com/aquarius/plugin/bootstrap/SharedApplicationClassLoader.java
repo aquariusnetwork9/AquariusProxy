@@ -72,6 +72,9 @@ public final class SharedApplicationClassLoader extends URLClassLoader {
     private static boolean isBootstrapClass(String name) {
         return name.equals("com.aquarius.ProxyLaunchWrapper")
             || name.startsWith("com.aquarius.bootstrap.")
+            // shared with the launch wrapper so plugin discovery messages reach the log
+            || name.equals("com.aquarius.plugin.bootstrap.BootstrapMessages")
+            || name.startsWith("com.aquarius.plugin.bootstrap.BootstrapMessages$")
             || name.startsWith("net.lenni0451.classtransform.")
             || name.startsWith("org.objectweb.asm.");
     }

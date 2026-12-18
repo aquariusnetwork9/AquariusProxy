@@ -1,0 +1,9 @@
+{
+  "entrypoint": "net.aquariusnetwork.worldsaver.WorldSaverPlugin",
+  "id": "world-saver",
+  "version": "1.0.1",
+  "description": "Saves the world your proxy bot loads into a singleplayer save",
+  "url": "https://github.com/aquariusnetwork9/World-Saver",
+  "authors": ["aquariusnetwork9"],
+  "mcVersions": ["1.21.4"]
+}

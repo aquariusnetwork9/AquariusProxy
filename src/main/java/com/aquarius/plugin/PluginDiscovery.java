@@ -19,6 +19,14 @@ public final class PluginDiscovery {
     public static final String LEGACY_PLUGIN_INFO_FILE = "plugin.json";
 
     private static final Path CLASSPATH_PLUGIN_PATH = Path.of("");
+    /** Plugins shipped inside AquariusProxy. A plugins/ jar with one of these ids is ignored. */
+    public static final List<String> BUILTIN_PLUGIN_IDS = List.of("aquarius-sentry", "world-saver");
+    private static final String BUILTIN_PLUGIN_DIR = "aquarius-builtin-plugins/";
+    /** Features of these external plugins are built into AquariusProxy, so their jars are not loaded. */
+    private static final Map<String, String> REPLACED_PLUGIN_IDS = Map.of(
+        "pearlplus", "PearlPlus is built into AquariusProxy (pearlPlus config / pp command)",
+        "pp-api", "PearlPlusWebAPI is built into AquariusProxy (ppApi command)"
+    );
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private PluginDiscovery() {}
@@ -38,6 +46,7 @@ public final class PluginDiscovery {
         requireNonNull(classpathLoader, "classpathLoader");
 
         var selected = new LinkedHashMap<String, DiscoveredPlugin>();
+        discoverBuiltinPlugins(classpathLoader, mcVersion, selected, logSink);
         discoverClasspathPlugins(classpathLoader, mcVersion, selected, logSink);
         discoverJarPlugins(pluginsPath, mcVersion, selected, logSink);
         return List.copyOf(selected.values());
@@ -62,8 +71,30 @@ public final class PluginDiscovery {
     public static List<DiscoveredPlugin> discoverClasspath(ClassLoader classpathLoader, String mcVersion, PluginDiscoveryLogSink logSink) {
         requireNonNull(classpathLoader, "classpathLoader");
         var selected = new LinkedHashMap<String, DiscoveredPlugin>();
+        discoverBuiltinPlugins(classpathLoader, mcVersion, selected, logSink);
         discoverClasspathPlugins(classpathLoader, mcVersion, selected, logSink);
         return List.copyOf(selected.values());
+    }
+
+    private static void discoverBuiltinPlugins(
+        ClassLoader classpathLoader,
+        String mcVersion,
+        Map<String, DiscoveredPlugin> selected,
+        PluginDiscoveryLogSink logSink
+    ) {
+        for (var id : BUILTIN_PLUGIN_IDS) {
+            try (var stream = classpathLoader.getResourceAsStream(BUILTIN_PLUGIN_DIR + id + ".json")) {
+                if (stream == null) {
+                    logSink.log("Built-in plugin metadata missing for " + id, null);
+                    continue;
+                }
+                var info = readInfo(stream);
+                if (!isCompatible(info, CLASSPATH_PLUGIN_PATH, mcVersion, logSink)) continue;
+                selected.put(info.id(), new DiscoveredPlugin(info, CLASSPATH_PLUGIN_PATH));
+            } catch (Throwable e) {
+                logSink.log("Unable to read built-in plugin metadata for " + id, e);
+            }
+        }
     }
 
     private static void discoverClasspathPlugins(
@@ -118,6 +149,16 @@ public final class PluginDiscovery {
         for (var jarPath : jars) {
             try {
                 var info = readJarInfo(jarPath, logSink);
+                var replaced = REPLACED_PLUGIN_IDS.get(info.id());
+                if (replaced != null) {
+                    logSink.log("Ignoring plugin %s at %s: %s. Remove the jar.".formatted(info.id(), jarPath, replaced), null);
+                    continue;
+                }
+                if (BUILTIN_PLUGIN_IDS.contains(info.id())) {
+                    logSink.log("Ignoring plugin %s version %s at %s: it is built into AquariusProxy. Remove the jar."
+                        .formatted(info.id(), info.version(), jarPath), null);
+                    continue;
+                }
                 if (!isCompatible(info, jarPath, mcVersion, logSink)) {
                     continue;
                 }
