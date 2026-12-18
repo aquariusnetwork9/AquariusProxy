@@ -2,8 +2,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/MC-1.21.4-brightgreen.svg" alt="Minecraft"/>
-  <img src="https://img.shields.io/badge/version-5.0.0-blue.svg" alt="Version"/>
-  <img src="https://img.shields.io/badge/release-pre--release%20%2F%20beta-yellow.svg" alt="Pre-release / beta"/>
+  <img src="https://img.shields.io/badge/version-5.14.0-blue.svg" alt="Version"/>
+  <img src="https://img.shields.io/badge/release-stable-brightgreen.svg" alt="Stable"/>
   <img src="https://img.shields.io/badge/license-AGPL--3.0-orange.svg" alt="License"/>
   <a href="https://github.com/aquariusnetwork9/AquariusProxy/releases"><img src="https://img.shields.io/github/downloads/aquariusnetwork9/AquariusProxy/total.svg?label=downloads&color=success" alt="Downloads"/></a>
   <a href="https://github.com/aquariusnetwork9/AquariusProxy/stargazers"><img src="https://img.shields.io/github/stars/aquariusnetwork9/AquariusProxy?label=stars&style=flat" alt="Stars"/></a>
@@ -12,7 +12,7 @@
 
 **AquariusProxy** is a headless Minecraft proxy/bot for [2b2t.org](https://www.2b2t.org/) (works on any server), built as a fork of [ZenithProxy](https://github.com/rfresh2/ZenithProxy) by rfresh2.
 
-It keeps everything ZenithProxy does — an always-online account you can also log into and control in-game, driven remotely from Discord, a terminal, or in-game chat — and adds a fix to the inventory engine plus a set of **native automation modules** baked directly into the proxy (no plugin jars to manage): an AFK quarry miner, a packet sniffer, a stasis-pearl loader and filler, a villager trader, a kit-shulker filler, a one-shot regear, an autopilot elytra flyer, an anvil auto-enchanter, and — new in v3.0.0 — a **Postgres-backed stash scanner + payment-gated order picker**.
+It keeps everything ZenithProxy does — an always-online account you can also log into and control in-game, driven remotely from Discord, a terminal, or in-game chat — and adds a fix to the inventory engine plus a set of **native automation modules** baked directly into the proxy (no plugin jars to manage): an AFK quarry miner, a packet sniffer, a stasis-pearl loader and filler, a villager trader, a kit-shulker filler, a one-shot regear, an autopilot elytra flyer, an anvil auto-enchanter, and a **Postgres-backed stash scanner + payment-gated order picker**. AquariusSentry and World Saver ship inside the jar as built-in plugins.
 
 > 📖 **Setup guides, configuration, and the full command reference live on the [AquariusProxy Wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki).** This README is just an overview of what's here.
 
@@ -22,7 +22,7 @@ It keeps everything ZenithProxy does — an always-online account you can also l
 
 ## Contents
 
-- [What's new in 5.0 (beta)](#whats-new-in-50-beta)
+- [What's new in 5.14](#whats-new-in-514)
 - [What's different from ZenithProxy](#whats-different-from-zenithproxy)
 - [Quick start](#quick-start)
 - [Built-in modules](#built-in-modules)
@@ -31,22 +31,19 @@ It keeps everything ZenithProxy does — an always-online account you can also l
 
 ---
 
-## What's new in 5.0 (beta)
+## What's new in 5.14
 
-> ⚠️ **5.0 is a pre-release (beta).** The jars are built by GitHub Actions with a signed [build-provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) and published on the Aquarius Launcher's `java.1.21.4` channel, but 5.0 has **not been promoted to a stable tag** yet. Expect rough edges on the items flagged ⚠️ below. Full notes live on the wiki: **[What's New in 5.0 →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Whats-New)**.
+5.14.0 is a stable release, built by GitHub Actions with a signed [build-provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) and published on the Aquarius Launcher's `java.1.21.4` channel. Full notes and the version history are on the wiki: **[What's New →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Whats-New)**.
 
-The 5.0 line rolls up everything since the 4.0.0 stable plus upstream stability fixes:
-
-| Feature | Status |
+| Change | Status |
 | --- | --- |
-| **Boat autopilot** — a server-side port of Minecraft's `AbstractBoat` physics; `.boat goto <x> <z>` drives a boat across open water to a coordinate. | ✅ live-validated on 2b2t |
-| **Bubble-column traversal** — the pathfinder rides soul-sand columns up / magma columns down as first-class moves. | ✅ live-validated *(exit-timing polish pending)* |
-| **KitMaker** — mass-produces filled kit shulkers from a template + supply chests, with partial-kit support. | ✅ live-validated on 2b2t |
-| **Backported ZenithProxy stability fixes** — disconnect-deadlock re-dispatch, cookie-request 2b2t kick, MCProfile username/UUID lookup replacing the dead Minetools API. | ✅ |
-| **GitHub-built pre-releases** — the `+1.21.4.pre` source jar and the `+java.1.21.4` launcher-channel jar are now built and published by CI, with provenance attestation. | ✅ |
-| **PearlDrop** — throws ender pearls *into* stasis chambers to stock them (the deposit counterpart to PearlPlus), now with post-throw landing confirmation instead of trusting the inventory count alone. | ⚠️ beta — built & deployed, not yet fully run live |
-| **Enchanter** (`/enc`) — cheapest-anvil-order auto-enchanting of god gear. | ⚠️ beta — built & deployed, not yet fully run live |
-| **ElytraPilot multi-leg long-haul** — chaining several flight / highway / portal legs to a far destination. | ⚠️ beta *(single-leg flight is validated; the no-firework highway bounce is currently broken — see below)* |
+| **ZenithProxy 3.8.3** — AquariusProxy is now based on ZenithProxy 3.8.3 for Java 1.21.4. | ✅ |
+| **E-bounce reworked for Grim** — a new `jumptoggle` input style deploys the elytra only on a fresh jump press, uses the fastest pitch for each tick of the hop, and re-deploys the same tick the server ends the glide. | ⚠️ ~36 b/s with no Grim flags on a test server; not yet confirmed on 2b2t |
+| **PearlPlus 2.2.1** — Grim-safe trapdoor clicks, chamber-claim release and restock from a container. | ✅ |
+| **PearlPlus web API built in** — the [PearlPlusWebAPI](https://github.com/aquariusnetwork9/PearlPlusWebAPI) HTTP API (`ppApi`) for the PearlPlus client mod, with per-player tokens. | ✅ |
+| **AquariusSentry and World Saver built in** — both ship inside the jar; no plugin jars to install. | ✅ |
+| **Viewer feed for the Aquarius Bot Manager** — raw block feed, richer entity data, armor trims and enchantment glint for the textured 3D view. | ✅ |
+| **6b6t support** — cracked accounts, the login-lobby relay, `/tpa` auto-accept and an elytra hover-flight mode. | ⚠️ not yet tested on 6b6t |
 
 ---
 
@@ -108,7 +105,7 @@ gh attestation verify AquariusProxy.jar --repo aquariusnetwork9/AquariusProxy
 
 Each module below links to its wiki page for the setup guide and commands.
 
-> **Validation status (as of the v5.0 beta line):** every feature is live-validated on 2b2t **except** the three marked ⚠️ — **PearlDrop**, the **Enchanter**, and ElytraPilot's **multi-leg long-haul** trip planner — which are built and deployed but not yet fully run live.
+> **Validation status (5.14.0):** every feature is live-validated on 2b2t **except** the ones marked ⚠️ — **PearlDrop**, the **Enchanter**, ElytraPilot's **multi-leg long-haul** trip planner and the reworked **e-bounce** — which are built and deployed but not yet fully run live.
 
 ### AquariusMiner — AFK quarry
 
@@ -164,6 +161,8 @@ Fully automatic villager trading baked in from the [ZenithProxyVillagerTrader 2.
 
 [AquariusSentry](https://github.com/aquariusnetwork9/AquariusSentry) and [World Saver](https://github.com/aquariusnetwork9/World-Saver) ship inside the jar and load like plugins: same `sentry` / `worldsaver` commands, same config files in `plugins/config/`. A copy of either jar in `plugins/` is ignored, so remove it after updating.
 
+📖 [Built-in plugins wiki →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Built-in-Plugins)
+
 ### PearlDrop — stasis pearl filler *(⚠️ not yet validated live)*
 
 The **deposit** counterpart to PearlPlus: instead of pulling a trapped pearl, PearlDrop **throws pearls into** stasis chambers to stock them. It walks to the rim, sneak-overhangs the column, aims at the soul-sand centre, throws a pearl in, and backs off.
@@ -204,11 +203,11 @@ Drives a boat the bot is seated in across open water to a coordinate. There is n
 
 A Baritone pathfinder addition: the planner treats **bubble columns as a movement**, so it rides the bot **up a soul-sand column** (and down a magma column, with a magma-guard) as part of a normal path — `.pathfinder goto <x> <y> <z>` can take a water elevator to a higher floor and exit laterally. Works with **sign-held water columns** (the common no-flood build). Exit-timing is functional but not yet smoothed.
 
-### ElytraPilot — autopilot elytra flight *(validated end-to-end in v4.0.0; see the bounce regression note below)*
+### ElytraPilot — autopilot elytra flight
 
 Autonomous elytra flight: deploys, steers, fires fireworks, simulates its own physics to stay on course, routes through the nether, and lands itself — covering long-haul travel, the 2b2t nether-highway bounce, and a full overworld↔nether trip planner.
 
-- ⚠️ **No-firework nether-highway bounce — currently broken, do not rely on this.** A 2b2t/Grim anticheat update has regressed the bounce technique documented as solved in [EBOUNCE_LOG.md](EBOUNCE_LOG.md) (Attempt #18, ~40 b/s, zero setbacks) — the previously-accepted pure-input ground bounce is no longer reliably accepted server-side. The prior "Grim accepts it" / "zero setbacks" claims describe that now-superseded state, not current behavior. Investigation into the new anticheat behavior is not yet started; until it's re-solved, use the firework cruise (below) for nether-highway travel instead of `ebounce`.
+- ⚠️ **No-firework highway bounce (e-bounce) — reworked in 5.14.0, not yet confirmed on 2b2t.** Grim now rejects an elytra deploy unless it comes from a fresh jump press and is not repeated on the next tick, which broke the old bounce. The new default `jumptoggle` style holds jump on the road, releases it while gliding and taps it while airborne, flies the fastest pitch for each tick of the hop, and re-deploys the same tick the server ends the glide. Against public Grim on a test server it holds ~36 b/s with no flags or setbacks at 50–108 ms ping. 2b2t runs its own Grim build, so supervise the first runs; `fly bouncestyle legacy` restores the old style. Steering uses Minecraft yaw: `fly heading 0` is south, `90` west, `180` north, `-90` east.
 - **Baritone-style nether flight** — a per-tick **physics-simulation solver** flies the route the way a human "constantly corrects," and native [nether-pathfinder](https://github.com/babbaj/nether-pathfinder) routing plans a path through *unloaded* chunks in ~1s from seed terrain. `fly trip nether <x> <z>` has flown the full leg and **landed on target at full HP, no totems**; 700-block trips proven, plus lava recovery and totem-pop abort.
 - **Overworld flight from spawn** — `fly trip <x> <z>` gears up from nothing (no-line-of-sight container open + self-kill relocation + contents-match kit), then flies a distance-scaled **climb / free-glide** cruise and lands dead-on. A full naked-spawn → 25k → on-target landing is done.
 - A chunk-loading governor (won't outrun 2b2t's slow streaming), AutoEat fire/heal integration, and a ~40 b/s speed cap throughout.
@@ -228,7 +227,7 @@ Auto-builds fully-enchanted "max template" gear in an anvil station: pulls un-en
 
 📖 [Enchanter wiki →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Enchanter)
 
-### Stash system — scanner + order picker *(new in v3.0.0)*
+### Stash system — scanner + order picker
 
 A stash-organisation bot + payment-gated order picker, built on the proxy's existing Postgres/Redis + Discord layers (no separate Node bot).
 
@@ -282,6 +281,7 @@ Java 21+ to run; Gradle installs the toolchain it needs to compile.
 - **VillagerTrader** module: ported from [ZenithProxyVillagerTrader](https://github.com/rfresh2/ZenithProxyVillagerTrader) by **rfresh2**.
 - **PearlPlus** module: ported from [PearlPlus](https://github.com/duccss/PearlPlus) by **duccss / steve2b2t / Leonetic**.
 - **PearlPlus web API**: ported from [PearlPlusWebAPI](https://github.com/duccss/PearlPlusWebAPI) by **duccss / rfresh2**.
+- **E-bounce**: the jump-toggle input pattern follows [Hyperglide](https://github.com/Ark223/Hyperglide) by **Ark223**; the bounce pitch optimizer is ported from [Musheor](https://github.com/musheck/musheor-addon) by **musheck** (GPL-3.0).
 
 AquariusProxy is licensed under the [GNU Affero General Public License v3.0](https://www.gnu.org/licenses/agpl-3.0.en.html), the same license as ZenithProxy. The original copyright and license are retained — see [LICENSE](LICENSE). As an AGPL work, the full source is available in this repository.
 
