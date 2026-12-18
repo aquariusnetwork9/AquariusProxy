@@ -146,6 +146,13 @@ public class RegistriesCache implements CachedData {
         registryEntries.forEach((registry, entries) -> consumer.accept(new ClientboundRegistryDataPacket(registry, entries)));
     }
 
+    /** Short key (no namespace) of entry #id in a server-sent registry, e.g. ("minecraft:trim_material", 3) -> "gold"; null if unknown. */
+    public String entryKey(final String registryName, final int id) {
+        final List<RegistryEntry> entries = registryEntries.get(registryName);
+        if (entries == null || id < 0 || id >= entries.size()) return null;
+        return getKey(entries.get(id));
+    }
+
     private String getKey(RegistryEntry entry) {
         String key = entry.getId();
         if (key.contains(":")) {
