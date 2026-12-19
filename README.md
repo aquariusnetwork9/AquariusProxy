@@ -2,7 +2,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/MC-1.21.4-brightgreen.svg" alt="Minecraft"/>
-  <img src="https://img.shields.io/badge/version-5.14.0-blue.svg" alt="Version"/>
+  <img src="https://img.shields.io/badge/version-5.14.1-blue.svg" alt="Version"/>
   <img src="https://img.shields.io/badge/release-stable-brightgreen.svg" alt="Stable"/>
   <img src="https://img.shields.io/badge/license-AGPL--3.0-orange.svg" alt="License"/>
   <a href="https://github.com/aquariusnetwork9/AquariusProxy/releases"><img src="https://img.shields.io/github/downloads/aquariusnetwork9/AquariusProxy/total.svg?label=downloads&color=success" alt="Downloads"/></a>
@@ -33,7 +33,7 @@ It keeps everything ZenithProxy does — an always-online account you can also l
 
 ## What's new in 5.14
 
-5.14.0 is a stable release, built by GitHub Actions with a signed [build-provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) and published on the Aquarius Launcher's `java.1.21.4` channel. Full notes and the version history are on the wiki: **[What's New →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Whats-New)**.
+5.14.1 is a stable release, built by GitHub Actions with a signed [build-provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) and published on the Aquarius Launcher's `java.1.21.4` channel. Full notes and the version history are on the wiki: **[What's New →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Whats-New)**.
 
 | Change | Status |
 | --- | --- |
@@ -105,7 +105,7 @@ gh attestation verify AquariusProxy.jar --repo aquariusnetwork9/AquariusProxy
 
 Each module below links to its wiki page for the setup guide and commands.
 
-> **Validation status (5.14.0):** every feature is live-validated on 2b2t **except** the ones marked ⚠️ — **PearlDrop**, the **Enchanter**, ElytraPilot's **multi-leg long-haul** trip planner and the reworked **e-bounce** — which are built and deployed but not yet fully run live.
+> **Validation status (5.14.1):** every feature is live-validated on 2b2t **except** the ones marked ⚠️ — **PearlDrop**, the **Enchanter**, ElytraPilot's **multi-leg long-haul** trip planner and the reworked **e-bounce** — which are built and deployed but not yet fully run live.
 
 ### AquariusMiner — AFK quarry
 

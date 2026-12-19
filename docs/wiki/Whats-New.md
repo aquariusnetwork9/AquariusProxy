@@ -1,6 +1,12 @@
 # What's New in 5.14
 
-5.14.0 is a **stable** release. GitHub Actions builds it with a signed [build-provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) and publishes it on the Aquarius Launcher's **`java.1.21.4`** channel. The full notes and the version history are on the [AquariusProxy wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Whats-New).
+5.14.1 is a **stable** release. GitHub Actions builds it with a signed [build-provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) and publishes it on the Aquarius Launcher's **`java.1.21.4`** channel. The full notes and the version history are on the [AquariusProxy wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Whats-New).
+
+## Changes in 5.14.1
+
+| Change | Status |
+| --- | --- |
+| **Anvil shift-click** — shift-clicks in an anvil now match what the server does (left input first, never into the result, taking the result fills the hotbar first and empties both inputs), so the Enchanter no longer gets its anvil window resent after every combine. | ✅ 27/27 matched, no Grim flags on a test server |
 
 ## Changes in 5.14.0
 
