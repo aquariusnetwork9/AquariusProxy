@@ -49,6 +49,7 @@ public class AutoCrafterCommand extends Command {
                 "add mapzoom  /  add maplock  (one-shot, cartography table, carried map)",
                 "add potion <effect> [splash|lingering] <count>  (brewing stand; e.g. add potion strong_harming splash 6)",
                 "potions  (brewable effects and their ingredients)",
+                "add repair <item|all>  (one-shot: combine damaged unenchanted copies in the grid)",
                 "stations on/off  (use stonecutter + smithing recipes, e.g. netherite gear, stone slabs)",
                 "del <item>",
                 "clear",
@@ -107,6 +108,13 @@ public class AutoCrafterCommand extends Command {
                 com.aquarius.feature.autocraft.Brewing.brewableList().forEach((k, v) -> sb.append('`').append(k).append("`: ").append(v.replace("_", " ")).append('\n'));
                 c.getSource().getEmbed().title("Brewable potions (water bottle first)").description(sb.toString().trim());
             }))
+            .then(literal("add").then(literal("repair").then(argument("item", word()).executes(c -> {
+                String it = norm(getString(c, "item"));
+                var d = com.aquarius.mc.item.ItemRegistry.REGISTRY.get(it);
+                if (!it.equals("all") && (d == null || d.components().get(org.geysermc.mcprotocollib.protocol.data.game.item.component.DataComponentTypes.MAX_DAMAGE) == null)) { c.getSource().getEmbed().title(it + " has no durability").errorColor(); return; }
+                cfg().targets.put("repair:" + it, 1);
+                c.getSource().getEmbed().title("One-shot: repair " + it).description("Combines damaged, unenchanted copies in the crafting grid (enchanted, trimmed, renamed or dyed items are never used), then puts them back where they came from.");
+            }))))
             .then(literal("add").then(literal("mapzoom").executes(c -> { addOneShot(c, "mapzoom"); })))
             .then(literal("add").then(literal("maplock").executes(c -> { addOneShot(c, "maplock"); })))
             .then(literal("stations").then(argument("toggle", toggle()).executes(c -> {

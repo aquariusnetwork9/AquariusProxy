@@ -48,7 +48,7 @@ public class AutoCrafter extends AbstractFieldModule {
 
     private enum State {
         IDLE, SCAN, SELECT, GATHER, TABLE, CRAFT, DEPOSIT, SHULKER_GET, SHULKER_PLACE, SHULKER_FILL,
-        SHULKER_BREAK, RETURN, TABLE_PICKUP, WAIT, DONE, LOOM, DUP, SHIELD, GRID, STATION, BREW
+        SHULKER_BREAK, RETURN, TABLE_PICKUP, WAIT, DONE, LOOM, DUP, SHIELD, GRID, STATION, BREW, REPAIR
     }
 
     private State state = State.IDLE;
@@ -237,6 +237,7 @@ public class AutoCrafter extends AbstractFieldModule {
             case GRID -> tickGrid();
             case STATION -> tickStation();
             case BREW -> tickBrew();
+            case REPAIR -> tickRepair();
             case WAIT -> { if (--waitTicks <= 0) go(State.SCAN); }
             case DONE -> stop(doneReason);
             default -> { }
@@ -523,6 +524,7 @@ public class AutoCrafter extends AbstractFieldModule {
 
     private void tickSelect() {
         var cfg = CONFIG.client.extra.autoCrafter;
+        if (!repairDrop.isEmpty()) { repairDrop.forEach(cfg.targets::remove); repairDrop.clear(); }
         if (openContainerId() != 0) { closeContainer(); timer = cfg.actionDelayTicks; return; }
         StringBuilder why = new StringBuilder();
         boolean anyNeed = false, full = false;
@@ -575,6 +577,7 @@ public class AutoCrafter extends AbstractFieldModule {
             go(State.GATHER);
             return;
         }
+        if (!repairDrop.isEmpty()) { repairDrop.forEach(cfg.targets::remove); repairDrop.clear(); }
         if (!anyNeed) {
             if (cfg.recheckSeconds > 0) { finishToWait(); return; }
             finish(full ? "output full: " + why : "all targets met");
@@ -1627,7 +1630,7 @@ public class AutoCrafter extends AbstractFieldModule {
 
     // ---------------------------------------------------------------- special recipes
 
-    private static final List<String> SPECIAL_PREFIX = List.of("firework:", "map:", "book:", "dyed:", "pot:", "tipped:", "trim:", "mapzoom:", "maplock:", "potion:");
+    private static final List<String> SPECIAL_PREFIX = List.of("firework:", "map:", "book:", "dyed:", "pot:", "tipped:", "trim:", "mapzoom:", "maplock:", "potion:", "repair:");
 
     public static final Map<String, String> TRIM_MATERIAL_ITEM = Map.ofEntries(
         Map.entry("iron", "iron_ingot"), Map.entry("copper", "copper_ingot"), Map.entry("gold", "gold_ingot"),
@@ -1765,6 +1768,7 @@ public class AutoCrafter extends AbstractFieldModule {
     private boolean selectSpecial(String key, int n, StringBuilder why) {
         var cfg = CONFIG.client.extra.autoCrafter;
         String v = key.substring(key.indexOf(':') + 1);
+        if (key.startsWith("repair:")) return selectRepair(key, v, why);
         List<CraftPlanner.Req> reqs = new ArrayList<>();
         List<GridJob> jobs = new ArrayList<>();
         stationAdd = null;
@@ -2157,6 +2161,231 @@ public class AutoCrafter extends AbstractFieldModule {
                 org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerActionType.CLICK_ITEM,
                 ClickItemAction.LEFT_CLICK, carried, new it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap<>());
         }
+    }
+
+    // ---------------------------------------------------------------- repair-combining (2x2 grid, unenchanted gear only)
+
+    private @Nullable String repairKind;
+    private final List<String> repairDrop = new ArrayList<>();
+    private int repairPhase, repairMerged;
+    private final Map<BlockPos, Integer> repairPulled = new LinkedHashMap<>();
+    private final Map<String, Integer> repairOrig = new HashMap<>();
+
+    private static int maxDamage(@Nullable ItemData d) {
+        if (d == null) return 0;
+        Integer m = d.components().get(DataComponentTypes.MAX_DAMAGE);
+        return m == null ? 0 : m;
+    }
+
+    private boolean cleanGear(@Nullable ItemStack st) {
+        if (!real(st)) return false;
+        ItemData d = ItemRegistry.REGISTRY.get(st.getId());
+        if (maxDamage(d) <= 0) return false;
+        var c = st.getDataComponentsOrEmpty();
+        var e = c.get(DataComponentTypes.ENCHANTMENTS);
+        if (e != null && !e.getEnchantments().isEmpty()) return false;
+        return c.get(DataComponentTypes.CUSTOM_NAME) == null && c.get(DataComponentTypes.TRIM) == null
+            && c.get(DataComponentTypes.DYED_COLOR) == null && c.get(DataComponentTypes.UNBREAKABLE) == null
+            && (c.get(DataComponentTypes.BANNER_PATTERNS) == null || c.get(DataComponentTypes.BANNER_PATTERNS).isEmpty());
+    }
+
+    private int damageOf(ItemStack st) {
+        Integer dmg = st.getDataComponentsOrEmpty().get(DataComponentTypes.DAMAGE);
+        return dmg == null ? 0 : dmg;
+    }
+
+    private boolean repairable(@Nullable ItemStack st, String kind) {
+        return cleanGear(st) && damageOf(st) > 0 && (kind.equals("all") || kind.equals(itemName(st)));
+    }
+
+    private int remaining(ItemStack st) { return maxDamage(ItemRegistry.REGISTRY.get(st.getId())) - damageOf(st); }
+
+    private @Nullable int[] bestPair(List<ItemStack> stacks, int base, String kind) {
+        Map<String, List<Integer>> by = new HashMap<>();
+        for (int i = 0; i < stacks.size(); i++) if (repairable(stacks.get(i), kind)) by.computeIfAbsent(itemName(stacks.get(i)), k -> new ArrayList<>()).add(i);
+        for (List<Integer> l : by.values()) {
+            if (l.size() < 2) continue;
+            l.sort((a, b) -> Integer.compare(remaining(stacks.get(a)), remaining(stacks.get(b))));
+            ItemStack a = stacks.get(l.get(0)), b = stacks.get(l.get(1));
+            int max = maxDamage(ItemRegistry.REGISTRY.get(a.getId()));
+            if (remaining(a) + remaining(b) <= max) return new int[]{base + l.get(0), base + l.get(1)};
+        }
+        return null;
+    }
+
+    private int repairPairs(List<ItemStack> all, String kind) {
+        Map<String, List<Integer>> rem = new HashMap<>();
+        for (ItemStack st : all) if (repairable(st, kind)) rem.computeIfAbsent(itemName(st), k -> new ArrayList<>()).add(remaining(st));
+        int n = 0;
+        for (var e : rem.entrySet()) {
+            int max = maxDamage(ItemRegistry.REGISTRY.get(e.getKey()));
+            List<Integer> l = new ArrayList<>(e.getValue());
+            while (l.size() >= 2) {
+                l.sort(Integer::compare);
+                if (l.get(0) + l.get(1) > max) break;
+                int m = Math.min(max, l.get(0) + l.get(1) + max * 5 / 100);
+                l.remove(0); l.remove(0); l.add(m);
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private boolean selectRepair(String key, String kind, StringBuilder why) {
+        List<ItemStack> all = new ArrayList<>(invStacks());
+        if (CONFIG.client.extra.autoCrafter.useSources) for (BlockPos b : sources) all.addAll(snapshot.getOrDefault(b, List.of()));
+        int pairs = repairPairs(all, kind);
+        if (pairs == 0) {
+            repairDrop.add(key);
+            info("AutoCrafter: {} - nothing worth combining (needs two unenchanted damaged copies whose durability fits in one). Target removed.", key);
+            why.append(key).append(": nothing to combine");
+            return false;
+        }
+        target = key; repairKind = kind; repairPhase = 0; repairMerged = 0;
+        repairPulled.clear(); repairOrig.clear();
+        job = null; gridQueue.clear(); pendingStations.clear(); brewJob = null; plan = null;
+        for (ItemStack st : invStacks()) if (cleanGear(st)) repairOrig.merge(itemName(st), 1, Integer::sum);
+        info("AutoCrafter: {} - {} combine(s) planned.", key, pairs);
+        srcIdx = 0;
+        go(State.REPAIR);
+        return true;
+    }
+
+    private void tickRepair() {
+        var cfg = CONFIG.client.extra.autoCrafter;
+        String kind = repairKind == null ? "all" : repairKind;
+        switch (repairPhase) {
+            case 0 -> {
+                if (!cfg.useSources) { repairPhase = 1; return; }
+                while (srcIdx < sources.size()) {
+                    List<ItemStack> l = snapshot.getOrDefault(sources.get(srcIdx), List.of());
+                    if (l.stream().anyMatch(st -> repairable(st, kind))) break;
+                    srcIdx++;
+                }
+                if (srcIdx >= sources.size() || emptyMainSlots() <= cfg.reserveSlots) {
+                    if (openContainerId() != 0) closeContainer();
+                    repairPhase = 1; step = 0; timer = cfg.settleTicks; return;
+                }
+                BlockPos src = sources.get(srcIdx);
+                if (step == 0) {
+                    if (!arrivedAt(new GoalNear(src, REACH_RANGE_SQ))) { pathGoal = pathToNear(src); timer = cfg.actionDelayTicks; return; }
+                    if (BARITONE.isActive()) BARITONE.stop();
+                    open(src); timer = cfg.settleTicks; step = 1; attempts = 0; return;
+                }
+                if (openContainerId() == 0) {
+                    if (++attempts >= 6) { srcIdx++; step = 0; return; }
+                    open(src); timer = cfg.settleTicks; return;
+                }
+                if (inventoryBusy()) return;
+                Container c = openContainer();
+                List<ItemStack> live = new ArrayList<>();
+                for (int i = 0; i < invStart(c); i++) live.add(c.getItemStack(i));
+                snapshot.put(src, live);
+                for (int i = 0; i < invStart(c); i++) {
+                    if (!repairable(c.getItemStack(i), kind)) continue;
+                    if (emptyMainSlots() <= cfg.reserveSlots) break;
+                    shiftClick(c, i);
+                    repairPulled.merge(src, 1, Integer::sum);
+                    timer = cfg.clickDelayTicks + 1;
+                    return;
+                }
+                closeContainer();
+                srcIdx++; step = 0; timer = cfg.actionDelayTicks;
+            }
+            case 1 -> {
+                if (openContainerId() != 0) { closeContainer(); timer = cfg.settleTicks; return; }
+                if (inventoryBusy()) return;
+                Container c = openContainer();
+                if (c == null) return;
+                ItemStack cursor = mouseStack();
+                if (real(cursor)) {
+                    int put = cursorHome(c, cursor);
+                    if (put == -1) { abort("inventory full while repairing"); return; }
+                    submit(new ClickItem(0, put, ClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return;
+                }
+                ItemStack res = c.getItemStack(0);
+                boolean g1 = real(c.getItemStack(1)), g2 = real(c.getItemStack(2));
+                if (g1 && g2 && real(res)) {
+                    dbg("repair {} {}+{} -> {} left", itemName(res), remaining(c.getItemStack(1)), remaining(c.getItemStack(2)), remaining(res));
+                    submit(new ShiftClick(0, 0, ShiftClickItemAction.LEFT_CLICK));
+                    repairMerged++; crafted++;
+                    timer = cfg.settleTicks; attempts = 0; return;
+                }
+                for (int sl = 1; sl <= 4; sl++) {
+                    if ((sl == 1 || sl == 2) && real(c.getItemStack(sl)) && repairable(c.getItemStack(sl), kind) && attempts < 6) continue;
+                    if (real(c.getItemStack(sl))) { submit(new ShiftClick(0, sl, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return; }
+                }
+                if (g1 && g2) { if (++attempts > 6) abort("the grid gave no repair result"); timer = cfg.settleTicks; return; }
+                if (g1 || g2) {
+                    attempts++;
+                    ItemStack in = c.getItemStack(g1 ? 1 : 2);
+                    int partner = -1, best = Integer.MAX_VALUE;
+                    int max = maxDamage(ItemRegistry.REGISTRY.get(in.getId()));
+                    for (int i = 9; i <= 44; i++) {
+                        ItemStack st = c.getItemStack(i);
+                        if (!repairable(st, kind) || st.getId() != in.getId()) continue;
+                        if (remaining(st) + remaining(in) <= max && remaining(st) < best) { best = remaining(st); partner = i; }
+                    }
+                    if (partner == -1) { submit(new ShiftClick(0, g1 ? 1 : 2, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return; }
+                    submit(new ClickItem(0, partner, ClickItemAction.LEFT_CLICK), new ClickItem(0, g1 ? 2 : 1, ClickItemAction.LEFT_CLICK));
+                    timer = cfg.settleTicks; return;
+                }
+                List<ItemStack> inv = new ArrayList<>();
+                for (int i = 9; i <= 44; i++) inv.add(c.getItemStack(i));
+                int[] pr = bestPair(inv, 9, kind);
+                if (pr == null) { repairPhase = 2; srcIdx = 0; step = 0; return; }
+                attempts = 0;
+                submit(new ClickItem(0, pr[0], ClickItemAction.LEFT_CLICK), new ClickItem(0, 1, ClickItemAction.LEFT_CLICK),
+                    new ClickItem(0, pr[1], ClickItemAction.LEFT_CLICK), new ClickItem(0, 2, ClickItemAction.LEFT_CLICK));
+                timer = cfg.settleTicks;
+            }
+            default -> {
+                List<BlockPos> back = new ArrayList<>(repairPulled.keySet());
+                if (srcIdx >= back.size() || repairExcess(kind) <= 0) {
+                    if (openContainerId() != 0) closeContainer();
+                    cfg.targets.remove(target);
+                    info("AutoCrafter: {} done - {} combine(s); target removed.", target, repairMerged);
+                    cycles++;
+                    repairKind = null;
+                    go(State.SELECT);
+                    timer = cfg.actionDelayTicks;
+                    return;
+                }
+                BlockPos dst = back.get(srcIdx);
+                if (step == 0) {
+                    if (!arrivedAt(new GoalNear(dst, REACH_RANGE_SQ))) { pathGoal = pathToNear(dst); timer = cfg.actionDelayTicks; return; }
+                    if (BARITONE.isActive()) BARITONE.stop();
+                    open(dst); timer = cfg.settleTicks; step = 1; attempts = 0; return;
+                }
+                if (openContainerId() == 0) {
+                    if (++attempts >= 6) { srcIdx++; step = 0; return; }
+                    open(dst); timer = cfg.settleTicks; return;
+                }
+                if (inventoryBusy()) return;
+                Container c = openContainer();
+                for (int i = invStart(c); i <= invEnd(c); i++) {
+                    ItemStack st = c.getItemStack(i);
+                    if (!cleanGear(st) || !(kind.equals("all") || kind.equals(itemName(st)))) continue;
+                    String nm = itemName(st);
+                    long now = invStacks().stream().filter(x -> cleanGear(x) && nm.equals(itemName(x))).count();
+                    if (now <= repairOrig.getOrDefault(nm, 0)) continue;
+                    if (!chestTakes(c, st)) break;
+                    shiftClick(c, i);
+                    timer = cfg.clickDelayTicks + 1;
+                    return;
+                }
+                closeContainer();
+                srcIdx++; step = 0; timer = cfg.actionDelayTicks;
+            }
+        }
+    }
+
+    private int repairExcess(String kind) {
+        Map<String, Integer> now = new HashMap<>();
+        for (ItemStack st : invStacks()) if (cleanGear(st) && (kind.equals("all") || kind.equals(itemName(st)))) now.merge(itemName(st), 1, Integer::sum);
+        int ex = 0;
+        for (var e : now.entrySet()) ex += Math.max(0, e.getValue() - repairOrig.getOrDefault(e.getKey(), 0));
+        return ex;
     }
 
     // ---------------------------------------------------------------- brewing
