@@ -4,11 +4,16 @@ import com.github.rfresh2.EventConsumer;
 import com.aquarius.cache.data.inventory.Container;
 import com.aquarius.event.client.ClientBotTick;
 import com.aquarius.feature.autocraft.BannerDesign;
+import com.aquarius.feature.autocraft.Brewing;
 import com.aquarius.feature.autocraft.CraftPlanner;
 import com.aquarius.feature.autocraft.CraftRecipe;
 import com.aquarius.feature.autocraft.RecipeBook;
 import com.aquarius.feature.autocraft.Specials;
 import com.aquarius.feature.inventory.InventoryActionRequest;
+import com.aquarius.feature.player.ClickTarget;
+import com.aquarius.feature.player.Input;
+import com.aquarius.feature.player.InputRequest;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import com.aquarius.feature.inventory.actions.ClickItem;
 import com.aquarius.feature.inventory.actions.InventoryAction;
 import com.aquarius.feature.inventory.actions.ShiftClick;
@@ -37,12 +42,13 @@ import static com.aquarius.Globals.BARITONE;
 import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.INVENTORY;
+import static com.aquarius.Globals.INPUTS;
 
 public class AutoCrafter extends AbstractFieldModule {
 
     private enum State {
         IDLE, SCAN, SELECT, GATHER, TABLE, CRAFT, DEPOSIT, SHULKER_GET, SHULKER_PLACE, SHULKER_FILL,
-        SHULKER_BREAK, RETURN, TABLE_PICKUP, WAIT, DONE, LOOM, DUP, SHIELD, GRID, STATION
+        SHULKER_BREAK, RETURN, TABLE_PICKUP, WAIT, DONE, LOOM, DUP, SHIELD, GRID, STATION, BREW
     }
 
     private State state = State.IDLE;
@@ -85,6 +91,18 @@ public class AutoCrafter extends AbstractFieldModule {
     private final Map<String, BlockPos> stationPos = new HashMap<>();
     private final List<BlockPos> placedStations = new ArrayList<>();
     private int lastStationButton = -1;
+    private @Nullable BrewJob brewJob;
+
+    private static final class BrewJob {
+        final String key, form, potion;
+        final List<String> stages, ingredients;
+        final int target;
+        boolean loaded;
+        int wait, fills, lastWater = -1;
+        BrewJob(String key, String form, String potion, List<String> stages, List<String> ingredients, int target) {
+            this.key = key; this.form = form; this.potion = potion; this.stages = stages; this.ingredients = ingredients; this.target = target;
+        }
+    }
 
     private record StationJob(String block, String item, ContainerType type, List<GCell> inputs, int resultSlot,
                               Predicate<ItemStack> result, int target, int perClick, String out, boolean oneShot) {}
@@ -122,6 +140,25 @@ public class AutoCrafter extends AbstractFieldModule {
     @Override
     public List<EventConsumer<?>> registerEvents() {
         return List.of(of(ClientBotTick.class, this::onTick));
+    }
+
+    private volatile int standFuel = -1, fuelCid = -1;
+    private int knownFuel = -1;
+
+    @Override
+    public com.aquarius.network.codec.PacketHandlerCodec registerClientPacketHandlerCodec() {
+        return com.aquarius.network.codec.PacketHandlerCodec.clientBuilder()
+            .setId("autocrafter")
+            .setPriority(-5)
+            .state(org.geysermc.mcprotocollib.protocol.data.ProtocolState.GAME, com.aquarius.network.codec.PacketHandlerStateCodec.clientBuilder()
+                .inbound(org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetDataPacket.class,
+                    (com.aquarius.network.codec.ClientEventLoopPacketHandler<org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetDataPacket, com.aquarius.network.client.ClientSession>)
+                        (pk, session) -> {
+                            if (pk.getRawProperty() == 1) { standFuel = pk.getValue(); fuelCid = pk.getContainerId(); }
+                            return true;
+                        })
+                .build())
+            .build();
     }
 
     @Override
@@ -199,6 +236,7 @@ public class AutoCrafter extends AbstractFieldModule {
             case SHIELD -> tickShield();
             case GRID -> tickGrid();
             case STATION -> tickStation();
+            case BREW -> tickBrew();
             case WAIT -> { if (--waitTicks <= 0) go(State.SCAN); }
             case DONE -> stop(doneReason);
             default -> { }
@@ -210,7 +248,7 @@ public class AutoCrafter extends AbstractFieldModule {
     private static int stackSize(String name) {
         if (name.startsWith("banner:")) return 16;
         if (name.startsWith("shield:") || name.startsWith("dyed:") || name.startsWith("book:") && false) return 1;
-        if (name.startsWith("pot:")) return 1;
+        if (name.startsWith("pot:") || name.startsWith("potion:")) return 1;
         if (name.startsWith("book:")) return 16;
         if (name.startsWith("firework:") || name.startsWith("map:") || name.startsWith("tipped:")) return 64;
         ItemData d = ItemRegistry.REGISTRY.get(name);
@@ -523,7 +561,7 @@ public class AutoCrafter extends AbstractFieldModule {
             Map<String, Integer> av = new HashMap<>(invCounts());
             sourceCounts().forEach((k, val) -> av.merge(k, val, Integer::sum));
             CraftPlanner.Plan p = withStations(p0, item, av);
-            job = null; gridQueue.clear(); pendingStations.clear();
+            job = null; gridQueue.clear(); pendingStations.clear(); brewJob = null;
             target = item; plan = p; stepIdx = 0; remaining = p.steps.isEmpty() ? 0 : p.steps.get(0).crafts();
             useTable = p.needsTable();
             pullNeed.clear();
@@ -892,6 +930,11 @@ public class AutoCrafter extends AbstractFieldModule {
 
     private void afterCraft() {
         var cfg = CONFIG.client.extra.autoCrafter;
+        if (brewJob != null) {
+            if (openContainerId() != 0) closeContainer();
+            go(State.BREW);
+            return;
+        }
         if (!pendingStations.isEmpty()) {
             if (openContainerId() != 0) closeContainer();
             stationJob = pendingStations.remove(0);
@@ -1176,9 +1219,9 @@ public class AutoCrafter extends AbstractFieldModule {
             BlockPos sp = placedStations.get(0);
             String bn = World.getBlock(sp.x(), sp.y(), sp.z()).name();
             if (step == 0) { setBreakingAllowed(true); step = 1; attempts = 0; }
-            boolean isStation = bn.equals("stonecutter") || bn.equals("smithing_table") || bn.equals("cartography_table");
-            if (isStation && bn.equals("stonecutter") && findInInv(st -> { String n = itemName(st); return n != null && n.endsWith("_pickaxe"); }) == -1) {
-                info("AutoCrafter: leaving the stonecutter at {} (it only drops when mined with a pickaxe).", sp);
+            boolean isStation = bn.equals("stonecutter") || bn.equals("smithing_table") || bn.equals("cartography_table") || bn.equals("brewing_stand");
+            if (isStation && (bn.equals("stonecutter") || bn.equals("brewing_stand")) && findInInv(st -> { String n = itemName(st); return n != null && n.endsWith("_pickaxe"); }) == -1) {
+                info("AutoCrafter: leaving the {} at {} (it only drops when mined with a pickaxe).", bn.replace('_', ' '), sp);
                 placedStations.remove(0); step = 0;
                 return;
             }
@@ -1360,7 +1403,7 @@ public class AutoCrafter extends AbstractFieldModule {
         sourceCounts().forEach((k, v) -> avail.merge(k, v, Integer::sum));
         CraftPlanner.Plan p = CraftPlanner.chain(reqs, avail, cfg.keep, cfg.fireworkFlight, cfg.recursive);
         if (p.produced <= 0) { why.append(key).append(": missing ").append(p.missing); return false; }
-        gridQueue.clear(); pendingStations.clear();
+        gridQueue.clear(); pendingStations.clear(); brewJob = null;
         job = new BannerJob(key, d, shield, n, needLoom);
         job.designTarget = shield ? n : designInv + n;
         job.shieldTarget = countWindow(s -> matchesDesign(s, d, true, d.layers().size())) + (shield ? n : 0);
@@ -1584,7 +1627,7 @@ public class AutoCrafter extends AbstractFieldModule {
 
     // ---------------------------------------------------------------- special recipes
 
-    private static final List<String> SPECIAL_PREFIX = List.of("firework:", "map:", "book:", "dyed:", "pot:", "tipped:", "trim:", "mapzoom:", "maplock:");
+    private static final List<String> SPECIAL_PREFIX = List.of("firework:", "map:", "book:", "dyed:", "pot:", "tipped:", "trim:", "mapzoom:", "maplock:", "potion:");
 
     public static final Map<String, String> TRIM_MATERIAL_ITEM = Map.ofEntries(
         Map.entry("iron", "iron_ingot"), Map.entry("copper", "copper_ingot"), Map.entry("gold", "gold_ingot"),
@@ -1645,6 +1688,12 @@ public class AutoCrafter extends AbstractFieldModule {
         if (key.startsWith("tipped:")) {
             int pid = Integer.parseInt(v);
             return st -> matchesName(st, "tipped_arrow") && potionId(st) == pid;
+        }
+        if (key.startsWith("potion:")) {
+            String[] p = v.split(":");
+            String item = Brewing.itemFor(p[0]);
+            int pid = Brewing.id(p[1]);
+            return st -> matchesName(st, item) && potionId(st) == pid;
         }
         if (key.startsWith("trim:")) {
             String[] p = v.split(":");
@@ -1719,6 +1768,7 @@ public class AutoCrafter extends AbstractFieldModule {
         List<CraftPlanner.Req> reqs = new ArrayList<>();
         List<GridJob> jobs = new ArrayList<>();
         stationAdd = null;
+        brewAdd = null;
         Predicate<ItemStack> result = specialMatch(key);
         int haveNow = countWindow(result);
         try {
@@ -1805,6 +1855,28 @@ public class AutoCrafter extends AbstractFieldModule {
                 reqs.add(new CraftPlanner.Req(add, 1));
                 List<GCell> in = List.of(new GCell(0, master, true, "map #" + id), new GCell(1, itemIs(add), true, add));
                 stationAdd = new StationJob("cartography_table", "cartography_table", ContainerType.CARTOGRAPHY, in, 2, x -> false, 1, 1, key, true);
+            } else if (key.startsWith("potion:")) {
+                String[] p = v.split(":");
+                String form = p[0], pot = p[1];
+                int k = Math.min(n, Math.max(0, emptyMainSlots() - cfg.reserveSlots - 6));
+                if (k <= 0) { why.append(key).append(": not enough inventory room"); return false; }
+                int waterHave = countWindow(this::isWaterBottle);
+                Map<String, Integer> avail0 = new HashMap<>(invCounts());
+                sourceCounts().forEach((kk, val) -> avail0.merge(kk, val, Integer::sum));
+                List<String> chosen = null;
+                String lastMissing = "no brewing recipe";
+                for (List<String> path : Brewing.paths(pot)) {
+                    CraftPlanner.Plan tp = CraftPlanner.chain(brewReqs(path, form, k, waterHave), avail0, cfg.keep, cfg.fireworkFlight, cfg.recursive);
+                    if (tp.produced > 0) { chosen = path; break; }
+                    lastMissing = tp.missing;
+                }
+                if (chosen == null) { why.append(key).append(": missing ").append(lastMissing); return false; }
+                if (k > waterHave && findWater() == null) { why.append(key).append(": no water source in range to fill bottles (or carry water bottles)"); return false; }
+                reqs.addAll(brewReqs(chosen, form, k, waterHave));
+                if (!isBlock(nearestStation("brewing_stand"), "brewing_stand") && countWindow(itemIs("brewing_stand")) == 0)
+                    reqs.add(new CraftPlanner.Req("brewing_stand", 1));
+                brewAdd = new BrewJob(key, form, pot, Brewing.stages(chosen, form), Brewing.ingredients(chosen, form), haveNow + k);
+                dbg("brew {} x{} via {}", key, k, Brewing.ingredients(chosen, form));
             } else if (key.startsWith("tipped:")) {
                 int pid = Integer.parseInt(v);
                 Predicate<ItemStack> potion = x -> matchesName(x, "lingering_potion") && potionId(x) == pid;
@@ -1828,9 +1900,10 @@ public class AutoCrafter extends AbstractFieldModule {
         p = CraftPlanner.chain(reqs, avail, cfg.keep, cfg.fireworkFlight, cfg.recursive);
         if (p.produced <= 0) { why.append(key).append(": missing ").append(p.missing); return false; }
         job = null;
-        gridQueue.clear(); pendingStations.clear();
+        gridQueue.clear(); pendingStations.clear(); brewJob = null;
         gridQueue.addAll(jobs);
         if (stationAdd != null) pendingStations.add(stationAdd);
+        brewJob = brewAdd;
         target = key; plan = p; stepIdx = 0; remaining = p.steps.isEmpty() ? 0 : p.steps.get(0).crafts();
         useTable = p.needsTable();
         pullNeed.clear();
@@ -1846,6 +1919,7 @@ public class AutoCrafter extends AbstractFieldModule {
     }
 
     private @Nullable StationJob stationAdd;
+    private @Nullable BrewJob brewAdd;
 
     private @Nullable BlockPos nearestStation(String block) {
         BlockPos known = stationPos.get(block);
@@ -2083,6 +2157,259 @@ public class AutoCrafter extends AbstractFieldModule {
                 org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerActionType.CLICK_ITEM,
                 ClickItemAction.LEFT_CLICK, carried, new it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap<>());
         }
+    }
+
+    // ---------------------------------------------------------------- brewing
+
+    private boolean isWaterBottle(@Nullable ItemStack st) { return matchesName(st, "potion") && potionId(st) == 0; }
+
+    private List<CraftPlanner.Req> brewReqs(List<String> path, String form, int k, int waterHave) {
+        int batches = (k + 2) / 3;
+        List<String> ing = Brewing.ingredients(path, form);
+        Map<String, Integer> m = new LinkedHashMap<>();
+        for (String i : ing) m.merge(i, batches, Integer::sum);
+        List<CraftPlanner.Req> r = new ArrayList<>();
+        m.forEach((i, q) -> r.add(new CraftPlanner.Req(i, q)));
+        int brews = batches * ing.size();
+        int kf = isBlock(stationPos.get("brewing_stand"), "brewing_stand") ? Math.max(0, knownFuel) : 0;
+        int fuelNeed = kf >= brews ? 0 : (brews - kf + 19) / 20;
+        if (fuelNeed > 0) r.add(new CraftPlanner.Req("blaze_powder", fuelNeed));
+        if (k > waterHave) r.add(new CraftPlanner.Req("glass_bottle", k - waterHave));
+        return r;
+    }
+
+    private @Nullable String bottleStage(@Nullable ItemStack st) {
+        if (!real(st)) return null;
+        String f = Brewing.formOf(itemName(st));
+        return f == null ? null : f + "/" + Brewing.name(potionId(st));
+    }
+
+    private @Nullable BlockPos waterPos;
+
+    private @Nullable BlockPos findWater() {
+        if (waterPos != null && waterSource(waterPos)) return waterPos;
+        var cfg = CONFIG.client.extra.autoCrafter;
+        BlockPos pf = playerFeet();
+        BlockPos best = null;
+        long bestD = Long.MAX_VALUE;
+        for (BlockPos b : findBlocks(Math.min(32, cfg.scanRadius), pf.y() - cfg.bandDown, pf.y() + cfg.bandUp, n -> n.equals("water"))) {
+            if (!waterSource(b) || !World.getBlock(b.x(), b.y() + 1, b.z()).isAir()) continue;
+            long d = (long) (b.x() - pf.x()) * (b.x() - pf.x()) + (long) (b.y() - pf.y()) * (b.y() - pf.y()) + (long) (b.z() - pf.z()) * (b.z() - pf.z());
+            if (d < bestD) { bestD = d; best = b; }
+        }
+        waterPos = best;
+        return best;
+    }
+
+    private static boolean waterSource(BlockPos b) {
+        var blk = World.getBlock(b.x(), b.y(), b.z());
+        if (!blk.name().equals("water")) return false;
+        String lvl = com.aquarius.feature.litematica.TargetState.propOf(World.getBlockStateId(b.x(), b.y(), b.z()), blk, "level");
+        return lvl == null || lvl.equals("0");
+    }
+
+    private void useHeld(boolean press, float yaw, float pitch) {
+        INPUTS.submit(InputRequest.builder().owner(this)
+            .input(Input.builder().pressingForward(false).pressingBack(false).sneaking(false).sprinting(false)
+                .rightClick(press).hand(Hand.MAIN_HAND).clickTarget(ClickTarget.None.INSTANCE).clickRequiresRotation(false).build())
+            .yaw(yaw).pitch(pitch).priority(ACTION_PRIORITY).build());
+    }
+
+    private void tickWaterFill(BrewJob b, int want) {
+        var cfg = CONFIG.client.extra.autoCrafter;
+        if (openContainerId() != 0) { closeContainer(); timer = cfg.settleTicks; return; }
+        BlockPos w = findWater();
+        if (w == null) { abort("no water source in range to fill bottles"); return; }
+        if (!arrivedAt(new GoalNear(w, REACH_RANGE_SQ))) { pathGoal = pathToNear(w); timer = cfg.actionDelayTicks; return; }
+        if (BARITONE.isActive()) { BARITONE.stop(); timer = 2; return; }
+        if (inventoryBusy()) return;
+        var pc = CACHE.getPlayerCache();
+        ItemStack held = pc.getPlayerInventory().get(36 + pc.getHeldItemSlot());
+        if (!matchesName(held, "glass_bottle")) {
+            int slot = findInInv(st -> plain(st) && matchesName(st, "glass_bottle"));
+            if (slot == -1) { abort("out of glass bottles while filling water"); return; }
+            holdItemAt(slot);
+            timer = cfg.settleTicks;
+            return;
+        }
+        int have = countWindow(this::isWaterBottle);
+        if (b.lastWater >= 0 && have <= b.lastWater) { if (++b.fills > 12) { abort("water bottles aren't filling at " + w); return; } }
+        else b.fills = 0;
+        b.lastWater = have;
+        double ex = pc.getX(), ey = pc.getY() + 1.62, ez = pc.getZ();
+        double dx = w.x() + 0.5 - ex, dy = w.y() + 0.85 - ey, dz = w.z() + 0.5 - ez;
+        float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
+        float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+        if (step % 2 == 0) useHeld(true, yaw, pitch); else useHeld(false, yaw, pitch);
+        step++;
+        timer = 2;
+    }
+
+    private boolean openStationBlock(String block, String item, ContainerType type) {
+        var cfg = CONFIG.client.extra.autoCrafter;
+        BlockPos pos = stationPos.get(block);
+        switch (step) {
+            case 0 -> {
+                if (openContainerId() != 0) { closeContainer(); timer = cfg.actionDelayTicks; return false; }
+                if (isBlock(pos, block)) { step = 2; return false; }
+                BlockPos found = nearestStation(block);
+                if (found != null) { step = 2; return false; }
+                int slot = findInInv(st -> matchesName(st, item));
+                if (slot == -1) { abort("no " + block + " nearby and none carried"); return false; }
+                BlockPos spot = selectSpotBeside(tablePos);
+                if (spot == null) { if (++attempts > 8) abort("no spot to place a " + block); timer = cfg.actionDelayTicks; return false; }
+                place(spot, itemDataAt(slot));
+                stationPos.put(block, spot);
+                if (block.equals("brewing_stand")) knownFuel = -1;
+                if (!placedStations.contains(spot)) placedStations.add(spot);
+                timer = cfg.settleTicks; step = 1; attempts = 0;
+                return false;
+            }
+            case 1 -> {
+                if (isBlock(pos, block)) { step = 2; return false; }
+                if (++attempts > 10) { stationPos.remove(block); step = 0; attempts = 0; return false; }
+                timer = 2;
+                return false;
+            }
+            case 2 -> {
+                if (!arrivedAt(new GoalNear(pos, REACH_RANGE_SQ))) { pathGoal = pathToNear(pos); timer = cfg.actionDelayTicks; return false; }
+                if (BARITONE.isActive()) BARITONE.stop();
+                open(pos); timer = cfg.settleTicks; step = 3; attempts = 0;
+                return false;
+            }
+            case 3 -> {
+                Container c = openContainer();
+                if (openContainerId() != 0 && c != null && c.getType() == type) { step = 4; attempts = 0; return true; }
+                if (++attempts >= 6) { abort(block + " wouldn't open"); return false; }
+                open(pos); timer = cfg.settleTicks;
+                return false;
+            }
+            default -> {
+                Container c = openContainer();
+                if (c == null || openContainerId() == 0 || c.getType() != type) { step = 2; return false; }
+                return true;
+            }
+        }
+    }
+
+    private void tickBrew() {
+        var cfg = CONFIG.client.extra.autoCrafter;
+        BrewJob b = brewJob;
+        if (b == null) { afterCraft(); return; }
+        Predicate<ItemStack> result = specialMatch(b.key);
+        int have = countWindow(result);
+        if (!b.loaded) {
+            int want = Math.min(3, b.target - have);
+            if (want <= 0) {
+                if (openContainerId() != 0) {
+                    Container c = openContainer();
+                    if (c != null && c.getType() == ContainerType.BREWING_STAND && real(c.getItemStack(4)) && !inventoryBusy()) {
+                        submit(new ShiftClick(c.getContainerId(), 4, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return;
+                    }
+                    closeContainer();
+                }
+                info("AutoCrafter: brewed {} ({} now).", b.key, have);
+                brewJob = null;
+                cycles++;
+                afterCraft();
+                return;
+            }
+            if (countWindow(this::isWaterBottle) < want && !(openContainerId() != 0 && openContainer() != null && openContainer().getType() == ContainerType.BREWING_STAND && standBottles(openContainer()) > 0)) {
+                if (step >= 4 && openContainerId() != 0) { closeContainer(); timer = cfg.settleTicks; step = 0; return; }
+                if (step < 100) step = 100;
+                tickWaterFill(b, want);
+                return;
+            }
+            if (step >= 100) { useHeld(false, CACHE.getPlayerCache().getYaw(), CACHE.getPlayerCache().getPitch()); step = 0; b.lastWater = -1; b.fills = 0; timer = cfg.settleTicks; return; }
+        }
+        if (!openStationBlock("brewing_stand", "brewing_stand", ContainerType.BREWING_STAND)) return;
+        if (inventoryBusy()) return;
+        Container c = openContainer();
+        int cid = c.getContainerId();
+        ItemStack cursor = mouseStack();
+        if (real(cursor)) {
+            int put = cursorHome(c, cursor);
+            if (put == -1) { abort("inventory full at the brewing stand"); return; }
+            submit(new ClickItem(cid, put, ClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return;
+        }
+        String last = b.stages.get(b.stages.size() - 1);
+        if (!b.loaded) {
+            int want = Math.min(3, b.target - have);
+            int in = standBottles(c);
+            for (int sl = 0; sl < 3; sl++) {
+                ItemStack st = c.getItemStack(sl);
+                if (real(st) && !b.stages.contains(bottleStage(st))) { submit(new ShiftClick(cid, sl, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return; }
+            }
+            if (in < want) {
+                for (int sl = 0; sl < 3; sl++) {
+                    if (real(c.getItemStack(sl))) continue;
+                    int src = findWindow(c, this::isWaterBottle);
+                    if (src == -1) break;
+                    submit(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK), new ClickItem(cid, sl, ClickItemAction.LEFT_CLICK));
+                    timer = cfg.settleTicks;
+                    return;
+                }
+            }
+            if (standBottles(c) == 0) { step = 0; closeContainer(); timer = cfg.settleTicks; return; }
+            b.loaded = true;
+            b.wait = 0;
+        }
+        String stage = null;
+        for (int sl = 0; sl < 3; sl++) {
+            String s = bottleStage(c.getItemStack(sl));
+            if (s == null) continue;
+            if (stage != null && !stage.equals(s)) { abort("brewing stand holds mixed potions (" + stage + " / " + s + ")"); return; }
+            stage = s;
+        }
+        if (stage == null) {
+            if (standCount >= 0) { crafted += standCount; info("AutoCrafter: batch of {} done ({} of {} {}).", standCount, countWindow(result), b.target, b.key); }
+            standCount = -1;
+            b.loaded = false;
+            return;
+        }
+        int idx = b.stages.indexOf(stage);
+        if (idx < 0) { abort("unexpected potion in the brewing stand: " + stage); return; }
+        ItemStack ingSlot = c.getItemStack(3);
+        if (stage.equals(last)) {
+            if (standCount < 0) standCount = standBottles(c);
+            if (real(ingSlot)) { submit(new ShiftClick(cid, 3, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return; }
+            for (int sl = 0; sl < 3; sl++) if (real(c.getItemStack(sl))) { submit(new ShiftClick(cid, sl, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return; }
+            return;
+        }
+        String need = b.ingredients.get(idx);
+        if (fuelCid == cid && standFuel >= 0) knownFuel = standFuel;
+        if (fuelCid != cid || standFuel < 0) { if (++b.wait > 100) { abort("brewing stand sent no fuel level"); return; } timer = 2; return; }
+        if (standFuel == 0 && !real(c.getItemStack(4))) {
+            int reserve = need.equals("blaze_powder") && !real(ingSlot) ? 1 : 0;
+            if (countWindow(itemIs("blaze_powder")) <= reserve) { abort("out of blaze powder to fuel the brewing stand"); return; }
+            int src = findWindow(c, itemIs("blaze_powder"));
+            dbg("brewing stand fuel 0 - adding 1 blaze powder");
+            submit(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK), new ClickItem(cid, 4, ClickItemAction.RIGHT_CLICK), new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
+            timer = cfg.settleTicks + 4;
+            return;
+        }
+        if (real(ingSlot) && !matchesName(ingSlot, need)) { submit(new ShiftClick(cid, 3, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return; }
+        if (!real(ingSlot)) {
+            int src = -1;
+            for (int i = invStart(c); i <= invEnd(c); i++) if (plain(c.getItemStack(i)) && matchesName(c.getItemStack(i), need)) { src = i; break; }
+            if (src == -1) { abort("missing " + need + " for " + b.key); return; }
+            dbg("brew stage {} + {}", stage, need);
+            submit(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK), new ClickItem(cid, 3, ClickItemAction.RIGHT_CLICK), new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
+            b.wait = 0;
+            timer = cfg.settleTicks;
+            return;
+        }
+        if ((b.wait += 10) > 700) { abort("the brewing stand isn't brewing " + stage + " + " + need + " (fuel?)"); return; }
+        timer = 10;
+    }
+
+    private int standCount = -1;
+
+    private int standBottles(@Nullable Container c) {
+        if (c == null) return 0;
+        int n = 0;
+        for (int sl = 0; sl < 3; sl++) if (real(c.getItemStack(sl))) n++;
+        return n;
     }
 
     // ---------------------------------------------------------------- status / dry run

@@ -47,6 +47,8 @@ public class AutoCrafterCommand extends Command {
                 "add pot <back> <left> <right> <front> <count>  (brick or sherd names)",
                 "add trim <armor> <pattern> <material> <count>  (smithing table)",
                 "add mapzoom  /  add maplock  (one-shot, cartography table, carried map)",
+                "add potion <effect> [splash|lingering] <count>  (brewing stand; e.g. add potion strong_harming splash 6)",
+                "potions  (brewable effects and their ingredients)",
                 "stations on/off  (use stonecutter + smithing recipes, e.g. netherite gear, stone slabs)",
                 "del <item>",
                 "clear",
@@ -98,6 +100,13 @@ public class AutoCrafterCommand extends Command {
                 cfg().targets.put(key, getInteger(c, "count"));
                 c.getSource().getEmbed().title("Target: " + key + " x" + getInteger(c, "count"));
             })))))))
+            .then(literal("add").then(literal("potion").then(argument("effect", word()).then(argument("count", integer(1)).executes(c -> { addPotion(c, "potion"); })))))
+            .then(literal("add").then(literal("potion").then(argument("effect", word()).then(argument("form", word()).then(argument("count", integer(1)).executes(c -> { addPotion(c, getString(c, "form").toLowerCase()); }))))))
+            .then(literal("potions").executes(c -> {
+                StringBuilder sb = new StringBuilder();
+                com.aquarius.feature.autocraft.Brewing.brewableList().forEach((k, v) -> sb.append('`').append(k).append("`: ").append(v.replace("_", " ")).append('\n'));
+                c.getSource().getEmbed().title("Brewable potions (water bottle first)").description(sb.toString().trim());
+            }))
             .then(literal("add").then(literal("mapzoom").executes(c -> { addOneShot(c, "mapzoom"); })))
             .then(literal("add").then(literal("maplock").executes(c -> { addOneShot(c, "maplock"); })))
             .then(literal("stations").then(argument("toggle", toggle()).executes(c -> {
@@ -314,5 +323,15 @@ public class AutoCrafterCommand extends Command {
             .addField("Sources", toggleStr(cfg.useSources) + " (radius " + cfg.scanRadius + ")")
             .addField("Reserve", cfg.reserveSlots + " slots")
             .addField("Intermediates", toggleStr(cfg.recursive));
+    }
+
+    private static void addPotion(com.mojang.brigadier.context.CommandContext<CommandContext> c, String form) {
+        if (form.equals("normal") || form.equals("drink") || form.equals("drinkable")) form = "potion";
+        String eff = com.aquarius.feature.autocraft.Brewing.normalize(getString(c, "effect"));
+        if (!com.aquarius.feature.autocraft.Brewing.FORMS.contains(form)) { c.getSource().getEmbed().title("Form must be splash or lingering (or leave it out)").errorColor(); return; }
+        if (!com.aquarius.feature.autocraft.Brewing.brewable(eff)) { c.getSource().getEmbed().title("Can't brew " + eff).description("See `autocraft potions` for the list.").errorColor(); return; }
+        String key = "potion:" + form + ":" + eff;
+        cfg().targets.put(key, getInteger(c, "count"));
+        c.getSource().getEmbed().title("Target: " + key + " x" + getInteger(c, "count"));
     }
 }
