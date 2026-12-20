@@ -101,6 +101,8 @@ public class Enchanter extends AbstractFieldModule {
     private int anvilStableTicks;
     private int pillarWaitTicks;
 
+    private volatile int anvilCost = -1;
+    private int xpNeed;
     private int cyclesDone;
     private String doneReason = "stopped";
     private boolean paused;
@@ -117,6 +119,22 @@ public class Enchanter extends AbstractFieldModule {
             of(ClientBotTick.class, this::onTick),
             of(ClientBotTick.Starting.class, this::onStarting)
         );
+    }
+
+    @Override
+    public com.aquarius.network.codec.PacketHandlerCodec registerClientPacketHandlerCodec() {
+        return com.aquarius.network.codec.PacketHandlerCodec.clientBuilder()
+            .setId("enchanter")
+            .setPriority(-5)
+            .state(org.geysermc.mcprotocollib.protocol.data.ProtocolState.GAME, com.aquarius.network.codec.PacketHandlerStateCodec.clientBuilder()
+                .inbound(org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetDataPacket.class,
+                    (com.aquarius.network.codec.ClientEventLoopPacketHandler<org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.inventory.ClientboundContainerSetDataPacket, com.aquarius.network.client.ClientSession>)
+                        (pk, session) -> {
+                            if (pk.getRawProperty() == 0) anvilCost = pk.getValue();
+                            return true;
+                        })
+                .build())
+            .build();
     }
 
     @Override
@@ -521,7 +539,7 @@ public class Enchanter extends AbstractFieldModule {
 
         switch (step) {
             case 0 -> {     // top up XP for THIS step, throwing bottles in place (stays low on the XP curve)
-                if (!cfg.throwXp || curLevel() >= s.cost + cfg.xpBufferLevels) { step = 1; return; }
+                if (!cfg.throwXp || curLevel() >= xpNeed) { step = 1; return; }
                 if (BARITONE.isActive()) BARITONE.stop();
                 if (countBottlesInInv() <= 0) {      // out of bottles -> refill from the chest, then resume this step
                     bottleTarget = Math.max(cfg.xpBottleReserve, bottleEstimate());
@@ -534,18 +552,21 @@ public class Enchanter extends AbstractFieldModule {
                     if (bslot != -1) holdItemAt(bslot);
                     throwState = 0; timer = cfg.fillDelayTicks; return;
                 }
-                // throw ONE bottle, confirmed by the carried count dropping, then release + pace
-                if (throwState == 0) {
-                    bottlesBeforeThrow = countBottlesInInv();
-                    submitThrow(cfg.xpThrowPitch);
-                    throwState = 1; throwTries = 0; timer = 1;
-                } else if (countBottlesInInv() < bottlesBeforeThrow) {
-                    submitRelease(); throwState = 0; timer = cfg.xpThrowSpacingTicks;     // let the orb + level packet land
-                } else if (++throwTries >= 10) {
-                    submitRelease(); throwState = 0; timer = cfg.fillDelayTicks;           // didn't register - re-arm
-                } else {
-                    submitThrow(cfg.xpThrowPitch); timer = 1;                              // keep pressing until it throws
+                int need = EnchantCost.xpForLevel(xpNeed) - curPoints();
+                int tick = (int) (System.nanoTime() / 50_000_000L);
+                recentThrows.removeIf(t -> tick - t > 8);
+                if (pendingOrbXp() + recentThrows.size() * 7 >= need) {
+                    if (throwState == 1) { submitRelease(); throwState = 0; }
+                    timer = 1; return;
                 }
+                if (throwState == 0) {
+                    submitThrow(cfg.xpThrowPitch);
+                    recentThrows.add(tick);
+                    throwState = 1;
+                } else {
+                    submitRelease(); throwState = 0;
+                }
+                timer = 0;
             }
             case 1 -> {     // ensure the anvil is present + settled, then go to it and open
                 if (anvilPos == null) { abort("lost the anvil position"); return; }
@@ -559,6 +580,7 @@ public class Enchanter extends AbstractFieldModule {
                 pillarWaitTicks = 0;
                 if (!arrivedAt(new GoalNear(anvilPos, REACH_RANGE_SQ))) { pathGoal = pathToNear(anvilPos); timer = cfg.actionDelayTicks; return; }
                 if (BARITONE.isActive()) BARITONE.stop();
+                anvilCost = -1;
                 open(anvilPos); timer = cfg.settleTicks; step = 2; attempts = 0;
             }
             case 2 -> {     // wait for the anvil window
@@ -568,14 +590,14 @@ public class Enchanter extends AbstractFieldModule {
                     if (++attempts >= 6) { abort("anvil wouldn't open"); return; }
                     open(anvilPos); timer = cfg.settleTicks; return;
                 }
-                step = 3;
+                step = 3; attempts = 0;
             }
             case 3 -> {     // place the target into input slot 0
                 Container c = openContainer();
                 if (c == null || openContainerId() == 0) { step = 1; return; }
-                if (matchesSig(c.getItemStack(0), s.target)) { step = 4; return; }
+                if (matchesSig(c.getItemStack(0), s.target)) { step = 4; attempts = 0; return; }
                 int tslot = findPlayerWindowSlot(c, w -> matchesSig(w, s.target));
-                if (tslot == -1) { abort("lost the target item for anvil step " + (stepIdx + 1)); return; }
+                if (tslot == -1 || ++attempts > 20) { abort(anvilDump(c, s, "target")); return; }
                 if (!inventoryBusy()) shiftClick(c, tslot);
                 timer = cfg.fillDelayTicks;
             }
@@ -584,7 +606,7 @@ public class Enchanter extends AbstractFieldModule {
                 if (c == null || openContainerId() == 0) { step = 1; return; }
                 if (matchesSig(c.getItemStack(1), s.sacrifice)) { timer = cfg.anvilSettleTicks; step = 5; attempts = 0; return; }
                 int sslot = findPlayerWindowSlot(c, w -> matchesSig(w, s.sacrifice));
-                if (sslot == -1) { abort("lost the sacrifice item for anvil step " + (stepIdx + 1)); return; }
+                if (sslot == -1 || ++attempts > 20) { abort(anvilDump(c, s, "sacrifice")); return; }
                 if (!inventoryBusy()) shiftClick(c, sslot);
                 timer = cfg.fillDelayTicks;
             }
@@ -596,6 +618,11 @@ public class Enchanter extends AbstractFieldModule {
                     if (++attempts >= 8) { abort("anvil output empty on step " + (stepIdx + 1) + " (too expensive / items mismatch)"); return; }
                     timer = cfg.anvilSettleTicks; return;
                 }
+                if (cfg.throwXp && anvilCost > 0 && curLevel() < anvilCost) {
+                    xpNeed = anvilCost;
+                    closeContainer();
+                    step = 0; timer = cfg.actionDelayTicks; return;
+                }
                 if (!inventoryBusy()) shiftClick(c, 2);
                 timer = cfg.anvilSettleTicks; step = 6; attempts = 0;
             }
@@ -603,6 +630,7 @@ public class Enchanter extends AbstractFieldModule {
                 if (carrying(s.result)) {
                     if (openContainerId() != 0) closeContainer();
                     stepIdx++;
+                    xpNeed = 0;
                     step = 0; timer = cfg.actionDelayTicks;     // step 0 re-checks XP for the next step
                     return;
                 }
@@ -611,6 +639,18 @@ public class Enchanter extends AbstractFieldModule {
             }
         }
     }
+
+    private String anvilDump(Container c, EnchantOptimizer.Step s, String what) {
+        StringBuilder sb = new StringBuilder("couldn't place the " + what + " for anvil step " + (stepIdx + 1)
+            + " (want target " + sigStr(s.target) + ", sacrifice " + sigStr(s.sacrifice) + "; anvil has");
+        for (int i = 0; i < 3; i++) {
+            ItemStack st = c.getItemStack(i);
+            sb.append(' ').append(i).append('=').append(isRealItem(st) ? itemName(st) + enchMapOf(st) : "empty");
+        }
+        return sb.append(")").toString();
+    }
+
+    private static String sigStr(EnchItem e) { return (e.isBook ? "book" : "item") + e.enchants; }
 
     private boolean anvilPresent() {
         return anvilPos != null && isAnvilName(com.aquarius.feature.player.World.getBlock(anvilPos.x(), anvilPos.y(), anvilPos.z()).name());
@@ -631,9 +671,37 @@ public class Enchanter extends AbstractFieldModule {
 
     private int curLevel() { return CACHE.getPlayerCache().getThePlayer().getLevel(); }
 
+    private final List<Integer> recentThrows = new ArrayList<>();
+
+    private int curPoints() {
+        var p = CACHE.getPlayerCache().getThePlayer();
+        int l = p.getLevel();
+        int base = EnchantCost.xpForLevel(l);
+        return base + (int) (p.getExperience() * (EnchantCost.xpForLevel(l + 1) - base));
+    }
+
+    private int pendingOrbXp() {
+        var p = CACHE.getPlayerCache().getThePlayer();
+        int sum = 0;
+        for (var e : CACHE.getEntityCache().getEntities().values()) {
+            if (!(e instanceof com.aquarius.cache.data.entity.EntityExperienceOrb orb)) continue;
+            double dx = e.getX() - p.getX(), dy = e.getY() - p.getY(), dz = e.getZ() - p.getZ();
+            if (dx * dx + dy * dy + dz * dz <= 16) sum += orb.getExp();
+        }
+        return sum;
+    }
+
     private boolean isBottle(@Nullable ItemStack s) { return matchesName(s, "experience_bottle"); }
 
     private int countBottlesInInv() {
+        if (openContainerId() != 0) {
+            Container c = openContainer();
+            if (c != null) {
+                int n = 0, size = c.getSize();
+                for (int i = Math.max(0, size - 36); i < size; i++) { ItemStack st = c.getItemStack(i); if (isBottle(st)) n += st.getAmount(); }
+                return n;
+            }
+        }
         var inv = CACHE.getPlayerCache().getPlayerInventory();
         int n = 0;
         for (int i = 9; i <= 44; i++) { ItemStack st = inv.get(i); if (isBottle(st)) n += st.getAmount(); }
