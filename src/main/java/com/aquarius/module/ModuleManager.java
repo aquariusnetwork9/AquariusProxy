@@ -27,6 +27,7 @@ public class ModuleManager {
             new StashScanner(),
             new OrderFiller(),
             new Enchanter(),
+            new AutoCrafter(),
             new AquariusSniffer(),
             new AutoArmor(),
             new AutoDisconnect(),

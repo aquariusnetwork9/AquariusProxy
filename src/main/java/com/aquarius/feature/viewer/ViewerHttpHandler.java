@@ -1110,6 +1110,10 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         }
         mods.sort(Comparator.comparing(a -> (String) a.get("name")));
         m.put("modules", mods);
+        final Map<String, Object> ac = new LinkedHashMap<>();
+        ac.put("enabled", CONFIG.client.extra.autoCrafter.enabled);
+        ac.put("status", MODULE.get(com.aquarius.module.impl.AutoCrafter.class).statusLine());
+        m.put("autoCrafter", ac);
         m.put("control", CONFIG.server.viewer.control);
         m.put("t", System.currentTimeMillis());
         return m;

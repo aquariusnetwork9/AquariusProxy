@@ -201,6 +201,7 @@ public final class Config {
             public final VillagerTrader villagerTrader = new VillagerTrader();
             public final PearlDrop pearlDrop = new PearlDrop();
             public final Enchanter enchanter = new Enchanter();
+            public final AutoCrafter autoCrafter = new AutoCrafter();
             public final StashScanner stashScanner = new StashScanner();
             public final OrderFiller orderFiller = new OrderFiller();
             public final Bridge bridge = new Bridge();
@@ -2564,6 +2565,31 @@ public final class Config {
                 public int anvilSettleTicks = 10;
                 /** Give up (pause) if no replacement anvil falls into the pillar within this many ticks. */
                 public int pillarTimeoutTicks = 200;
+            }
+            public static class AutoCrafter {
+                public boolean enabled = false;
+                public final java.util.Map<String, Integer> targets = new java.util.LinkedHashMap<>();
+                public final java.util.Map<String, Integer> keep = new java.util.LinkedHashMap<>();
+                public String output = "inventory";
+                public boolean outputSet = false;
+                public int outputX, outputY, outputZ;
+                public boolean useSources = true;
+                public int scanRadius = 8;
+                public int bandDown = 3;
+                public int bandUp = 3;
+                public int reserveSlots = 1;
+                public boolean recursive = true;
+                public int fireworkFlight = 3;
+                public boolean placeTable = true;
+                public boolean pickupTable = true;
+                public int clickDelayTicks = 1;
+                public int settleTicks = 6;
+                public int actionDelayTicks = 5;
+                public int recheckSeconds = 0;
+                public boolean debug = false;
+                public final java.util.Map<String, String> bannerDesigns = new java.util.LinkedHashMap<>();
+                public final java.util.Map<String, String> fireworkDesigns = new java.util.LinkedHashMap<>();
+                public boolean stations = true;
             }
 
             public static final class Waypoints {
