@@ -70,8 +70,8 @@ public final class Bot extends ModuleUtils {
     @Getter private float pitch;
     private float requestedYaw;
     private float requestedPitch;
-    private float lastYaw;
-    private float lastPitch;
+    @Getter private float lastYaw;      // last rotation actually sent to the server
+    @Getter private float lastPitch;
     @Getter private boolean onGround;
     private boolean lastOnGround;
     @Getter private Pose pose = Pose.STANDING;

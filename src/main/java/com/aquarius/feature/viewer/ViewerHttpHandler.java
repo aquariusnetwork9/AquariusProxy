@@ -1,6 +1,15 @@
 package com.aquarius.feature.viewer;
 
 import com.aquarius.cache.data.chunk.Chunk;
+import com.aquarius.cache.data.map.StoredMapData;
+import com.viaversion.nbt.io.MNBTIO;
+import com.viaversion.nbt.tag.ByteTag;
+import com.viaversion.nbt.tag.CompoundTag;
+import com.viaversion.nbt.tag.ListTag;
+import com.viaversion.nbt.tag.StringTag;
+import com.viaversion.nbt.tag.Tag;
+import org.geysermc.mcprotocollib.protocol.data.game.level.block.BlockEntityInfo;
+import org.geysermc.mcprotocollib.protocol.data.game.level.block.BlockEntityType;
 import com.aquarius.cache.data.entity.Entity;
 import com.aquarius.cache.data.entity.EntityExperienceOrb;
 import com.aquarius.cache.data.entity.EntityLiving;
@@ -173,6 +182,31 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         }
         if (path.equals("/viewer/stream")) {
             startStream(ctx);
+            return;
+        }
+        if (path.equals("/viewer/signs")) {
+            final int r = Math.max(16, Math.min(96, intParam(req.uri(), "r", 48)));
+            final Map<String, Object> out = signsState(r);
+            final String have = strParam(req.uri(), "h");
+            if (have != null && have.equals(out.get("h"))) {
+                respondUnchanged(ctx, (String) out.get("h"));
+            } else {
+                respondJson(ctx, HttpResponseStatus.OK, GSON.toJson(out));
+            }
+            return;
+        }
+        if (path.equals("/viewer/mapimg")) {
+            final byte[] png = mapPng(intParam(req.uri(), "id", -1));
+            if (png == null) {
+                respondJson(ctx, HttpResponseStatus.NOT_FOUND, "{\"error\":\"map not cached\"}");
+            } else {
+                final ByteBuf buf = Unpooled.wrappedBuffer(png);
+                final FullHttpResponse res = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK, buf);
+                res.headers().set(HttpHeaderNames.CONTENT_TYPE, "image/png");
+                res.headers().set(HttpHeaderNames.CONTENT_LENGTH, buf.readableBytes());
+                res.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-store");
+                ctx.writeAndFlush(res).addListener(ChannelFutureListener.CLOSE);
+            }
             return;
         }
         respondJson(ctx, HttpResponseStatus.NOT_FOUND, "{}");
@@ -396,6 +430,7 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
             if (n != null) selfEquip.put(slot.name(), n);
         }
         if (!selfEquip.isEmpty()) m.put("equip", selfEquip);
+        m.put("inv", inventorySignature());
 
         final ElytraPilot pilot = MODULE.get(ElytraPilot.class);
         if (pilot != null) {
@@ -450,6 +485,12 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
                 if (n != null) {
                     em.put("item", n);
                     em.put("count", st.getAmount());
+                    final Integer mapId = st.getDataComponentsOrEmpty().get(DataComponentTypes.MAP_ID);
+                    if (mapId != null) em.put("map", mapId);          // map art: the dashboard fetches /viewer/mapimg?id=
+                }
+                if (type != EntityType.ITEM) {
+                    final Integer rot = e.getMetadataValue(9, MetadataTypes.INT, Integer.class);
+                    if (rot != null && rot != 0) em.put("rot", rot); // item rotation in the frame, 0..7 (45° steps)
                 }
             } else if (e instanceof EntityExperienceOrb orb) {
                 em.put("exp", orb.getExp());
@@ -515,6 +556,164 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
     }
 
     // ---------------------------------------------------------------- inventory / armor / vitals (read-only)
+
+    /**
+     * Fingerprint of everything {@code /viewer/inventory} shows per slot (item, count, durability, enchant/glint,
+     * trim). Sent with every state frame, so the dashboard re-fetches the inventory only when this changes instead
+     * of polling it. Built from {@link #itemJson} so it moves exactly when the displayed inventory would.
+     */
+    private int inventorySignature() {
+        final var inv = CACHE.getPlayerCache().getPlayerInventory();
+        int h = 1;
+        for (int i = 0; i < inv.size(); i++) {
+            final ItemStack s = inv.get(i);
+            h = 31 * h + (s == null ? 0 : itemJson(s).hashCode());
+        }
+        return h;
+    }
+
+    // ---------------------------------------------------------------- signs + map art (read-only)
+
+    /**
+     * GET /viewer/signs — text of every sign (and hanging sign) in the loaded chunks within {@code r} blocks:
+     * {@code {signs:[{x,y,z,hanging,f:[4 lines],b:[4 lines],fc,bc,fg,bg}], h}}. {@code h} fingerprints the list so
+     * the dashboard can ask "only if changed" ({@code ?h=}).
+     */
+    private Map<String, Object> signsState(final int r) {
+        final var pc = CACHE.getPlayerCache();
+        final int bx = (int) Math.floor(pc.getX()), bz = (int) Math.floor(pc.getZ());
+        final int cr = (r >> 4) + 1, ccx = bx >> 4, ccz = bz >> 4;
+        final List<Map<String, Object>> signs = new ArrayList<>();
+        for (int dx = -cr; dx <= cr; dx++) {
+            for (int dz = -cr; dz <= cr; dz++) {
+                final Chunk chunk = CACHE.getChunkCache().get(ccx + dx, ccz + dz);
+                if (chunk == null) continue;
+                final List<BlockEntityInfo> bes;
+                synchronized (chunk.getBlockEntities()) {
+                    bes = new ArrayList<>(chunk.getBlockEntities());
+                }
+                for (BlockEntityInfo be : bes) {
+                    final BlockEntityType t = be.getType();
+                    if (t != BlockEntityType.SIGN && t != BlockEntityType.HANGING_SIGN) continue;
+                    final int x = ((ccx + dx) << 4) + be.getX(), z = ((ccz + dz) << 4) + be.getZ();
+                    if (Math.abs(x - bx) > r || Math.abs(z - bz) > r) continue;
+                    final CompoundTag nbt = readNbt(be);
+                    if (nbt == null) continue;
+                    final CompoundTag front = nbt.get("front_text") instanceof CompoundTag c ? c : null;
+                    final CompoundTag back = nbt.get("back_text") instanceof CompoundTag c ? c : null;
+                    final List<String> f = signLines(front), b = signLines(back);
+                    if (f.stream().allMatch(String::isEmpty) && b.stream().allMatch(String::isEmpty)) continue;
+                    final Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("x", x);
+                    m.put("y", be.getY());
+                    m.put("z", z);
+                    m.put("s", chunk.getBlockStateId(be.getX(), be.getY(), be.getZ()));   // orientation, for the 3D view
+                    if (t == BlockEntityType.HANGING_SIGN) m.put("hanging", true);
+                    m.put("f", f);
+                    m.put("b", b);
+                    m.put("fc", signColor(front));
+                    m.put("bc", signColor(back));
+                    if (signGlow(front)) m.put("fg", true);
+                    if (signGlow(back)) m.put("bg", true);
+                    signs.add(m);
+                }
+            }
+        }
+        final Map<String, Object> out = new LinkedHashMap<>();
+        out.put("signs", signs);
+        out.put("h", Integer.toHexString(signs.hashCode()));
+        return out;
+    }
+
+    private static CompoundTag readNbt(final BlockEntityInfo be) {
+        try {
+            return be.getNbt() != null && MNBTIO.read(be.getNbt()) instanceof CompoundTag c ? c : null;
+        } catch (final Throwable e) {
+            return null;
+        }
+    }
+
+    private static List<String> signLines(final CompoundTag side) {
+        final List<String> lines = new ArrayList<>(4);
+        if (side != null && side.get("messages") instanceof ListTag<?> l) {
+            for (Object o : l.getValue()) {
+                if (lines.size() >= 4) break;
+                lines.add(o instanceof Tag t ? componentText(t) : "");
+            }
+        }
+        while (lines.size() < 4) lines.add("");
+        return lines;
+    }
+
+    private static String signColor(final CompoundTag side) {
+        return side != null && side.get("color") instanceof StringTag s ? s.getValue() : "black";
+    }
+
+    private static boolean signGlow(final CompoundTag side) {
+        return side != null && side.get("has_glowing_text") instanceof ByteTag b && b.asByte() != 0;
+    }
+
+    /** Plain text of a text component stored as NBT: a string, a JSON string, or a compound with text/extra. */
+    private static String componentText(final Tag t) {
+        if (t instanceof StringTag s) {
+            final String v = s.getValue();
+            if (v.length() >= 2 && v.startsWith("\"") && v.endsWith("\"")) return v.substring(1, v.length() - 1);
+            if (v.startsWith("{") || v.startsWith("[")) {
+                try {
+                    return jsonText(GSON.fromJson(v, JsonElement.class));
+                } catch (final Exception e) {
+                    return v;
+                }
+            }
+            return v;
+        }
+        if (t instanceof CompoundTag c) {
+            final StringBuilder sb = new StringBuilder();
+            if (c.get("text") instanceof StringTag s) sb.append(s.getValue());
+            else if (c.get("") instanceof StringTag s) sb.append(s.getValue());
+            if (c.get("extra") instanceof ListTag<?> l) for (Object o : l.getValue()) if (o instanceof Tag e) sb.append(componentText(e));
+            return sb.toString();
+        }
+        if (t instanceof ListTag<?> l) {
+            final StringBuilder sb = new StringBuilder();
+            for (Object o : l.getValue()) if (o instanceof Tag e) sb.append(componentText(e));
+            return sb.toString();
+        }
+        return "";
+    }
+
+    private static String jsonText(final JsonElement e) {
+        if (e == null || e.isJsonNull()) return "";
+        if (e.isJsonPrimitive()) return e.getAsString();
+        final StringBuilder sb = new StringBuilder();
+        if (e.isJsonArray()) {
+            for (JsonElement x : e.getAsJsonArray()) sb.append(jsonText(x));
+            return sb.toString();
+        }
+        final JsonObject o = e.getAsJsonObject();
+        if (o.has("text")) sb.append(o.get("text").getAsString());
+        if (o.has("extra")) for (JsonElement x : o.getAsJsonArray("extra")) sb.append(jsonText(x));
+        return sb.toString();
+    }
+
+    /** A cached map (map art) as a 128x128 PNG, or null when the bot hasn't received that map's data. */
+    private static byte[] mapPng(final int id) {
+        if (id < 0) return null;
+        final StoredMapData md = CACHE.getMapDataCache().getMapDataMap().get(id);
+        if (md == null || md.getData() == null) return null;
+        final byte[] data = md.getData();
+        final byte[] rgb = new byte[128 * 128 * 3];
+        final Brightness[] br = Brightness.values();
+        for (int i = 0; i < 128 * 128 && i < data.length; i++) {
+            final int packed = data[i] & 0xFF;
+            int c = packed >> 2 == 0 ? 0 : MAP_BLOCK_COLOR.calculateRGBColorI(MAP_BLOCK_COLOR.getColor(packed >> 2), br[packed & 3]);
+            if (c == 0) c = 0xD9C9A5;                    // transparent pixel: show the map's paper colour
+            rgb[i * 3] = (byte) (c >> 16);
+            rgb[i * 3 + 1] = (byte) (c >> 8);
+            rgb[i * 3 + 2] = (byte) c;
+        }
+        return PngEncoder.encodeRgb(128, 128, rgb);
+    }
 
     /** GET /viewer/inventory — vitals + armor pieces + hands + the main/hotbar grid, for live monitoring. */
     private Map<String, Object> inventoryState() {

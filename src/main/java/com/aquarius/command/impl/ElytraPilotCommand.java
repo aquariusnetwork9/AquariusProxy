@@ -194,6 +194,19 @@ public class ElytraPilotCommand extends Command {
                 CONFIG.client.extra.elytraPilot.hasTarget = false;
                 CONFIG.client.extra.elytraPilot.highway = false;
                 CONFIG.client.extra.elytraPilot.heading = (float) getDouble(c, "degrees");
+                HighwayDir snap = CONFIG.client.extra.elytraPilot.ebounce ? spawnHighwayUnder(CONFIG.client.extra.elytraPilot.heading) : null;
+                if (snap != null) {
+                    // e-bounce along a heading that IS a spawn highway the bot stands on: follow its centerline (lane
+                    // keeping + lookahead) instead of a bare heading, which drifts into the side walls
+                    var cfg = CONFIG.client.extra.elytraPilot;
+                    cfg.highway = true;
+                    cfg.highwayDir = snap;
+                    cfg.roadAnchorX = 0; cfg.roadAnchorZ = 0; cfg.roadDirX = 0; cfg.roadDirZ = 0;
+                    c.getSource().getEmbed()
+                        .title("ElytraPilot heading → highway " + snap)
+                        .description("On the " + snap + " spawn highway: following its centerline (road Y " + cfg.roadY + ").");
+                    return;
+                }
                 c.getSource().getEmbed()
                     .title("ElytraPilot heading")
                     .description("Free-flying heading " + CONFIG.client.extra.elytraPilot.heading);
@@ -1207,5 +1220,25 @@ public class ElytraPilotCommand extends Command {
 
     private boolean isRide(com.mojang.brigadier.context.CommandContext<CommandContext> c) {
         return getString(c, "mode").equalsIgnoreCase("ride");
+    }
+
+    /** The spawn highway (axis or diagonal through 0,0) the bot stands within 4 blocks of, if {@code yaw} runs along
+     *  it (within 5 degrees); else null. */
+    private static HighwayDir spawnHighwayUnder(float yaw) {
+        float w = ((yaw % 360f) + 360f) % 360f;
+        int oct = Math.round(w / 45f) % 8;
+        if (Math.abs(w - oct * 45f) > 5f && Math.abs(w - oct * 45f - 360f) > 5f) return null;
+        double x = CACHE.getPlayerCache().getX(), z = CACHE.getPlayerCache().getZ();
+        HighwayDir dir = switch (oct) {        // MC yaw: 0 south, 90 west, 180 north, 270 east
+            case 0 -> HighwayDir.S; case 1 -> HighwayDir.SW; case 2 -> HighwayDir.W; case 3 -> HighwayDir.NW;
+            case 4 -> HighwayDir.N; case 5 -> HighwayDir.NE; case 6 -> HighwayDir.E; default -> HighwayDir.SE;
+        };
+        double off = switch (dir) {
+            case E, W -> Math.abs(z);
+            case N, S -> Math.abs(x);
+            case SW, NE -> Math.abs(x + z) / Math.sqrt(2);
+            default -> Math.abs(x - z) / Math.sqrt(2);
+        };
+        return off <= 4 ? dir : null;
     }
 }

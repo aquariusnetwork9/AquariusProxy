@@ -24,6 +24,7 @@ import com.aquarius.feature.player.Input;
 import com.aquarius.feature.player.InputRequest;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.feature.player.World;
+import com.aquarius.mc.block.LocalizedCollisionBox;
 import com.aquarius.mc.block.Direction;
 import com.aquarius.mc.dimension.DimensionRegistry;
 import com.aquarius.mc.enchantment.EnchantmentRegistry;
@@ -141,6 +142,11 @@ public class ElytraPilot extends Module {
     private boolean swapRedeploying;
     private int redeployCooldown;
     private int bounceStallTicks;
+    private final java.util.ArrayDeque<Long> bounceSetbacks = new java.util.ArrayDeque<>();   // setback times while bouncing
+    private double passMinT = Double.NaN;   // obstacle pass: walk at least to this distance along the road
+    private double laneOffset;      // highway lane being flown: blocks right of the centerline (0 = centre)
+    private double laneLook;        // pure-pursuit lookahead while changing lane (0 = the normal highwayLookahead)
+    private int laneCheckTick;
     private boolean bounceKillAuraWeEnabledIt;   // so we only turn KillAura back off if WE were the ones who armed it
     private boolean passRecovery;               // PASS was entered to recover a fall off the road (vs route past an obstacle)
     private int recoverEpisodes;                // consecutive fall-recoveries; decays after sustained healthy flight
@@ -288,6 +294,7 @@ public class ElytraPilot extends Module {
                 if (phase != Phase.IDLE && phase != Phase.DONE) {
                     setbackHoldTicks = CONFIG.client.extra.elytraPilot.setbackHoldTicks;
                     pendingSolution = null;
+                    if (phase == Phase.BOUNCE) bounceSetbacks.addLast(System.currentTimeMillis());
                 }
                 // HOVER has no momentum to fight (each tick asserts a fresh position anyway), but a real
                 // anti-cheat rejection of the technique would show up as a flood of these — count them.
@@ -404,6 +411,9 @@ public class ElytraPilot extends Module {
         swapRedeploying = false;
         redeployCooldown = 0;
         bounceStallTicks = 0;
+        bounceSetbacks.clear();
+        laneOffset = 0;
+        laneLook = 0;
         hoverCorrections = 0;
         passRecovery = false;
         recoverEpisodes = 0;
@@ -1531,6 +1541,20 @@ public class ElytraPilot extends Module {
         boolean onGround = BOT.isOnGround();
         boolean flying = BOT.isFallFlying();
 
+        // FOLLOW THE ROAD LEVEL: landed a block above/below the configured road, and the road continues at that height
+        // (a highway built in sections at different heights) — adopt it, so the pitch policy, the lookahead and the
+        // drop check all work from the road the bot is actually on. A one-block hole doesn't count (no road ahead there).
+        if (onGround && setbackHoldTicks <= 0) {
+            double dy = y - cfg.roadY;
+            if (Math.abs(dy) >= 0.5 && Math.abs(dy) <= 1.6 && floorAheadAt(x, z, y)) {
+                int ny = MathHelper.floorI(y + 1.0E-3);
+                if (ny != cfg.roadY) {
+                    info("Road level changes here: y" + cfg.roadY + " -> y" + ny);
+                    cfg.roadY = ny;
+                }
+            }
+        }
+
         // CLEAR fall-flying locally on the onGround tick so OUR ff-state matches GRIM's: Grim clears fall-flying the tick
         // it sees onGround=true in our move packet, but our Bot otherwise leaves ff=true until the server's metadata echo
         // (~2 ticks late), so for those ticks we glide while Grim predicts a ballistic fall -> the divergence sets us back
@@ -1555,6 +1579,14 @@ public class ElytraPilot extends Module {
         // (jump -> rejected -> setback -> jump again -> ... pinned at spd=0). Settling lets setbackHoldTicks decay and
         // the bot re-sync to the server position before it tries to bounce again. (Standing order: never fight a setback.)
         if (setbackHoldTicks > 0) {
+            // SETBACK LOOP: set back again and again at the same spot = pinned against something (a wall the bounce
+            // drifted into, a block in the road). Settling alone never escapes it (each settle ends in another bounce
+            // into it, and the stall counter below never runs during a hold) — stop and path past it instead.
+            if (setbackLoop()) {
+                info("Bounce keeps getting set back here (pinned against something) — stopping to path past it");
+                enterPass();
+                return;
+            }
             submitMove(false, false, false, false, yaw, 0f);
             if (cfg.bounceDebug) info(String.format("[bounce] SETBACK-HOLD %d y=%.2f — settling, not bouncing", setbackHoldTicks, y));
             return;
@@ -1606,6 +1638,11 @@ public class ElytraPilot extends Module {
         // INSIDE its own tick, after it reads the server metadata but before physics, so the server's ground-clear echo
         // can't race in and drop the physics to air-drag for a frame (that 1-tick divergence from Grim was the ~24 b/s
         // setback wall). minY keeps the deploy above the ground (deploying too low gets server-rejected).
+        // LOOKAHEAD: change lane around a block in the road, or stop in time and path around it, instead of flying
+        // into it. Checked every other tick (cheap box tests along the next 8-32 blocks).
+        if (cfg.bounceLookahead && (++laneCheckTick & 1) == 0 && obstacleAhead(x, z, speed)) return;
+        if (laneLook > 0 || laneOffset != 0) yaw = desiredYaw(x, z);
+
         if (cfg.bounceStyle == BounceStyle.JumpToggle) {
             tickBounceJumpToggle(y, speed, onGround, flying, yaw, frontierCoast);
             return;
@@ -1686,8 +1723,8 @@ public class ElytraPilot extends Module {
 
         if (cfg.bounceDebug) {
             var v = BOT.getVelocity();
-            info(String.format("[bounce/jt] og=%b ff=%b jump=%b y=%.2f spd=%.1fb/s vx=%.3f vy=%.3f sprint=%b pitch=%.1f setback=%d %s",
-                onGround, flying, jump, y, bps, Math.hypot(v.getX(), v.getZ()), v.getY(), wantSprint, pitch, setbackHoldTicks,
+            info(String.format("[bounce/jt] og=%b ff=%b jump=%b x=%.1f z=%.2f y=%.2f yaw=%.1f lane=%.0f spd=%.1fb/s vx=%.3f vy=%.3f sprint=%b pitch=%.1f setback=%d %s",
+                onGround, flying, jump, BOT.getX(), BOT.getZ(), y, yaw, laneOffset, bps, Math.hypot(v.getX(), v.getZ()), v.getY(), wantSprint, pitch, setbackHoldTicks,
                 BOT.bounceDebugState()));
         }
 
@@ -2151,7 +2188,139 @@ public class ElytraPilot extends Module {
         return n;
     }
 
+    /** True when the bounce has been set back {@code bounceSetbackLoopLimit} times within the loop window. */
+    private boolean setbackLoop() {
+        var cfg = CONFIG.client.extra.elytraPilot;
+        long cutoff = System.currentTimeMillis() - cfg.bounceSetbackLoopWindowSec * 1000L;
+        while (!bounceSetbacks.isEmpty() && bounceSetbacks.peekFirst() < cutoff) bounceSetbacks.removeFirst();
+        return bounceSetbacks.size() >= cfg.bounceSetbackLoopLimit;
+    }
+
+    /**
+     * Bounce lookahead. Sweeps the bot's flight envelope (0.7 wide, road+0.1 to road+1.9) along the path it is about
+     * to fly. If something is in the way: in highway mode, move to the nearest lane that is clear past it and has road
+     * under it; otherwise, once it is within stopping distance, stop and path around it (obstacle pass). Unloaded
+     * chunks count as clear (the frontier hold handles those). Returns true if it handed off to the pass.
+     */
+    private boolean obstacleAhead(double x, double z, double speed) {
+        var cfg = CONFIG.client.extra.elytraPilot;
+        double bps = speed * 20.0;
+        double scan = Math.max(8, Math.min(32, bps * 0.7 + 6));
+        double[] d = travelUnit();
+        double ox, oz;
+        if (cfg.highway) { ox = cfg.roadAnchorX; oz = cfg.roadAnchorZ; } else { ox = x; oz = z; }
+        double t = (x - ox) * d[0] + (z - oz) * d[1];
+        double lat = cfg.highway ? -(x - ox) * d[1] + (z - oz) * d[0] : 0;
+        double target = cfg.highway ? laneOffset : 0;
+        double hit = firstBlocked(ox, oz, d, t, lat, target, Math.min(12, scan), scan);
+        if (hit < 0) {
+            if (cfg.highway && laneOffset != 0 && firstBlocked(ox, oz, d, t, lat, 0, 16, 28) < 0 && floorOk(ox, oz, d, t, 0, 28)) {
+                laneOffset = 0;                // passed it: drift back to the centre
+                laneLook = 16;
+            } else if (laneLook > 0 && Math.abs(lat - laneOffset) < 0.25) {
+                laneLook = 0;                  // in the lane: back to the gentle centerline steering
+            }
+            return false;
+        }
+        if (cfg.highway) {
+            double change = Math.max(3, Math.min(12, hit - 6));   // be in the lane well before it
+            double best = Double.NaN;
+            double bestCost = Double.MAX_VALUE;
+            for (int o = -3; o <= 3; o++) {
+                double cost = Math.abs(o - lat) + Math.abs(o) * 0.25;   // nearest lane, centre preferred on ties
+                if (cost >= bestCost) continue;
+                if (firstBlocked(ox, oz, d, t, lat, o, change, hit + 10) >= 0) continue;
+                if (!floorOk(ox, oz, d, t, o, hit + 10)) continue;
+                best = o;
+                bestCost = cost;
+            }
+            if (!Double.isNaN(best)) {
+                if (best != laneOffset || laneLook == 0) {
+                    info(String.format("[bounce] blocked %.0f blocks ahead — moving to lane %+.0f", hit, best));
+                }
+                laneOffset = best;
+                laneLook = Math.max(3, change * 0.5);
+                return false;
+            }
+        }
+        double brake = bps * 0.55 + 4;            // a released bounce lands and stops in ~15-20 blocks from 38 b/s
+        if (hit <= brake) {
+            info(String.format("Road blocked %.0f blocks ahead with no clear lane — stopping to path around it", hit));
+            enterPass();
+            passMinT = t + hit + 4;               // walk to a point past it, not just the usual few blocks ahead
+            return true;
+        }
+        return false;
+    }
+
+    /** Distance along the road to the first block in the flight envelope on a path that moves from lateral offset
+     *  {@code lat0} to {@code lat1} over {@code change} blocks; -1 if clear for {@code len} blocks. */
+    private double firstBlocked(double ox, double oz, double[] d, double t, double lat0, double lat1, double change, double len) {
+        // the road level the envelope is checked against follows a one-block step DOWN (a highway built in sections
+        // at different heights; the bounce just lands lower) and short holes; anything else in it is an obstacle
+        int level = CONFIG.client.extra.elytraPilot.roadY;
+        int roadY = level;
+        double downAt = -1;
+        for (double s = 0.5; s <= len; s += 0.5) {
+            double lat = s < change ? lat0 + (lat1 - lat0) * s / change : lat1;
+            double cx = ox + (t + s) * d[0] - lat * d[1];
+            double cz = oz + (t + s) * d[1] + lat * d[0];
+            if (!World.isChunkLoadedBlockPos(MathHelper.floorI(cx), MathHelper.floorI(cz))) return -1;
+            if (Math.abs(level - roadY) < 2 && emptyAt(cx, cz, level - 0.2, level - 0.05) && !emptyAt(cx, cz, level - 1.2, level - 1.05)) {
+                level--;                                                        // road steps down a block
+                downAt = s;
+            }
+            if (!emptyAt(cx, cz, level + 0.1, level + ENVELOPE_TOP)) {
+                // a low bump (slab-height, <= 0.6) with room above it is stepped over on a ground tick, like walking;
+                // anything taller — including a full-block step up in the road — is an obstacle (the bounce apex is
+                // under a block, so it walks it: the pass, and the road level follows on the first landing up there)
+                boolean low = emptyAt(cx, cz, level + 0.6, level + 0.6 + ENVELOPE_TOP);
+                if (low) continue;
+                // the far edge of a short hole (1-2 blocks): the road comes back to its level, the bounce flies over it
+                boolean holeEdge = level < roadY && s - downAt <= 2.5
+                    && emptyAt(cx, cz, level + 1.1, level + 1 + ENVELOPE_TOP);
+                if (!holeEdge) return s;
+                level++;
+            }
+        }
+        return -1;
+    }
+
+    /** Flight envelope height above the road: bounce apex (~0.9) + a standing-pose hitbox (1.8) on the jump tick. */
+    private static final double ENVELOPE_TOP = 2.7;
+
+    private static boolean emptyAt(double cx, double cz, double y0, double y1) {
+        return World.isSpaceEmpty(new LocalizedCollisionBox(cx - 0.35, cx + 0.35, y0, y1, cz - 0.35, cz + 0.35, cx, y0, cz));
+    }
+
+    /** True when there is road at height {@code y} under most of the next 3 blocks of the travel path. */
+    private boolean floorAheadAt(double x, double z, double y) {
+        double[] d = travelUnit();
+        int n = 0;
+        for (int s = 1; s <= 3; s++) {
+            if (!emptyAt(x + d[0] * s, z + d[1] * s, y - 0.2, y - 0.05)) n++;
+        }
+        return n >= 2;
+    }
+
+    /** True if there is road (anything solid at the road surface) under lane {@code lat} for the next {@code len}. */
+    private boolean floorOk(double ox, double oz, double[] d, double t, double lat, double len) {
+        int roadY = CONFIG.client.extra.elytraPilot.roadY;
+        for (double s = 1; s <= len; s += 1) {
+            double cx = ox + (t + s) * d[0] - lat * d[1];
+            double cz = oz + (t + s) * d[1] + lat * d[0];
+            if (!World.isChunkLoadedBlockPos(MathHelper.floorI(cx), MathHelper.floorI(cz))) return true;
+            var box = new LocalizedCollisionBox(cx - 0.3, cx + 0.3, roadY - 0.2, roadY - 0.05, cz - 0.3, cz + 0.3, cx, roadY, cz);
+            if (World.isSpaceEmpty(box)) return false;
+        }
+        return true;
+    }
+
     private void enterPass() {
+        passMinT = Double.NaN;
+        bounceSetbacks.clear();
+        laneOffset = 0;
+        laneLook = 0;
         phase = Phase.PASS;
         passPathing = false;
         passRecovery = false;
@@ -2225,6 +2394,7 @@ public class ElytraPilot extends Module {
         if (cfg.highway) {                 // re-center on the road line (through its anchor), past the obstacle
             double ax = cfg.roadAnchorX, az = cfg.roadAnchorZ;
             double t = (x - ax) * d[0] + (z - az) * d[1];
+            if (!Double.isNaN(passMinT)) ahead = Math.max(ahead, passMinT - t);
             tx = ax + (t + ahead) * d[0];
             tz = az + (t + ahead) * d[1];
         } else {                           // plain heading bounce: straight ahead from here
@@ -3319,8 +3489,10 @@ public class ElytraPilot extends Module {
             double[] d = roadDir();
             double ax = cfg.roadAnchorX, az = cfg.roadAnchorZ;
             double t = (x - ax) * d[0] + (z - az) * d[1];    // how far along the road we are
-            double aimX = ax + (t + cfg.highwayLookahead) * d[0];
-            double aimZ = az + (t + cfg.highwayLookahead) * d[1];
+            double look = laneLook > 0 ? laneLook : cfg.highwayLookahead;
+            // lane: offset to the right of travel (perpendicular -d.z, d.x); 0 = the centerline
+            double aimX = ax + (t + look) * d[0] - laneOffset * d[1];
+            double aimZ = az + (t + look) * d[1] + laneOffset * d[0];
             return (float) Math.toDegrees(Math.atan2(-(aimX - x), aimZ - z));
         }
         if (!cfg.hasTarget) return cfg.heading;

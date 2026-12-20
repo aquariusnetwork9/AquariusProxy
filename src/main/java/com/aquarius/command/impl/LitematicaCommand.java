@@ -18,6 +18,9 @@ import static com.mojang.brigadier.arguments.IntegerArgumentType.integer;
 import static com.mojang.brigadier.arguments.StringArgumentType.getString;
 import static com.mojang.brigadier.arguments.StringArgumentType.greedyString;
 import static com.aquarius.Globals.CACHE;
+import static com.aquarius.command.brigadier.CustomStringArgumentType.wordWithChars;
+import static com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg;
+import static com.mojang.brigadier.arguments.DoubleArgumentType.getDouble;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.DISCORD;
 import static com.aquarius.Globals.MODULE;
@@ -33,9 +36,10 @@ public class LitematicaCommand extends Command {
             .category(CommandCategory.MODULE)
             .aliases("lite", "schematic")
             .description("""
-                Auto-build a structure from a Litematica .litematic (or vanilla .nbt) schematic: paths with Baritone,
-                places blocks, and restocks materials from nearby chests / placed shulker boxes. v1 builds full
-                solid blocks only (orientation / block-states are not reproduced).
+                Auto-build a structure from a Litematica .litematic (or vanilla .nbt) schematic, layer by layer from one
+                corner, in the exact block states (stairs, slabs, logs, doors, ...). Blocks are airplaced; out-of-reach
+                parts are reached by walking on the build and pillaring / bridging with the scaffold block, which is
+                removed at the end. Out of a material with no stock: pauses and alerts (or keeps going, see `missing`).
                 """)
             .usageLines(
                 "on/off",
@@ -45,6 +49,11 @@ public class LitematicaCommand extends Command {
                 "origin here             (use the bot's current position)",
                 "start                   (begin building)",
                 "pause                   (soft-pause; resume with start)",
+                "skip <n>                (paused for materials: skip the next n missing blocks and keep going)",
+                "skip all                (skip every missing block and keep going)",
+                "missing <pause/continue> (what to do when a material runs out)",
+                "scaffold <item>         (block used to climb; removed at the end)",
+                "reach <blocks>          (max place distance, default 4.5)",
                 "stop                    (stop and disarm)",
                 "status                  (schematic, progress, missing materials)",
                 "restock chests <on/off>",
@@ -117,6 +126,33 @@ public class LitematicaCommand extends Command {
                 module().pause();
                 c.getSource().getEmbed().title("Build paused");
             }))
+            .then(literal("skip")
+                .then(literal("all").executes(c -> {
+                    int n = module().skipMissing(Integer.MAX_VALUE);
+                    c.getSource().getEmbed().title("Skipping " + n + " missing block(s)").description("The build continues; skipped cells are listed when it finishes.");
+                }))
+                .then(argument("n", integer(1)).executes(c -> {
+                    int n = module().skipMissing(getInteger(c, "n"));
+                    c.getSource().getEmbed().title("Skipping " + n + " missing block(s)").description("The build continues.");
+                })))
+            .then(literal("debug").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.litematica.debug = getToggle(c, "toggle");
+                c.getSource().getEmbed().title("Litematica debug " + toggleStrCaps(CONFIG.client.extra.litematica.debug));
+            })))
+            .then(literal("missing").then(argument("mode", wordWithChars()).executes(c -> {
+                String m = getString(c, "mode").toLowerCase();
+                if (!m.equals("pause") && !m.equals("continue")) { c.getSource().getEmbed().title("Use pause or continue").errorColor(); return; }
+                CONFIG.client.extra.litematica.onMissing = m;
+                c.getSource().getEmbed().title("Out of materials: " + m);
+            })))
+            .then(literal("scaffold").then(argument("item", wordWithChars()).executes(c -> {
+                CONFIG.client.extra.litematica.scaffoldItem = getString(c, "item").replace("minecraft:", "");
+                c.getSource().getEmbed().title("Scaffold block: " + CONFIG.client.extra.litematica.scaffoldItem);
+            })))
+            .then(literal("reach").then(argument("blocks", doubleArg(2, 6)).executes(c -> {
+                CONFIG.client.extra.litematica.reach = getDouble(c, "blocks");
+                c.getSource().getEmbed().title("Reach: " + CONFIG.client.extra.litematica.reach);
+            })))
             .then(literal("stop").executes(c -> {
                 module().stop();
                 c.getSource().getEmbed().title("Build stopped");
@@ -135,6 +171,42 @@ public class LitematicaCommand extends Command {
                     CONFIG.client.extra.litematica.restockRadius = getInteger(c, "blocks");
                     c.getSource().getEmbed().title("Restock radius = " + CONFIG.client.extra.litematica.restockRadius + " blocks");
                 }))))
+            .then(literal("storage")
+                .then(literal("clear").executes(c -> {
+                    CONFIG.client.extra.litematica.storageSet = false;
+                    c.getSource().getEmbed().title("Storage area cleared")
+                        .description("Using every chest within " + CONFIG.client.extra.litematica.restockRadius + " blocks of the origin.");
+                }))
+                .then(argument("x1", integer()).then(argument("y1", integer()).then(argument("z1", integer())
+                    .then(argument("x2", integer()).then(argument("y2", integer()).then(argument("z2", integer()).executes(c -> {
+                        var cfg = CONFIG.client.extra.litematica;
+                        cfg.storageX1 = getInteger(c, "x1"); cfg.storageY1 = getInteger(c, "y1"); cfg.storageZ1 = getInteger(c, "z1");
+                        cfg.storageX2 = getInteger(c, "x2"); cfg.storageY2 = getInteger(c, "y2"); cfg.storageZ2 = getInteger(c, "z2");
+                        cfg.storageSet = true;
+                        c.getSource().getEmbed().title("Storage area set")
+                            .description(cfg.storageX1 + " " + cfg.storageY1 + " " + cfg.storageZ1 + " to "
+                                + cfg.storageX2 + " " + cfg.storageY2 + " " + cfg.storageZ2);
+                    }))))))))
+            .then(literal("empties")
+                .then(literal("clear").executes(c -> {
+                    CONFIG.client.extra.litematica.emptiesSet = false;
+                    c.getSource().getEmbed().title("Empties chest cleared").description("Empty shulkers go into the chest the bot takes from.");
+                }))
+                .then(argument("x", integer()).then(argument("y", integer()).then(argument("z", integer()).executes(c -> {
+                    var cfg = CONFIG.client.extra.litematica;
+                    cfg.emptiesX = getInteger(c, "x"); cfg.emptiesY = getInteger(c, "y"); cfg.emptiesZ = getInteger(c, "z");
+                    cfg.emptiesSet = true;
+                    c.getSource().getEmbed().title("Empties chest set to " + cfg.emptiesX + " " + cfg.emptiesY + " " + cfg.emptiesZ);
+                })))))
+            .then(literal("carry").then(argument("shulkers", integer(0, 30)).executes(c -> {
+                CONFIG.client.extra.litematica.carryShulkers = getInteger(c, "shulkers");
+                c.getSource().getEmbed().title("Shulkers carried per trip: "
+                    + (CONFIG.client.extra.litematica.carryShulkers == 0 ? "as many as fit" : CONFIG.client.extra.litematica.carryShulkers));
+            })))
+            .then(literal("echest").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.litematica.useEnderChest = getToggle(c, "toggle");
+                c.getSource().getEmbed().title("Ender chest overflow " + toggleStrCaps(CONFIG.client.extra.litematica.useEnderChest));
+            })))
             .then(literal("panel").executes(c -> {
                 boolean posted = DISCORD.openPanel(Panels.LITEMATICA);
                 c.getSource().getEmbed().title(posted ? "Litematica panel posted" : "Discord not connected");
@@ -147,13 +219,23 @@ public class LitematicaCommand extends Command {
         Schematic s = m.schematic();
         BuildPlan p = m.plan();
         embed.title("Litematica Builder").primaryColor()
-            .addField("Phase", m.phase().name(), true)
+            .addField("Phase", m.phase().name() + (m.phase() == LitematicaBuilder.Phase.MISSING ? " (out of materials)" : ""), true)
             .addField("Schematic", s != null ? s.name() : (cfg.schematicFile.isBlank() ? "none" : cfg.schematicFile), true)
             .addField("Origin", cfg.originSet ? cfg.originX + " " + cfg.originY + " " + cfg.originZ : "not set", true)
+            .addField("Storage", (cfg.storageSet ? cfg.storageX1 + " " + cfg.storageY1 + " " + cfg.storageZ1 + " to "
+                + cfg.storageX2 + " " + cfg.storageY2 + " " + cfg.storageZ2 : "chests within " + cfg.restockRadius + " of origin")
+                + (cfg.emptiesSet ? ", empties " + cfg.emptiesX + " " + cfg.emptiesY + " " + cfg.emptiesZ : "")
+                + " — " + m.indexedShulkers() + " shulker(s) indexed; " + m.supplyStatus(), false)
             .addField("Restock", "chests " + toggleStr(cfg.restockFromChests) + ", shulkers " + toggleStr(cfg.restockFromShulkers)
                 + " (r=" + cfg.restockRadius + ")", false);
         if (p != null) {
-            embed.addField("Progress", p.doneCount() + " / " + p.total(), true);
+            embed.addField("Progress", p.doneCount() + " / " + p.total()
+                + (p.skippedCount() > 0 ? " (" + p.skippedCount() + " skipped)" : ""), true);
+            if (!m.missing().isEmpty()) {
+                StringBuilder ms = new StringBuilder();
+                m.missing().forEach((k, v) -> ms.append(k).append("  ×").append(v).append('\n'));
+                embed.addField("Out of (paused)", ms + "`skip <n>` / `skip all` / `start` after a refill", false);
+            }
             List<Schematic.MaterialEntry> missing = p.remainingMaterials();
             if (!missing.isEmpty()) {
                 StringBuilder sb = new StringBuilder();

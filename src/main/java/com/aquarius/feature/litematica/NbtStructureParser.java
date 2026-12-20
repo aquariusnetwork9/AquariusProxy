@@ -34,13 +34,14 @@ public final class NbtStructureParser {
         PaletteEntry[] palette = new PaletteEntry[paletteList.size()];
         for (int i = 0; i < palette.length; i++) {
             String blockName = paletteList.get(i).getString("Name");
-            palette[i] = new PaletteEntry(blockName == null ? "air" : blockName);
+            palette[i] = new PaletteEntry(blockName == null ? "air" : blockName, readProps(paletteList.get(i)));
         }
 
         ListTag<CompoundTag> blockList = root.getListTag("blocks", CompoundTag.class);
         if (blockList == null) throw new LitematicaParseException("Structure has no blocks");
 
         List<Schematic.BlockEntry> blocks = new ArrayList<>();
+        SchematicExtras.Builder extras = new SchematicExtras.Builder();
         int skipped = 0;
         for (int i = 0; i < blockList.size(); i++) {
             CompoundTag b = blockList.get(i);
@@ -52,7 +53,16 @@ public final class NbtStructureParser {
             if (pos == null || pos.size() < 3) continue;
             int x = pos.get(0).asInt(), y = pos.get(1).asInt(), z = pos.get(2).asInt();
             if (entry.placeable()) blocks.add(new Schematic.BlockEntry(x, y, z, entry));
-            else skipped++;
+            else { skipped++; extras.block(entry, x, y, z); }
+            CompoundTag be = b.getCompoundTag("nbt");
+            if (be != null) extras.blockEntity(be, x, y, z);
+        }
+
+        ListTag<CompoundTag> ents = root.getListTag("entities", CompoundTag.class);
+        if (ents != null) for (CompoundTag en : ents) {
+            ListTag<IntTag> bp = en.getListTag("blockPos", IntTag.class);
+            CompoundTag nbt = en.getCompoundTag("nbt");
+            if (bp != null && bp.size() >= 3 && nbt != null) extras.entity(nbt, bp.get(0).asInt(), bp.get(1).asInt(), bp.get(2).asInt());
         }
 
         int sizeX = 0, sizeY = 0, sizeZ = 0;
@@ -64,6 +74,17 @@ public final class NbtStructureParser {
         }
         int dataVersion = root.getInt("DataVersion", 0);
         return new Schematic(path.getFileName().toString(), sizeX, sizeY, sizeZ, dataVersion,
-            blocks, skipped, Schematic.tally(blocks));
+            blocks, skipped, Schematic.tally(blocks), extras.build());
+    }
+
+    /** Block-state properties of a palette entry ({@code Properties: {facing: "north", ...}}). */
+    static java.util.Map<String, String> readProps(CompoundTag entry) {
+        CompoundTag p = entry.getCompoundTag("Properties");
+        if (p == null) return java.util.Map.of();
+        java.util.Map<String, String> out = new java.util.HashMap<>();
+        for (var e : p.entrySet()) {
+            if (e.getValue() instanceof com.viaversion.nbt.tag.StringTag st) out.put(e.getKey(), st.getValue());
+        }
+        return out;
     }
 }

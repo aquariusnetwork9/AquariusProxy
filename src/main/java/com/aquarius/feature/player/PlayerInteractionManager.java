@@ -454,6 +454,17 @@ public class PlayerInteractionManager {
     }
 
     protected InteractionResult useItemOn(Hand hand, BlockRaycastResult ray) {
+        var veto = com.aquarius.feature.pathfinder.movement.MovementHelper.PLACE_VETO;
+        if (veto != null) {
+            var d = ray.direction();
+            int tx = ray.x() + d.x(), ty = ray.y() + d.y(), tz = ray.z() + d.z();
+            var held = CACHE.getPlayerCache().getEquipment(org.geysermc.mcprotocollib.protocol.data.game.entity.EquipmentSlot.MAIN_HAND);
+            var hd = held == null ? null : com.aquarius.mc.item.ItemRegistry.REGISTRY.get(held.getId());
+            boolean throwaway = hd != null && CONFIG.client.extra.pathfinder.acceptableThrowawayItems.contains(hd.name());
+            if (throwaway && veto.veto(tx, ty, tz)) {
+                return InteractionResult.PASS;
+            }
+        }
         startPrediction(seqId -> {
             return new ServerboundUseItemOnPacket(
                 ray.x(), ray.y(), ray.z(),
@@ -477,6 +488,29 @@ public class PlayerInteractionManager {
      * 2b2t does not enforce strict reach/LOS on interactions, so this opens containers through walls / from a few
      * blocks away. The CALLER is responsible for staying within a sane reach (the server still bounds it ~6 blocks).
      */
+    /**
+     * Place the held block the way a normal client does: click face {@code face} of the existing block at (x,y,z) at
+     * an exact cursor point (main hand, not inside the block), then swing. The block lands at (x,y,z) + face.
+     */
+    public void placeAgainst(int x, int y, int z, Direction face, float cx, float cy, float cz) {
+        startPrediction(seqId -> new ServerboundUseItemOnPacket(
+            x, y, z, face.mcpl(), Hand.MAIN_HAND, cx, cy, cz, false, false, seqId));
+        Proxy.getInstance().getClient().send(new org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundSwingPacket(Hand.MAIN_HAND));
+    }
+
+    public void useItemFacing(float yaw, float pitch) {
+        startPrediction(seqId -> new ServerboundUseItemPacket(Hand.MAIN_HAND, seqId, yaw, pitch));
+        Proxy.getInstance().getClient().send(new org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundSwingPacket(Hand.MAIN_HAND));
+    }
+
+    public void interactEntity(int entityId, float hx, float hy, float hz, boolean sneaking, boolean offhand) {
+        var client = Proxy.getInstance().getClient();
+        Hand h = offhand ? Hand.OFF_HAND : Hand.MAIN_HAND;
+        client.send(new ServerboundInteractPacket(entityId, InteractAction.INTERACT_AT, hx, hy, hz, h, sneaking));
+        client.send(new ServerboundInteractPacket(entityId, InteractAction.INTERACT, 0, 0, 0, h, sneaking));
+        client.send(new org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundSwingPacket(h));
+    }
+
     public void ghostUseItemOn(int x, int y, int z, Direction face, Hand hand) {
         startPrediction(seqId -> new ServerboundUseItemOnPacket(
             x, y, z,
@@ -541,6 +575,23 @@ public class PlayerInteractionManager {
         return true;
     }
 
+    /**
+     * Offhand-swap airplace with an EXACT cursor on the clicked face, for callers whose result depends on it (stair /
+     * slab / trapdoor halves read the cursor height). Same signals as {@link #emitAirPlace(int, int, int, Direction)}
+     * otherwise; bypasses the {@code airPlace.enabled} switch (the Litematica builder owns its own gate).
+     *
+     * @return true if emitted; false if yielded to AutoTotem this tick.
+     */
+    public boolean emitAirPlace(int x, int y, int z, Direction face, float cx, float cy, float cz) {
+        if (yieldToAutoTotemThisTick()) return false;
+        var client = Proxy.getInstance().getClient();
+        client.send(swapOffhandPacket());
+        startPrediction(seqId -> new ServerboundUseItemOnPacket(
+            x, y, z, face.mcpl(), Hand.OFF_HAND, cx, cy, cz, true, false, seqId));
+        client.send(swapOffhandPacket());
+        return true;
+    }
+
     private static ServerboundPlayerActionPacket swapOffhandPacket() {
         return new ServerboundPlayerActionPacket(
             PlayerAction.SWAP_ITEM_WITH_OFFHAND,
@@ -554,8 +605,19 @@ public class PlayerInteractionManager {
         if (!CONFIG.client.extra.airPlace.yieldToAutoTotem) return false;
         if (!CONFIG.client.extra.autoTotem.enabled) return false;
         var player = CACHE.getPlayerCache().getThePlayer();
-        return player != null && player.isAlive()
-            && player.getHealth() <= CONFIG.client.extra.autoTotem.healthThreshold;
+        if (player == null || !player.isAlive() || player.getHealth() > CONFIG.client.extra.autoTotem.healthThreshold) return false;
+        // AutoTotem only acts when the offhand lacks a totem and the inventory has one; otherwise there's nothing to
+        // yield to (a threshold at full health would otherwise block every airplace forever)
+        var inv = CACHE.getPlayerCache().getPlayerInventory();
+        if (isTotem(inv.get(45))) return false;
+        for (int i = 9; i <= 44; i++) if (isTotem(inv.get(i))) return true;
+        return false;
+    }
+
+    private static boolean isTotem(org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack s) {
+        if (s == null || s == com.aquarius.cache.data.inventory.Container.EMPTY_STACK) return false;
+        var d = com.aquarius.mc.item.ItemRegistry.REGISTRY.get(s.getId());
+        return d != null && "totem_of_undying".equals(d.name());
     }
 
     // todo: is this allowed if we are not holding a usable item? or any item at all?

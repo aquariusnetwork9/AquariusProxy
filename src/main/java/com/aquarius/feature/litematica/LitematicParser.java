@@ -63,8 +63,16 @@ public final class LitematicParser {
 
         // pass 2: expand every non-air cell relative to the global minimum corner.
         List<Schematic.BlockEntry> blocks = new ArrayList<>();
+        SchematicExtras.Builder extras = new SchematicExtras.Builder();
         int skipped = 0;
         for (Region r : parsed) {
+            int ox = r.minX - gMinX, oy = r.minY - gMinY, oz = r.minZ - gMinZ;
+            ListTag<CompoundTag> tes = r.tag.getListTag("TileEntities", CompoundTag.class);
+            if (tes != null) for (CompoundTag te : tes) extras.blockEntity(te, ox + te.getInt("x"), oy + te.getInt("y"), oz + te.getInt("z"));
+            ListTag<CompoundTag> ents = r.tag.getListTag("Entities", CompoundTag.class);
+            if (ents != null) for (CompoundTag en : ents) {
+                extras.entity(en, r.posX + en.getInt("TileX") - gMinX, r.posY + en.getInt("TileY") - gMinY, r.posZ + en.getInt("TileZ") - gMinZ);
+            }
             long max = (1L << r.bits) - 1;
             for (int y = 0; y < r.sizeY; y++) {
                 for (int z = 0; z < r.sizeZ; z++) {
@@ -78,14 +86,14 @@ public final class LitematicParser {
                         int wy = (r.minY - gMinY) + y;
                         int wz = (r.minZ - gMinZ) + z;
                         if (entry.placeable()) blocks.add(new Schematic.BlockEntry(wx, wy, wz, entry));
-                        else skipped++;
+                        else { skipped++; extras.block(entry, wx, wy, wz); }
                     }
                 }
             }
         }
 
         int sizeX = gMaxX - gMinX + 1, sizeY = gMaxY - gMinY + 1, sizeZ = gMaxZ - gMinZ + 1;
-        return new Schematic(name, sizeX, sizeY, sizeZ, dataVersion, blocks, skipped, Schematic.tally(blocks));
+        return new Schematic(name, sizeX, sizeY, sizeZ, dataVersion, blocks, skipped, Schematic.tally(blocks), extras.build());
     }
 
     private static Region parseRegion(String name, CompoundTag region) throws LitematicaParseException {
@@ -106,13 +114,16 @@ public final class LitematicParser {
         PaletteEntry[] palette = new PaletteEntry[paletteList.size()];
         for (int i = 0; i < palette.length; i++) {
             String blockName = paletteList.get(i).getString("Name");
-            palette[i] = new PaletteEntry(blockName == null ? "air" : blockName);
+            palette[i] = new PaletteEntry(blockName == null ? "air" : blockName, readProps(paletteList.get(i)));
         }
 
         LongArrayTag statesTag = region.getLongArrayTag("BlockStates");
         long[] states = statesTag == null ? new long[0] : statesTag.getValue();
         int bits = bitsPerEntry(palette.length);
-        return new Region(minX, minY, minZ, asx, asy, asz, palette, states, bits);
+        Region r = new Region(minX, minY, minZ, asx, asy, asz, palette, states, bits);
+        r.tag = region;
+        r.posX = px; r.posY = py; r.posZ = pz;
+        return r;
     }
 
     /** Litematica bit width: at least 2, otherwise ceil(log2(paletteSize)). */
@@ -142,11 +153,24 @@ public final class LitematicParser {
         final int minX, minY, minZ, sizeX, sizeY, sizeZ, bits;
         final PaletteEntry[] palette;
         final long[] states;
+        CompoundTag tag;
+        int posX, posY, posZ;
         Region(int minX, int minY, int minZ, int sizeX, int sizeY, int sizeZ,
                PaletteEntry[] palette, long[] states, int bits) {
             this.minX = minX; this.minY = minY; this.minZ = minZ;
             this.sizeX = sizeX; this.sizeY = sizeY; this.sizeZ = sizeZ;
             this.palette = palette; this.states = states; this.bits = bits;
         }
+    }
+
+    /** Block-state properties of a palette entry ({@code Properties: {facing: "north", ...}}). */
+    static java.util.Map<String, String> readProps(CompoundTag entry) {
+        CompoundTag p = entry.getCompoundTag("Properties");
+        if (p == null) return java.util.Map.of();
+        java.util.Map<String, String> out = new java.util.HashMap<>();
+        for (var e : p.entrySet()) {
+            if (e.getValue() instanceof com.viaversion.nbt.tag.StringTag st) out.put(e.getKey(), st.getValue());
+        }
+        return out;
     }
 }

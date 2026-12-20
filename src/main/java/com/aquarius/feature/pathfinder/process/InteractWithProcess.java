@@ -448,7 +448,7 @@ public class InteractWithProcess extends BaritoneProcessHelper {
             if (canInteract()) {
                 Hand hand = Hand.MAIN_HAND;
                 if (autoTool) {
-                    int toolSlot = ToolSet.getBestInvSlot(BlockRegistry.STONE, CONFIG.client.extra.pathfinder.preferSilkTouch);
+                    int toolSlot = ToolSet.getBestInvSlot(World.getBlock(x, y, z), CONFIG.client.extra.pathfinder.preferSilkTouch);
                     if (toolSlot >= 9) {
                         if (toolSlot < 36) { // in main inv
                             INVENTORY.submit(InventoryActionRequest.builder()

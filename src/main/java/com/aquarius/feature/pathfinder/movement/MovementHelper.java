@@ -29,7 +29,15 @@ import static java.util.Objects.requireNonNullElse;
 public final class MovementHelper {
     private MovementHelper() {}
 
+    /** Position veto a running job can install (e.g. the Litematica builder: never break a finished build block). */
+    @FunctionalInterface
+    public interface BreakVeto { boolean veto(int x, int y, int z); }
+    public static volatile BreakVeto BREAK_VETO = null;
+    public static volatile BreakVeto PLACE_VETO = null;
+
     public static boolean avoidBreaking(int x, int y, int z, int state) {
+        final BreakVeto veto = BREAK_VETO;
+        if (veto != null && veto.veto(x, y, z)) return true;
 //        if (!bsi.worldBorder.canPlaceAt(x, z)) {
 //            return true;
 //        }

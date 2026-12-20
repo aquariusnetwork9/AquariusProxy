@@ -65,6 +65,8 @@ public class CalculationContext {
         if (!hasThrowaway) { // only true if allowPlace is true, see constructor
             return COST_INF;
         }
+        var pv = MovementHelper.PLACE_VETO;
+        if (pv != null && pv.veto(x, y, z)) return COST_INF;
         if (context.goal != null && context.goal.isInGoal(x, y, z)) {
             return 0;
         }

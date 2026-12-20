@@ -312,6 +312,42 @@ public final class Config {
                 /** Soft-pause the build while a non-self player is within {@link #playerPauseRange} blocks. */
                 public boolean pauseOnPlayer = false;
                 public double playerPauseRange = 48.0;
+                /** Max distance (eyes to block centre) the bot places from. Vanilla allows ~5.5; keep a margin. */
+                public double reach = 4.5;
+                /** When nothing is in reach, path to within this many blocks of the next block. */
+                public int approachRange = 3;
+                /** Block the pathfinder may pillar / bridge with (and that's removed again at the end). */
+                public String scaffoldItem = "netherrack";
+                public int maxFallHeight = 8;
+                /** Remove leftover scaffold in and around the build box when the build is done. */
+                public boolean removeScaffold = true;
+                /** Break a block placed in the wrong state (orientation) and retry it another way. */
+                public boolean fixMistakes = true;
+                /** Out of a material with no stock left: "pause" (alert, wait for skip / refill) or "continue". */
+                public String onMissing = "pause";
+                /** Verbose step trace in the console. */
+                public boolean debug = false;
+                /** Per block state, which placement candidate worked (learned when the first guess was wrong). */
+                public final java.util.Map<String, Integer> learnedRecipes = new java.util.HashMap<>();
+
+                /** Storage area (chests full of shulkers): a box if set, else every chest within
+                 *  {@link #restockRadius} of the build origin. */
+                public boolean storageSet = false;
+                public int storageX1, storageY1, storageZ1, storageX2, storageY2, storageZ2;
+                /** Chest that emptied shulkers are put into on each trip back (if unset: the chest the bot takes from). */
+                public boolean emptiesSet = false;
+                public int emptiesX, emptiesY, emptiesZ;
+                /** Shulkers carried per trip (0 = as many as fit, keeping {@link #keepFreeSlots} free). */
+                public int carryShulkers = 0;
+                /** Inventory slots kept free for loose building stacks taken out of carried shulkers. */
+                public int keepFreeSlots = 6;
+                /** How far ahead (open cells in build order) a trip is planned for. */
+                public int demandWindow = 6000;
+                /** Place against an existing neighbour block like a normal client where there is one; airplace only
+                 *  into open air (off = always airplace). */
+                public boolean neighbourClick = true;
+                /** Also keep build shulkers in the bot's ender chest as overflow (only ones it put there itself). */
+                public boolean useEnderChest = true;
             }
 
             /**
@@ -345,6 +381,21 @@ public final class Config {
                 public boolean originSet = false;
                 public int originX = 0;
                 public int originZ = 0;
+                public int originY = 0;
+                public int floorWidth = 5;
+                public boolean guardrails = true;
+                public boolean clearAboveRails = false;
+                public boolean airplace = true;
+                public int lavaSourceRange = 2;
+                public double reach = 4.5;
+                public boolean sealLava = true;
+                public String sealBlock = "netherrack";
+                public boolean echestFarming = true;
+                public int keepEnderChests = 1;
+                public boolean enderChestShulkers = true;
+                public int lowObsidian = 16;
+                public int obsidianTarget = 128;
+                public int minToolDurability = 30;
                 /** Restock the building block from chests / barrels / placed shulker boxes. */
                 public boolean restockFromChests = true;
                 public boolean restockFromShulkers = true;
@@ -1455,6 +1506,16 @@ public final class Config {
                  *  Above it the stall counter resets. Set below the cruise speed but above the startup ramp's first
                  *  ticks so a real wall (speed pinned ~0) is caught but normal flight never trips it. ~8. */
                 public double bounceStallSpeed = 8.0;
+
+                /** Look ahead along the road while bouncing: change lane around a block in the way (highway mode, if a
+                 *  clear lane with floor exists), else stop early and path around it — instead of flying into it
+                 *  (a wall hit while fall-flying costs speed, a setback loop, and can do kinetic damage). */
+                public boolean bounceLookahead = true;
+
+                /** Setbacks within {@link #bounceSetbackLoopWindowSec} that count as a setback loop (pinned against
+                 *  something the bounce keeps running into): the bot then stops and paths past it. */
+                public int bounceSetbackLoopLimit = 4;
+                public int bounceSetbackLoopWindowSec = 8;
 
                 /** Radius (blocks) to scan for a hostile mob standing in the way when the bounce stalls — piglins,
                  *  magma cubes etc. wander onto unpaved/dug highways more than the built obsidian roads. */

@@ -30,8 +30,14 @@ public record Schematic(
     int dataVersion,
     List<BlockEntry> blocks,
     int skipped,
-    List<MaterialEntry> materials
+    List<MaterialEntry> materials,
+    SchematicExtras extras
 ) {
+    public Schematic(String name, int sizeX, int sizeY, int sizeZ, int dataVersion, List<BlockEntry> blocks, int skipped,
+                     List<MaterialEntry> materials) {
+        this(name, sizeX, sizeY, sizeZ, dataVersion, blocks, skipped, materials, SchematicExtras.EMPTY);
+    }
+
     /** One placeable cell, relative to the schematic minimum corner. */
     public record BlockEntry(int x, int y, int z, PaletteEntry entry) {}
 

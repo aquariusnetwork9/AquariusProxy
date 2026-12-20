@@ -26,23 +26,28 @@ public class HighwayCommand extends Command {
             .category(CommandCategory.MODULE)
             .aliases("hwy", "highwaybuilder")
             .description("""
-                Auto-build a nether highway (Meteor-style): clears the head/flight room and lays an obsidian road in
-                one of the 8 directions (n/s/e/w/ne/nw/se/sw) from the bot's position, restocking the block from nearby
-                chests / placed shulker boxes. Baritone handles the movement. Position the bot on the highway line first.
+                Nether highway builder: digs a tunnel and paves an obsidian floor with guardrails along any of the 8 directions, starting one block
+                ahead of the bot. Seals lava it uncovers, mines ender chests for obsidian when low, unpacks carried
+                shulkers and pulls shulkers from its ender chest. Stand on the highway line facing the build direction.
                 """)
             .usageLines(
                 "on/off",
                 "start [direction]       (begin from here; uses the set direction if omitted)",
-                "pause                   (soft-pause; resume with start)",
+                "pause                   (soft-pause)",
+                "resume",
+                "echest <on/off>         (mine ender chests for obsidian when low)",
+                "lava <on/off>           (seal lava the dig exposes)",
+                "lavarange <0-4>         (also fill lava sources this far past the walls, default 2)",
                 "stop                    (stop and disarm)",
                 "status",
                 "dir <n/s/e/w/ne/nw/se/sw>",
-                "width <blocks>          (to each side of centre; 2 => 5-wide)",
+                "width <blocks>          (floor width, default 5)",
+                "rails <on/off>          (obsidian guardrails one block up on both sides, default on)",
+                "railclear <on/off>      (also dig out the space above the guardrails)",
                 "height <blocks>         (air clearance above the road)",
                 "distance <blocks>       (0 = until stopped / world border)",
                 "block <item>            (building block, default obsidian)",
                 "floor <on/off>",
-                "walls <on/off>          (1-high edge railings)",
                 "restock chests <on/off>",
                 "restock shulkers <on/off>",
                 "restock radius <blocks>"
@@ -65,6 +70,23 @@ public class HighwayCommand extends Command {
             .then(literal("start")
                 .executes(c -> { startResult(c, null); })
                 .then(argument("direction", word()).executes(c -> { startResult(c, getString(c, "direction")); })))
+            .then(literal("resume").executes(c -> {
+                String err = module().resume();
+                if (err != null) c.getSource().getEmbed().title("Can't resume").addField("Error", err, false).errorColor();
+                else c.getSource().getEmbed().title("Highway build resumed").successColor();
+            }))
+            .then(literal("echest").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.highwayBuilder.echestFarming = getToggle(c, "toggle");
+                c.getSource().getEmbed().title("Ender chest farming " + toggleStrCaps(CONFIG.client.extra.highwayBuilder.echestFarming));
+            })))
+            .then(literal("lavarange").then(argument("blocks", integer(0, 4)).executes(c -> {
+                CONFIG.client.extra.highwayBuilder.lavaSourceRange = getInteger(c, "blocks");
+                c.getSource().getEmbed().title("Fill lava sources up to " + CONFIG.client.extra.highwayBuilder.lavaSourceRange + " block(s) past the walls");
+            })))
+            .then(literal("lava").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.highwayBuilder.sealLava = getToggle(c, "toggle");
+                c.getSource().getEmbed().title("Lava sealing " + toggleStrCaps(CONFIG.client.extra.highwayBuilder.sealLava));
+            })))
             .then(literal("pause").executes(c -> {
                 module().pause();
                 c.getSource().getEmbed().title("Highway build paused");
@@ -78,9 +100,17 @@ public class HighwayCommand extends Command {
                 CONFIG.client.extra.highwayBuilder.direction = getString(c, "direction").toLowerCase();
                 c.getSource().getEmbed().title("Highway direction = " + CONFIG.client.extra.highwayBuilder.direction);
             })))
-            .then(literal("width").then(argument("blocks", integer(0, 8)).executes(c -> {
-                CONFIG.client.extra.highwayBuilder.width = getInteger(c, "blocks");
-                c.getSource().getEmbed().title("Highway width = " + CONFIG.client.extra.highwayBuilder.width + " (per side)");
+            .then(literal("width").then(argument("blocks", integer(1, 15)).executes(c -> {
+                CONFIG.client.extra.highwayBuilder.floorWidth = getInteger(c, "blocks");
+                c.getSource().getEmbed().title("Highway floor width = " + CONFIG.client.extra.highwayBuilder.floorWidth);
+            })))
+            .then(literal("rails").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.highwayBuilder.guardrails = getToggle(c, "toggle");
+                c.getSource().getEmbed().title("Highway guardrails " + toggleStrCaps(CONFIG.client.extra.highwayBuilder.guardrails));
+            })))
+            .then(literal("railclear").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.highwayBuilder.clearAboveRails = getToggle(c, "toggle");
+                c.getSource().getEmbed().title("Clear above guardrails " + toggleStrCaps(CONFIG.client.extra.highwayBuilder.clearAboveRails));
             })))
             .then(literal("height").then(argument("blocks", integer(1, 16)).executes(c -> {
                 CONFIG.client.extra.highwayBuilder.clearHeight = getInteger(c, "blocks");
@@ -100,8 +130,8 @@ public class HighwayCommand extends Command {
                 c.getSource().getEmbed().title("Highway floor " + toggleStrCaps(CONFIG.client.extra.highwayBuilder.floor));
             })))
             .then(literal("walls").then(argument("toggle", toggle()).executes(c -> {
-                CONFIG.client.extra.highwayBuilder.walls = getToggle(c, "toggle");
-                c.getSource().getEmbed().title("Highway walls " + toggleStrCaps(CONFIG.client.extra.highwayBuilder.walls));
+                CONFIG.client.extra.highwayBuilder.guardrails = getToggle(c, "toggle");
+                c.getSource().getEmbed().title("Highway guardrails " + toggleStrCaps(CONFIG.client.extra.highwayBuilder.guardrails));
             })))
             .then(literal("restock")
                 .then(literal("chests").then(argument("toggle", toggle()).executes(c -> {
@@ -130,12 +160,13 @@ public class HighwayCommand extends Command {
         embed.title("Highway Builder").primaryColor()
             .addField("Phase", m.phase().name(), true)
             .addField("Direction", cfg.direction, true)
-            .addField("Profile", "width " + cfg.width + " (" + (cfg.width * 2 + 1) + "-wide), clear " + cfg.clearHeight
-                + ", floor " + toggleStr(cfg.floor) + ", walls " + toggleStr(cfg.walls), false)
+            .addField("Profile", cfg.floorWidth + "-wide floor, guardrails " + toggleStr(cfg.guardrails) + ", " + cfg.clearHeight + " high", false)
             .addField("Block", cfg.block, true)
             .addField("Target", cfg.targetDistance == 0 ? "unlimited" : cfg.targetDistance + " blocks", true)
             .addField("Built", Math.round(m.distanceBuilt()) + " blocks (" + m.placedCount() + " placed, "
                 + m.clearedCount() + " cleared, " + m.skippedCount() + " skipped)", false)
+            .addField("Extras", m.sealedCount() + " lava sealed, " + m.farmedCount() + " ender chests mined, echest farming "
+                + toggleStr(cfg.echestFarming), false)
             .addField("Restock", "chests " + toggleStr(cfg.restockFromChests) + ", shulkers " + toggleStr(cfg.restockFromShulkers)
                 + " (r=" + cfg.restockRadius + ")", false);
     }
