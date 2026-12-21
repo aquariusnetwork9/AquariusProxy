@@ -3,6 +3,7 @@ package com.aquarius.network.server.handler.shared.incoming;
 import com.aquarius.network.UserAuthTask;
 import com.aquarius.network.codec.PacketHandler;
 import com.aquarius.network.server.ServerSession;
+import com.aquarius.via.AquariusSessionAuthenticationProvider;
 import org.geysermc.mcprotocollib.protocol.packet.login.serverbound.ServerboundKeyPacket;
 
 import javax.crypto.SecretKey;
@@ -26,9 +27,9 @@ public class KeyHandler implements PacketHandler<ServerboundKeyPacket, ServerSes
             return null;
         }
         SecretKey key = packet.getSecretKey(privateKey);
-        session.enableEncryption(key);
+        var sessionHash = AquariusSessionAuthenticationProvider.enableEncryption(session, key);
         session.setLoginState(ServerSession.LoginState.AUTHENTICATING);
-        EXECUTOR.execute(new UserAuthTask(session, key));
+        EXECUTOR.execute(new UserAuthTask(session, sessionHash));
         return null;
     }
 }

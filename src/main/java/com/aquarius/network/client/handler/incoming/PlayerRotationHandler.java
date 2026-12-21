@@ -2,12 +2,12 @@ package com.aquarius.network.client.handler.incoming;
 
 import com.aquarius.Proxy;
 import com.aquarius.feature.spectator.SpectatorSync;
-import com.aquarius.module.impl.AntiAFK;
 import com.aquarius.network.client.ClientSession;
 import com.aquarius.network.codec.ClientEventLoopPacketHandler;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundPlayerRotationPacket;
 
-import static com.aquarius.Globals.*;
+import static com.aquarius.Globals.BOT;
+import static com.aquarius.Globals.CACHE;
 
 public class PlayerRotationHandler implements ClientEventLoopPacketHandler<ClientboundPlayerRotationPacket, ClientSession> {
     @Override
@@ -18,7 +18,6 @@ public class PlayerRotationHandler implements ClientEventLoopPacketHandler<Clien
             BOT.handlePlayerRotate();
         }
         SpectatorSync.syncPlayerPositionWithSpectators();
-        MODULE.get(AntiAFK.class).handlePlayerPosRotate();
         return true;
     }
 }

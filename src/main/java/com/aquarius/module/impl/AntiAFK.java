@@ -7,9 +7,16 @@ import com.aquarius.event.client.ClientDeathEvent;
 import com.aquarius.feature.player.*;
 import com.aquarius.mc.block.BlockPos;
 import com.aquarius.module.api.Module;
+import com.aquarius.network.client.ClientSession;
+import com.aquarius.network.codec.ClientEventLoopPacketHandler;
+import com.aquarius.network.codec.PacketHandlerCodec;
+import com.aquarius.network.codec.PacketHandlerStateCodec;
 import com.aquarius.util.math.MathHelper;
 import com.aquarius.util.timer.Timer;
 import com.aquarius.util.timer.Timers;
+import org.geysermc.mcprotocollib.protocol.data.ProtocolState;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundPlayerPositionPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.clientbound.entity.player.ClientboundPlayerRotationPacket;
 
 import java.util.Iterator;
 import java.util.List;
@@ -48,6 +55,34 @@ public class AntiAFK extends Module {
             of(ClientBotTick.Stopped.class, this::handleClientBotTickStopped),
             of(ClientDeathEvent.class, this::handleDeathEvent)
         );
+    }
+
+    @Override
+    public PacketHandlerCodec registerClientPacketHandlerCodec() {
+        return PacketHandlerCodec.clientBuilder()
+            .setId("antiafk")
+            .setPriority(-1)
+            .state(ProtocolState.GAME, PacketHandlerStateCodec.clientBuilder()
+                .inbound(ClientboundPlayerPositionPacket.class, new AntiAFKPosHandler())
+                .inbound(ClientboundPlayerRotationPacket.class, new AntiAFKRotHandler())
+                .build())
+            .build();
+    }
+
+    private class AntiAFKPosHandler implements ClientEventLoopPacketHandler<ClientboundPlayerPositionPacket, ClientSession> {
+        @Override
+        public boolean applyAsync(final ClientboundPlayerPositionPacket packet, final ClientSession session) {
+            handlePlayerPosRotate();
+            return true;
+        }
+    }
+
+    private class AntiAFKRotHandler implements ClientEventLoopPacketHandler<ClientboundPlayerRotationPacket, ClientSession> {
+        @Override
+        public boolean applyAsync(final ClientboundPlayerRotationPacket packet, final ClientSession session) {
+            handlePlayerPosRotate();
+            return true;
+        }
     }
 
     @Override
