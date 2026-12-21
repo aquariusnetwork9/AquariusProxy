@@ -2,7 +2,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/MC-1.21.4-brightgreen.svg" alt="Minecraft"/>
-  <img src="https://img.shields.io/badge/version-5.14.1-blue.svg" alt="Version"/>
+  <img src="https://img.shields.io/badge/version-6.0.0-blue.svg" alt="Version"/>
   <img src="https://img.shields.io/badge/release-stable-brightgreen.svg" alt="Stable"/>
   <img src="https://img.shields.io/badge/license-AGPL--3.0-orange.svg" alt="License"/>
   <a href="https://github.com/aquariusnetwork9/AquariusProxy/releases"><img src="https://img.shields.io/github/downloads/aquariusnetwork9/AquariusProxy/total.svg?label=downloads&color=success" alt="Downloads"/></a>
@@ -12,7 +12,7 @@
 
 **AquariusProxy** is a headless Minecraft proxy/bot for [2b2t.org](https://www.2b2t.org/) (works on any server), built as a fork of [ZenithProxy](https://github.com/rfresh2/ZenithProxy) by rfresh2.
 
-It keeps everything ZenithProxy does — an always-online account you can also log into and control in-game, driven remotely from Discord, a terminal, or in-game chat — and adds a fix to the inventory engine plus a set of **native automation modules** baked directly into the proxy (no plugin jars to manage): an AFK quarry miner, a packet sniffer, a stasis-pearl loader and filler, a villager trader, a kit-shulker filler, a one-shot regear, an autopilot elytra flyer, an anvil auto-enchanter, and a **Postgres-backed stash scanner + payment-gated order picker**. AquariusSentry and World Saver ship inside the jar as built-in plugins.
+It keeps everything ZenithProxy does — an always-online account you can also log into and control in-game, driven remotely from Discord, a terminal, or in-game chat — and adds a fix to the inventory engine plus a set of **native automation modules** baked directly into the proxy (no plugin jars to manage): an AFK quarry miner, a packet sniffer, a stasis-pearl loader and filler, a villager trader, a kit-shulker filler, a one-shot regear, an autopilot elytra flyer, an anvil auto-enchanter, an auto-crafter (banners, potions, fireworks included), a schematic builder, a nether highway builder, and a **Postgres-backed stash scanner + payment-gated order picker**. AquariusSentry and World Saver ship inside the jar as built-in plugins.
 
 > 📖 **Setup guides, configuration, and the full command reference live on the [AquariusProxy Wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki).** This README is just an overview of what's here.
 
@@ -22,7 +22,7 @@ It keeps everything ZenithProxy does — an always-online account you can also l
 
 ## Contents
 
-- [What's new in 5.14](#whats-new-in-514)
+- [What's new in 6.0](#whats-new-in-60)
 - [What's different from ZenithProxy](#whats-different-from-zenithproxy)
 - [Quick start](#quick-start)
 - [Built-in modules](#built-in-modules)
@@ -31,12 +31,20 @@ It keeps everything ZenithProxy does — an always-online account you can also l
 
 ---
 
-## What's new in 5.14
+## What's new in 6.0
 
-5.14.1 is a stable release, built by GitHub Actions with a signed [build-provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) and published on the Aquarius Launcher's `java.1.21.4` channel. Full notes and the version history are on the wiki: **[What's New →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Whats-New)**.
+6.0.0 is a stable release, built by GitHub Actions with a signed [build-provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) and published on the Aquarius Launcher's `java.1.21.4` channel. Full notes and the version history are on the wiki: **[What's New →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Whats-New)**.
 
 | Change | Status |
 | --- | --- |
+| **E-bounce works on 2b2t and looks ahead** — changes lanes around blocks in the road, stops and walks through walls and 2-high doorways, follows the road down a step, bounces over slabs and short holes. | ✅ 35-39 b/s with no setbacks on 2b2t |
+| **AutoCrafter** — every 1.21.4 crafting recipe to a target count with exact batch sizing and chest / shulker output, plus banners and shields from saved designs, potions (normal, splash, lingering), firework rockets, map and book copies, dyed leather, pots, trims, stonecutter, smithing, cartography and repair-combining. | ✅ crafting + shulker output confirmed on 2b2t; specials tested on a Grim test server |
+| **Litematica builder rework** — supported placement order, neighbour clicks, restock from shulkers and storage, signs, item frames and water. | ⚠️ Grim test server |
+| **HighwayBuilder rework** — floor width, guardrails, diagonals, lava sealing, ender chest farming. | ⚠️ Grim test server |
+| **Enchanter** — ~43% fewer XP bottles, faster throws, exact anvil cost. | ⚠️ Grim test server |
+| **Multiple Discord manager roles** — `discord role <id>,<id>` / `role add` / `role del`. | ✅ |
+
+--- | --- |
 | **ZenithProxy 3.8.3** — AquariusProxy is now based on ZenithProxy 3.8.3 for Java 1.21.4. | ✅ |
 | **E-bounce reworked for Grim** — a new `jumptoggle` input style deploys the elytra only on a fresh jump press, uses the fastest pitch for each tick of the hop, and re-deploys the same tick the server ends the glide. | ⚠️ ~36 b/s with no Grim flags on a test server; not yet confirmed on 2b2t |
 | **PearlPlus 2.2.1** — Grim-safe trapdoor clicks, chamber-claim release and restock from a container. | ✅ |
@@ -66,6 +74,9 @@ AquariusProxy is ZenithProxy with the following changes:
 | **+ Module** | **Regear** — one-shot resupply: pulls a named kit shulker from an ender chest, empties it, and gears up. |
 | **+ Module** | **ElytraPilot** — autopilot elytra flight (climb/glide travel, 2b2t nether-highway bounce, overworld↔nether trip planner). |
 | **+ Module** | **Enchanter** — auto-builds max-template gear in an anvil station via the **cheapest anvil combine order**. |
+| **+ Module** | **AutoCrafter** — crafts anything to a target count: every crafting recipe, banners, potions, fireworks, trims, stations, shulker packing. |
+| **+ Module** | **Litematica builder** — builds `.litematic` / `.nbt` schematics block for block, restocking itself. |
+| **+ Module** | **HighwayBuilder** — digs nether highways with an obsidian floor, guardrails and lava sealing. |
 | **+ Stash system** | **StashScanner** + **OrderFiller** + native **Order System** — a Postgres/Redis-backed stash census, payment-gated order picker, and Discord order intake/manifest. Reuses the proxy's existing database + Discord layers. See the [Order System wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki/OrderSystem). |
 | **+ Access control (RBAC)** _(beta, new in 5.1.0)_ | Per-user **roles + tokens** that replace the whitelist — gating login, commands, movement, and a localhost HTTP API — with a Discord panel and an in-game mod GUI. Ships **off** (zero behavior change until enabled). See the [Access Control wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Access-Control). |
 | **+ Members channel** | An optional **read-only** Discord channel that mirrors a **coordinate-scrubbed** subset of notifications (online/offline/queue/prio/pearl-pulled/visual-range) for non-admin members. RBAC-gated by an **audience role** — coords + proxy IP stripped below their threshold (visual-range coords have a dedicated off-switch); commands never accepted there. Ships **off**. |
@@ -105,7 +116,7 @@ gh attestation verify AquariusProxy.jar --repo aquariusnetwork9/AquariusProxy
 
 Each module below links to its wiki page for the setup guide and commands.
 
-> **Validation status (5.14.1):** every feature is live-validated on 2b2t **except** the ones marked ⚠️ — **PearlDrop**, the **Enchanter**, ElytraPilot's **multi-leg long-haul** trip planner and the reworked **e-bounce** — which are built and deployed but not yet fully run live.
+> **Validation status (6.0.0):** every feature is live-validated on 2b2t **except** the ones marked ⚠️ — **PearlDrop**, the **Enchanter**, the **Litematica builder**, the **HighwayBuilder** and ElytraPilot's **multi-leg long-haul** trip planner — which are built and tested on a Grim server but not yet fully run live.
 
 ### AquariusMiner — AFK quarry
 
@@ -207,7 +218,7 @@ A Baritone pathfinder addition: the planner treats **bubble columns as a movemen
 
 Autonomous elytra flight: deploys, steers, fires fireworks, simulates its own physics to stay on course, routes through the nether, and lands itself — covering long-haul travel, the 2b2t nether-highway bounce, and a full overworld↔nether trip planner.
 
-- ⚠️ **No-firework highway bounce (e-bounce) — reworked in 5.14.0, not yet confirmed on 2b2t.** Grim now rejects an elytra deploy unless it comes from a fresh jump press and is not repeated on the next tick, which broke the old bounce. The new default `jumptoggle` style holds jump on the road, releases it while gliding and taps it while airborne, flies the fastest pitch for each tick of the hop, and re-deploys the same tick the server ends the glide. Against public Grim on a test server it holds ~36 b/s with no flags or setbacks at 50–108 ms ping. 2b2t runs its own Grim build, so supervise the first runs; `fly bouncestyle legacy` restores the old style. Steering uses Minecraft yaw: `fly heading 0` is south, `90` west, `180` north, `-90` east.
+- **No-firework highway bounce (e-bounce) — confirmed on 2b2t at 35-39 b/s with no setbacks.** Grim rejects an elytra deploy unless it comes from a fresh jump press and is not repeated on the next tick. The default `jumptoggle` style holds jump on the road, releases it while gliding and taps it while airborne, flies the fastest pitch for each tick of the hop, and re-deploys the same tick the server ends the glide. It looks 8-32 blocks ahead: changes lane around blocks in the road, stops and walks through walls and 2-high doorways, follows the road down a step, and bounces over slabs and short holes. Use `fly highway <dir>` on the 2b2t highways for centre-line steering. Steering uses Minecraft yaw: `fly heading 0` is south, `90` west, `180` north, `-90` east.
 - **Baritone-style nether flight** — a per-tick **physics-simulation solver** flies the route the way a human "constantly corrects," and native [nether-pathfinder](https://github.com/babbaj/nether-pathfinder) routing plans a path through *unloaded* chunks in ~1s from seed terrain. `fly trip nether <x> <z>` has flown the full leg and **landed on target at full HP, no totems**; 700-block trips proven, plus lava recovery and totem-pop abort.
 - **Overworld flight from spawn** — `fly trip <x> <z>` gears up from nothing (no-line-of-sight container open + self-kill relocation + contents-match kit), then flies a distance-scaled **climb / free-glide** cruise and lands dead-on. A full naked-spawn → 25k → on-target landing is done.
 - A chunk-loading governor (won't outrun 2b2t's slow streaming), AutoEat fire/heal integration, and a ~40 b/s speed cap throughout.
@@ -220,12 +231,30 @@ Autonomous elytra flight: deploys, steers, fires fireworks, simulates its own ph
 Auto-builds fully-enchanted "max template" gear in an anvil station: pulls un-enchanted gear and pre-made enchanted books from chests and turns them into god gear one piece at a time, in the **cheapest possible anvil order**, funding the XP itself from a chest of bottles.
 
 - **Cheapest anvil order** — an exact search over all binary combine-trees finds the minimum-XP order that keeps every step under the survival "Too Expensive!" cap (a god sword is ~72 levels optimally vs ~171 naively).
-- **XP-bottle charging** — tops up just before each anvil step instead of banking the run up front, using ~2–7× fewer bottles, throwing bottles at its feet and collecting the orbs.
+- **XP-bottle charging** — tops up to the anvil's real cost just before each step, throwing a bottle every other tick and stopping once the orbs in flight cover it.
 - **Gravity-fed anvil pillar** handling: waits for the next anvil to fall + settle when one shatters.
 - Built-in **max templates** for swords, tools, all armor, bow/crossbow/trident/mace/fishing rod/elytra/shield, each with variant picks (damage type, fortune vs silk, protection type, …) — plus shears, flint & steel, brush, and carrot/warped-fungus-on-a-stick, covering **every vanilla enchantable item**. Auto-discovers the station layout within 32 blocks.
 - **Optional curses** — Curse of Vanishing (any item) and Curse of Binding (worn gear) are independent per-family opt-ins, **never on by default**.
 
 📖 [Enchanter wiki →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Enchanter)
+
+### AutoCrafter — craft anything to a target count
+
+Crafts items until there are as many as you asked for, using every 1.21.4 crafting table recipe. It uses the 2x2 grid when it can, crafts the in-between parts itself, pulls ingredients from nearby chests, and sizes each batch so the inventory and output never overflow. Output goes to the inventory, a chest, or empty shulkers it places, fills, breaks and stores. Also: banners and shields from saved designs (loom + duplication), every potion in normal/splash/lingering form at a brewing stand, firework rockets, map and book copies, dyed leather, decorated pots, tipped arrows, stonecutter and smithing recipes (netherite, trims), cartography, and repair-combining of plain gear. First 2b2t run: three shulkers of 27 diamond armor pieces in about 90 seconds.
+
+📖 [AutoCrafter wiki →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/AutoCrafter)
+
+### Litematica builder — schematic building *(⚠️ not yet validated live)*
+
+Builds a `.litematic` or `.nbt` schematic in the exact block states, in an order that keeps every block supported, with real neighbour clicks. Restocks from shulkers and storage chests, breaks wrong blocks instead of building around them, climbs with a scaffold block it removes at the end, and handles signs, item frames and water.
+
+📖 [Litematica wiki →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Litematica)
+
+### HighwayBuilder — nether highway digger *(⚠️ not yet validated live)*
+
+Tunnels and paves obsidian highways in all 8 directions with adjustable width and guardrails, seals lava the dig exposes (and sources just past the walls), and farms ender chests for obsidian when it runs low.
+
+📖 [HighwayBuilder wiki →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/HighwayBuilder)
 
 ### Stash system — scanner + order picker
 

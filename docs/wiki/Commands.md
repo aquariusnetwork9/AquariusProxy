@@ -508,7 +508,11 @@ The relay is configured using the `chatRelay` command
 
   ```discord token <token>```
 
-  ```discord role <role ID>```
+  ```discord role <role ID>[,<role ID>...]```
+
+  ```discord role add <role ID>```
+
+  ```discord role del <role ID>```
 
   ```discord relayChannel <channelId>```
 
@@ -1873,6 +1877,135 @@ max template to each item using the cheapest anvil combine order. Alias: .enc
   ```enchanter panel  (post an interactive enchanter panel to Discord: toggles + scan/XP modals + run)```
 
 
+### autocraft
+
+Crafts items up to a target count using every 1.21.4 crafting recipe. Uses the inventory 2x2 grid when it can,
+
+a crafting table otherwise (finds one nearby, or places a carried one). Crafts missing intermediates
+
+(logs -> planks -> sticks), pulls ingredients from nearby chests, and sizes every batch so nothing overflows.
+
+Output to the inventory, a chest, or shulker boxes placed, filled and stored in that chest.
+
+**Aliases:** `autocrafter` / `craft`
+
+**Usage**
+
+  ```autocraft on/off```
+
+  ```autocraft add <item> <count>  (craft until there are <count>)```
+
+  ```autocraft add banner <design> <count>  /  add shield <design> <count>  (designs: .banner)```
+
+  ```autocraft del banner <design>  /  del shield <design>  /  del <exact key from list>```
+
+  ```autocraft add firework <design> <count>  (designs: .firework)```
+
+  ```autocraft add map <count>  /  add book <count>  /  add tipped <count>  (copies the carried filled map / written book / lingering potion)```
+
+  ```autocraft add dyed <leather_item> <dye+dye+...> <count>```
+
+  ```autocraft add pot <back> <left> <right> <front> <count>  (brick or sherd names)```
+
+  ```autocraft add trim <armor> <pattern> <material> <count>  (smithing table)```
+
+  ```autocraft add mapzoom  /  add maplock  (one-shot, cartography table, carried map)```
+
+  ```autocraft add potion <effect> [splash|lingering] <count>  (brewing stand; e.g. add potion strong_harming splash 6)```
+
+  ```autocraft potions  (brewable effects and their ingredients)```
+
+  ```autocraft add repair <item|all>  (one-shot: combine damaged unenchanted copies in the grid)```
+
+  ```autocraft stations on/off  (use stonecutter + smithing recipes, e.g. netherite gear, stone slabs)```
+
+  ```autocraft del <item>```
+
+  ```autocraft clear```
+
+  ```autocraft list```
+
+  ```autocraft keep <item> <count>  (never use an ingredient below this; 0 removes)```
+
+  ```autocraft output <inventory|chest|shulker>```
+
+  ```autocraft outputpos <x> <y> <z>```
+
+  ```autocraft outputpos here  (the chest nearest the bot)```
+
+  ```autocraft sources on/off  (pull ingredients from containers in range)```
+
+  ```autocraft radius <n>```
+
+  ```autocraft reserve <slots>  (inventory slots kept free)```
+
+  ```autocraft recursive on/off  (craft missing intermediates)```
+
+  ```autocraft flight <1-3>  (firework rocket duration)```
+
+  ```autocraft table on/off  (place a carried crafting table if none is nearby)```
+
+  ```autocraft pace <click> <settle> <action>```
+
+  ```autocraft recheck <seconds>  (0 = stop when targets are met)```
+
+  ```autocraft recipes <item>```
+
+  ```autocraft plan <item> <count>  (dry run from the inventory)```
+
+  ```autocraft status```
+
+
+### banner
+
+Saved banner designs for the AutoCrafter. A design is <base>|<color>:<pattern>,... (up to 6 layers),
+
+e.g. white|red:stripe_bottom,blue:cross. Heraldic names work too (chief, saltire, bordure...), and so
+
+does a /give command with banner_patterns. Craft them with .autocraft add banner:<name> <count> or
+
+shield:<name> <count>.
+
+**Aliases:** `banners`
+
+**Usage**
+
+  ```banner save <name> <design or /give string>```
+
+  ```banner copy <name>  (from the banner or shield the bot holds/carries)```
+
+  ```banner list```
+
+  ```banner show <name>```
+
+  ```banner del <name>```
+
+  ```banner patterns```
+
+
+### firework
+
+Saved firework rocket designs for the AutoCrafter: <flight>|<star>;<star>... where a star is
+
+<shape>:<color+color>[:fade=<color+color>][:trail][:twinkle]. Shapes: small_ball, large_ball, star,
+
+creeper, burst. Example: 2|large_ball:red+blue:fade=white:trail;small_ball:green
+
+Craft with .autocraft add firework <name> <count>.
+
+**Aliases:** `fireworks`
+
+**Usage**
+
+  ```firework save <name> <design>```
+
+  ```firework list```
+
+  ```firework show <name>```
+
+  ```firework del <name>```
+
+
 ### autoArmor
 
 Automatically equips the best armor in your inventory
@@ -2995,11 +3128,13 @@ for the mod to render, and routes allow-listed commands the mod sends back.
 
 ### litematica
 
-Auto-build a structure from a Litematica .litematic (or vanilla .nbt) schematic: paths with Baritone,
+Auto-build a structure from a Litematica .litematic (or vanilla .nbt) schematic, layer by layer from one
 
-places blocks, and restocks materials from nearby chests / placed shulker boxes. v1 builds full
+corner, in the exact block states (stairs, slabs, logs, doors, ...). Blocks are airplaced; out-of-reach
 
-solid blocks only (orientation / block-states are not reproduced).
+parts are reached by walking on the build and pillaring / bridging with the scaffold block, which is
+
+removed at the end. Out of a material with no stock: pauses and alerts (or keeps going, see `missing`).
 
 **Aliases:** `lite` / `schematic`
 
@@ -3019,6 +3154,16 @@ solid blocks only (orientation / block-states are not reproduced).
 
   ```litematica pause                   (soft-pause; resume with start)```
 
+  ```litematica skip <n>                (paused for materials: skip the next n missing blocks and keep going)```
+
+  ```litematica skip all                (skip every missing block and keep going)```
+
+  ```litematica missing <pause/continue> (what to do when a material runs out)```
+
+  ```litematica scaffold <item>         (block used to climb; removed at the end)```
+
+  ```litematica reach <blocks>          (max place distance, default 4.5)```
+
   ```litematica stop                    (stop and disarm)```
 
   ```litematica status                  (schematic, progress, missing materials)```
@@ -3034,11 +3179,11 @@ solid blocks only (orientation / block-states are not reproduced).
 
 ### highway
 
-Auto-build a nether highway (Meteor-style): clears the head/flight room and lays an obsidian road in
+Nether highway builder: digs a tunnel and paves an obsidian floor with guardrails along any of the 8 directions, starting one block
 
-one of the 8 directions (n/s/e/w/ne/nw/se/sw) from the bot's position, restocking the block from nearby
+ahead of the bot. Seals lava it uncovers, mines ender chests for obsidian when low, unpacks carried
 
-chests / placed shulker boxes. Baritone handles the movement. Position the bot on the highway line first.
+shulkers and pulls shulkers from its ender chest. Stand on the highway line facing the build direction.
 
 **Aliases:** `hwy` / `highwaybuilder`
 
@@ -3048,7 +3193,15 @@ chests / placed shulker boxes. Baritone handles the movement. Position the bot o
 
   ```highway start [direction]       (begin from here; uses the set direction if omitted)```
 
-  ```highway pause                   (soft-pause; resume with start)```
+  ```highway pause                   (soft-pause)```
+
+  ```highway resume```
+
+  ```highway echest <on/off>         (mine ender chests for obsidian when low)```
+
+  ```highway lava <on/off>           (seal lava the dig exposes)```
+
+  ```highway lavarange <0-4>         (also fill lava sources this far past the walls, default 2)```
 
   ```highway stop                    (stop and disarm)```
 
@@ -3056,7 +3209,11 @@ chests / placed shulker boxes. Baritone handles the movement. Position the bot o
 
   ```highway dir <n/s/e/w/ne/nw/se/sw>```
 
-  ```highway width <blocks>          (to each side of centre; 2 => 5-wide)```
+  ```highway width <blocks>          (floor width, default 5)```
+
+  ```highway rails <on/off>          (obsidian guardrails one block up on both sides, default on)```
+
+  ```highway railclear <on/off>      (also dig out the space above the guardrails)```
 
   ```highway height <blocks>         (air clearance above the road)```
 
@@ -3065,8 +3222,6 @@ chests / placed shulker boxes. Baritone handles the movement. Position the bot o
   ```highway block <item>            (building block, default obsidian)```
 
   ```highway floor <on/off>```
-
-  ```highway walls <on/off>          (1-high edge railings)```
 
   ```highway restock chests <on/off>```
 

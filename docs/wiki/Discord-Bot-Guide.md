@@ -53,6 +53,8 @@ In the discord server settings:
 
 2: Assign the role to yourself and any other users who should be able to manage the bot.
 
+You can use more than one manager role (for example "Owner" and "Staff"): give the bot every role ID separated by commas, or add them later with `discord role add <role ID>` from the bot's terminal. Anyone with any of the roles can manage the bot.
+
 3: Create a channel to manage the bot in:
 
 ![](./_assets/img/discord-setup/DiscordSetup6.png)
