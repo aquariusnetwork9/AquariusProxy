@@ -43,7 +43,9 @@ public class KitMakerCommand extends Command {
                 "pauseplayer on/off",
                 "autodc on/off  (disconnect when done)",
                 "status  (print the discovered layout)",
-                "panel  (post an interactive kit-maker panel to Discord: match dropdown + toggles + template/scan modals + run)"
+                "panel  (post an interactive kit-maker panel to Discord: match dropdown + toggles + template/scan modals + run)",
+                "bundle <slot> add <item> <count>  (active kit: put items in the bundle at that shulker slot)",
+                "bundle <slot> clear  /  bundle <slot> list"
             )
             .build();
     }
@@ -56,6 +58,28 @@ public class KitMakerCommand extends Command {
                 MODULE.get(KitMaker.class).syncEnabledFromConfig();
                 c.getSource().getEmbed().title("Kit Maker " + toggleStrCaps(CONFIG.client.extra.kitMaker.enabled));
             }))
+            .then(literal("bundle").then(argument("slot", integer(0, 26))
+                .then(literal("add").then(argument("item", com.mojang.brigadier.arguments.StringArgumentType.word()).then(argument("count", integer(1, 64)).executes(c -> {
+                    var ts = activeSlot(c, getInteger(c, "slot"));
+                    if (ts == null) return;
+                    String it = com.mojang.brigadier.arguments.StringArgumentType.getString(c, "item").toLowerCase().replace("minecraft:", "");
+                    if (com.aquarius.mc.item.ItemRegistry.REGISTRY.get(it) == null) { c.getSource().getEmbed().title("Unknown item: " + it).errorColor(); return; }
+                    var b = new com.aquarius.util.config.Config.Client.Extra.KitMaker.TemplateSlot();
+                    b.item = it; b.count = getInteger(c, "count");
+                    ts.bundle.add(b);
+                    c.getSource().getEmbed().title("Slot " + getInteger(c, "slot") + " bundle: " + bundleText(ts));
+                }))))
+                .then(literal("clear").executes(c -> {
+                    var ts = activeSlot(c, getInteger(c, "slot"));
+                    if (ts == null) return;
+                    ts.bundle.clear();
+                    c.getSource().getEmbed().title("Slot " + getInteger(c, "slot") + " bundle emptied");
+                }))
+                .then(literal("list").executes(c -> {
+                    var ts = activeSlot(c, getInteger(c, "slot"));
+                    if (ts == null) return;
+                    c.getSource().getEmbed().title("Slot " + getInteger(c, "slot") + " bundle").description(bundleText(ts));
+                }))))
             .then(literal("template")
                 .then(literal("auto").executes(c -> {
                     CONFIG.client.extra.kitMaker.templateChestX = 0;
@@ -144,6 +168,27 @@ public class KitMakerCommand extends Command {
             .description(mode.equals("bundle")
                 ? "The bot fills an empty bundle in-inventory (no place/break). Keep the kit within one bundle's capacity (≤100%)."
                 : "The bot places, fills and breaks a shulker box.");
+    }
+
+    private static com.aquarius.util.config.Config.Client.Extra.KitMaker.TemplateSlot activeSlot(com.mojang.brigadier.context.CommandContext<CommandContext> c, int slot) {
+        var cfg = CONFIG.client.extra.kitMaker;
+        String ak = cfg.activeKit == null ? "" : cfg.activeKit.trim();
+        var kd = ak.isEmpty() ? null : cfg.kits.get(ak);
+        if (kd == null) { c.getSource().getEmbed().title("Select a saved kit first").description("Bundle contents are stored on a named kit (build one in the dashboard).").errorColor(); return null; }
+        var ts = kd.slots.get(String.valueOf(slot));
+        if (ts == null || ts.item == null || !(ts.item.replace("minecraft:", "").equals("bundle") || ts.item.endsWith("_bundle"))) {
+            c.getSource().getEmbed().title("Slot " + slot + " of kit '" + ak + "' isn't a bundle").description("Put a bundle in that slot in the kit first.").errorColor();
+            return null;
+        }
+        if (ts.bundle == null) ts.bundle = new java.util.ArrayList<>();
+        return ts;
+    }
+
+    private static String bundleText(com.aquarius.util.config.Config.Client.Extra.KitMaker.TemplateSlot ts) {
+        if (ts.bundle.isEmpty()) return "(empty)";
+        StringBuilder sb = new StringBuilder();
+        for (var b : ts.bundle) sb.append(b.count).append("x ").append(b.item).append('\n');
+        return sb.toString();
     }
 
     /** The container the active kit packages into: "bundle" for a bundle kit, else "shulker". */

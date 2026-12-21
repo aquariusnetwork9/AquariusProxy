@@ -61,7 +61,12 @@ public class KitMaker extends AbstractFieldModule {
      * effective match mode, the required enchant registry ids (for {@link SlotMatch#ByEnchants}), and — for the
      * legacy physical path — a {@code sample} stack whose full components drive Smart/Exact/Auto matching.
      */
-    private record KitSlot(int index, int itemId, int count, SlotMatch match, List<Integer> reqEnch, @Nullable ItemStack sample) {}
+    private record KitSlot(int index, int itemId, int count, SlotMatch match, List<Integer> reqEnch, @Nullable ItemStack sample, List<KitSlot> contents, boolean emptyBundle) {
+        KitSlot(int index, int itemId, int count, SlotMatch match, List<Integer> reqEnch, @Nullable ItemStack sample) {
+            this(index, itemId, count, match, reqEnch, sample, List.of(), false);
+        }
+        boolean bundleSlot() { return !contents.isEmpty(); }
+    }
     /** An aggregated material need: a representative slot (carries the matcher) and the total count the kit requires. */
     private record Need(KitSlot slot, int count) {}
 
@@ -96,6 +101,9 @@ public class KitMaker extends AbstractFieldModule {
     private int bBundleSlot = -1;                                 // inventory slot (9-44) holding the empty bundle
     private final List<Integer> bStaged = new ArrayList<>();      // scratch slots each holding one need's exact-count stack
     private int bStageSlot = -1;                                  // scratch slot currently being built to an exact count
+    private @Nullable KitSlot prepSlot;                           // shulker kit: the bundle slot being filled in-inventory
+    private int prepBefore, vacuumExpect;
+    private final java.util.Set<Integer> skippedPrep = new java.util.HashSet<>();
 
     // status (surfaced to the ABM control plane via statusJson())
     private String lastError = "";
@@ -244,6 +252,8 @@ public class KitMaker extends AbstractFieldModule {
         if (slotMap != null) {
             buildTemplateFromSlots(slotMap);
             if (template.isEmpty()) { abort("the selected kit has no valid items - build one in the dashboard"); return; }
+            String heavy = overweightBundleSlot();
+            if (heavy != null) { abort(heavy); return; }
             if (bundleMode) {
                 double w = bundleWeight();
                 if (w > 1.0 + 1e-6) { abort("this bundle kit needs " + (int) Math.round(w * 100) + "% of a bundle - trim items so it fits one bundle (100%)"); return; }
@@ -293,6 +303,8 @@ public class KitMaker extends AbstractFieldModule {
                 }
                 closeContainer();
                 if (template.isEmpty()) { abort("the template is empty"); return; }
+                String heavyP = overweightBundleSlot();
+                if (heavyP != null) { abort(heavyP); return; }
                 captureCurrentTemplateToConfig();   // surface the auto-detected kit so the dashboard can import + edit it
                 info("Kit Maker: template = {} filled slots (from {}).", template.size(),
                     placedShulkerTemplate ? "placed shulker" : "chest example");
@@ -344,7 +356,23 @@ public class KitMaker extends AbstractFieldModule {
                     else warn("Kit Maker: unknown enchant '{}' in slot {} - ignored.", en, idx);
                 }
             }
-            template.add(new KitSlot(idx, d.id(), count, match, reqEnch, null));
+            List<KitSlot> contents = new ArrayList<>();
+            if (ts.bundle != null && !ts.bundle.isEmpty() && d.itemTags().contains(com.aquarius.mc.item.ItemTags.BUNDLES)) {
+                for (var bs : ts.bundle) {
+                    if (bs == null || bs.item == null || bs.item.isBlank()) continue;
+                    ItemData bd = ItemRegistry.REGISTRY.get(stripNs(bs.item));
+                    if (bd == null) { warn("Kit Maker: unknown item '{}' in the bundle in slot {} - skipped.", bs.item, idx); continue; }
+                    SlotMatch bm = bs.match == null ? SlotMatch.Auto : bs.match;
+                    List<Integer> be = new ArrayList<>();
+                    if (bm == SlotMatch.ByEnchants && bs.enchants != null) for (String en : bs.enchants) {
+                        var ed = en == null ? null : EnchantmentRegistry.REGISTRY.get(stripNs(en));
+                        if (ed != null) be.add(ed.id());
+                    }
+                    contents.add(new KitSlot(-1, bd.id(), Math.max(1, bs.count), bm, be, null));
+                }
+                count = 1;
+            }
+            template.add(new KitSlot(idx, d.id(), count, match, reqEnch, null, List.copyOf(contents), false));
         }
         template.sort(Comparator.comparingInt(KitSlot::index));
     }
@@ -363,6 +391,15 @@ public class KitMaker extends AbstractFieldModule {
             List<String> ench = ks.sample() != null ? detectEnchants(ks.sample()) : List.of();
             if (!ench.isEmpty()) { ts.match = SlotMatch.ByEnchants; ts.enchants = new ArrayList<>(ench); }
             else { ts.match = SlotMatch.Auto; ts.enchants = new ArrayList<>(); }
+            for (KitSlot in : ks.contents()) {
+                ItemData id = ItemRegistry.REGISTRY.get(in.itemId());
+                if (id == null) continue;
+                TemplateSlot b = new TemplateSlot();
+                b.item = id.name(); b.count = in.count();
+                List<String> be = in.sample() != null ? detectEnchants(in.sample()) : List.of();
+                if (!be.isEmpty()) { b.match = SlotMatch.ByEnchants; b.enchants = new ArrayList<>(be); }
+                ts.bundle.add(b);
+            }
             cap.put(String.valueOf(ks.index()), ts);
         }
         cfg.captured = cap;
@@ -426,6 +463,11 @@ public class KitMaker extends AbstractFieldModule {
 
     /** A physical-path slot: matches by the global mode against the real captured sample (Auto + sample). */
     private KitSlot slotFromSample(int index, ItemStack s) {
+        if (isFilledBundle(s)) {
+            List<KitSlot> contents = new ArrayList<>();
+            for (ItemStack in : bundleContents(s)) if (isRealItem(in)) contents.add(new KitSlot(-1, in.getId(), in.getAmount(), SlotMatch.Auto, List.of(), in));
+            if (!contents.isEmpty()) return new KitSlot(index, s.getId(), 1, SlotMatch.Auto, List.of(), null, List.copyOf(contents), false);
+        }
         return new KitSlot(index, s.getId(), s.getAmount(), SlotMatch.Auto, List.of(), s);
     }
 
@@ -664,8 +706,31 @@ public class KitMaker extends AbstractFieldModule {
     /** After gathering, hand off to the mode's fill phase: FILL_BUNDLE (in-inventory) or PLACE_SHULKER (place+fill+break). */
     private void proceedToFill() {
         if (openContainerId() != 0) closeContainer();
-        if (bundleMode) go(State.FILL_BUNDLE);
-        else goPlaceShulker();
+        skippedPrep.clear();
+        if (bundleMode) { prepSlot = null; go(State.FILL_BUNDLE); }
+        else prepNextBundle();
+    }
+
+    /** Shulker kits with bundle slots: fill each needed bundle in the inventory first, then place + fill the shulker. */
+    private void prepNextBundle() {
+        List<KitSlot> done = new ArrayList<>();
+        for (KitSlot ks : template) {
+            if (!ks.bundleSlot()) continue;
+            boolean seen = false;
+            for (KitSlot d : done) if (sameNeed(d, ks)) { seen = true; break; }
+            if (seen) continue;
+            done.add(ks);
+            int required = 0;
+            for (KitSlot o : template) if (o.bundleSlot() && sameNeed(o, ks)) required++;
+            if (countInInv(st -> matchesSlot(st, ks)) < required) {
+                if (skippedPrep.contains(ks.index())) continue;
+                prepSlot = ks;
+                go(State.FILL_BUNDLE);
+                return;
+            }
+        }
+        prepSlot = null;
+        goPlaceShulker();
     }
 
     private void tickPlaceShulker() {
@@ -780,15 +845,23 @@ public class KitMaker extends AbstractFieldModule {
                 if (openContainerId() != 0) { closeContainer(); timer = cfg.settleTicks; return; }
                 if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
                 if (!cursorEmpty()) { stashCursorInv(c); timer = cfg.fillDelayTicks; return; }
-                bBundleSlot = findInInv(this::isEmptyBundle);
-                if (bBundleSlot == -1) { go(State.ENSURE_UNIT); return; }
-                bNeeds = aggregateNeeds();
+                bBundleSlot = findInInv(this::isPrepBundle);
+                if (bBundleSlot == -1) {
+                    if (prepSlot != null) {
+                        if (!CONFIG.client.extra.kitMaker.allowPartial) { doneReason = "no empty " + itemNameOf(prepSlot) + " for the bundle in slot " + prepSlot.index(); go(State.DONE); return; }
+                        skippedPrep.add(prepSlot.index()); prepNextBundle(); return;
+                    }
+                    go(State.ENSURE_UNIT); return;
+                }
+                bNeeds = prepSlot != null ? aggregate(prepSlot.contents()) : aggregateNeeds();
+                if (prepSlot != null) { KitSlot ps = prepSlot; prepBefore = countInInv(st -> matchesSlot(st, ps)); }
                 bNeedIdx = 0; bStaged.clear(); bStageSlot = -1;
                 step = 1;
             }
             case 1 -> {                                // STAGE: build one exact-count scratch stack per need
                 if (bNeeds == null) { step = 0; return; }
                 if (bNeedIdx >= bNeeds.size()) {
+                    if (!cursorEmpty()) { stashCursorInv(c); timer = cfg.fillDelayTicks; return; }
                     if (bStaged.isEmpty()) { doneReason = "no items available to fill the bundle"; go(State.DONE); return; }
                     bNeedIdx = 0; step = 3; return;    // -> pick up the bundle
                 }
@@ -797,9 +870,9 @@ public class KitMaker extends AbstractFieldModule {
             case 3 -> {                                // acquire the empty bundle onto the cursor
                 if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
                 ItemStack cur = mouseStack();
-                if (cur != Container.EMPTY_STACK && isBundle(cur)) { bNeedIdx = 0; step = 4; return; }
+                if (cur != Container.EMPTY_STACK && isBundle(cur)) { bNeedIdx = 0; vacuumExpect = 0; attempts = 0; step = 4; return; }
                 if (cur != Container.EMPTY_STACK) { stashCursorInv(c); timer = cfg.fillDelayTicks; return; }
-                bBundleSlot = findInInv(this::isEmptyBundle);   // slot may have shuffled during staging
+                bBundleSlot = findInInv(this::isPrepBundle);   // slot may have shuffled during staging
                 if (bBundleSlot == -1) { doneReason = "lost the empty bundle before filling"; go(State.DONE); return; }
                 leftClick(c, bBundleSlot); timer = cfg.fillDelayTicks;
             }
@@ -807,9 +880,19 @@ public class KitMaker extends AbstractFieldModule {
                 if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
                 ItemStack cur = mouseStack();
                 if (cur == Container.EMPTY_STACK || !isBundle(cur)) { step = 3; return; }   // lost the bundle -> re-grab
-                if (bNeedIdx >= bStaged.size()) { step = 5; attempts = 0; return; }
+                if (bNeedIdx >= bStaged.size()) {
+                    int in2 = 0;
+                    for (ItemStack st : bundleContents(cur)) if (isRealItem(st)) in2 += st.getAmount();
+                    if (in2 < vacuumExpect && ++attempts < 20) { timer = 1; return; }
+                    step = 5; attempts = 0; return;
+                }
+                int inside = 0;
+                for (ItemStack st : bundleContents(cur)) if (isRealItem(st)) inside += st.getAmount();
+                if (inside < vacuumExpect && ++attempts < 20) { timer = 1; return; }
                 int slot = bStaged.get(bNeedIdx);
                 if (c.getItemStack(slot) == Container.EMPTY_STACK) { bNeedIdx++; return; }   // already consumed
+                vacuumExpect = inside + c.getItemStack(slot).getAmount();
+                attempts = 0;
                 leftClick(c, slot); bNeedIdx++; timer = cfg.fillDelayTicks;
             }
             default -> {                               // FINISH: set the filled bundle down, then deposit it
@@ -821,6 +904,12 @@ public class KitMaker extends AbstractFieldModule {
                     leftClick(c, dst); timer = cfg.settleTicks; attempts = 0; return;
                 }
                 // cursor free: wait for the server to confirm the filled bundle landed, then deposit
+                if (prepSlot != null) {
+                    KitSlot ps = prepSlot;
+                    if (countInInv(st -> matchesSlot(st, ps)) > prepBefore) { prepNextBundle(); return; }
+                    if (++attempts >= 12) { abort("the bundle for slot " + ps.index() + " didn't come out with the right contents"); return; }
+                    timer = cfg.fillDelayTicks; return;
+                }
                 if (countInInv(this::isFilledBundle) > 0 || ++attempts >= 12) { go(State.DEPOSIT); }
                 else timer = cfg.fillDelayTicks;
             }
@@ -837,6 +926,7 @@ public class KitMaker extends AbstractFieldModule {
         int want = need.count();
 
         if (bStageSlot == -1) {
+            if (!cursorEmpty()) { stashCursorInv(c); timer = cfg.fillDelayTicks; return; }
             // fast path: a slot already holds EXACTLY the wanted count of the matching item — vacuum it as-is
             int exact = findInvSlot(i -> i != bBundleSlot && !bStaged.contains(i)
                 && matchesSlot(c.getItemStack(i), ks) && c.getItemStack(i).getAmount() == want);
@@ -882,6 +972,10 @@ public class KitMaker extends AbstractFieldModule {
     }
 
     // ---------------------------------------------------------------- unit (shulker / bundle) helpers
+
+    private boolean isPrepBundle(@Nullable ItemStack s) {
+        return isEmptyBundle(s) && (prepSlot == null || s.getId() == prepSlot.itemId());
+    }
 
     private boolean isEmptyUnit(@Nullable ItemStack s) { return bundleMode ? isEmptyBundle(s) : isEmptyShulker(s); }
     private boolean isFilledUnit(@Nullable ItemStack s) { return bundleMode ? isFilledBundle(s) : isFilledShulker(s); }
@@ -960,8 +1054,18 @@ public class KitMaker extends AbstractFieldModule {
     // ---------------------------------------------------------------- needs / matching
 
     private List<Need> aggregateNeeds() {
-        List<Need> needs = new ArrayList<>();
+        List<KitSlot> flat = new ArrayList<>();
         for (KitSlot ks : template) {
+            if (!ks.bundleSlot()) { flat.add(ks); continue; }
+            flat.add(new KitSlot(-2, ks.itemId(), 1, SlotMatch.ByType, List.of(), null, List.of(), true));
+            flat.addAll(ks.contents());
+        }
+        return aggregate(flat);
+    }
+
+    private List<Need> aggregate(List<KitSlot> slots) {
+        List<Need> needs = new ArrayList<>();
+        for (KitSlot ks : slots) {
             int found = -1;
             for (int i = 0; i < needs.size(); i++) if (sameNeed(needs.get(i).slot(), ks)) { found = i; break; }
             if (found == -1) needs.add(new Need(ks, ks.count()));
@@ -973,6 +1077,8 @@ public class KitMaker extends AbstractFieldModule {
     /** Two slots aggregate into one need iff a candidate that matches one matches the other identically. */
     private boolean sameNeed(KitSlot a, KitSlot b) {
         if (a.itemId() != b.itemId()) return false;
+        if (a.emptyBundle() != b.emptyBundle() || a.bundleSlot() != b.bundleSlot()) return false;
+        if (a.bundleSlot()) return sameContents(a, b);
         if (a.match() != b.match()) return false;
         if (a.match() == SlotMatch.ByEnchants) return new HashSet<>(a.reqEnch()).equals(new HashSet<>(b.reqEnch()));
         if (a.sample() != null && b.sample() != null) return matchesGlobal(a.sample(), b.sample());
@@ -1058,6 +1164,8 @@ public class KitMaker extends AbstractFieldModule {
     private boolean matchesSlot(@Nullable ItemStack cand, KitSlot slot) {
         if (cand == Container.EMPTY_STACK || cand == null) return false;
         if (cand.getId() != slot.itemId()) return false;
+        if (slot.emptyBundle()) return isEmptyBundle(cand);
+        if (slot.bundleSlot()) return bundleHolds(cand, slot);
         SlotMatch eff = slot.match() == null ? SlotMatch.Auto : slot.match();
         return switch (eff) {
             case ByType -> true;
@@ -1103,6 +1211,47 @@ public class KitMaker extends AbstractFieldModule {
         Map<Integer, Integer> ma = ea == null ? Map.of() : ea.getEnchantments();
         Map<Integer, Integer> mb = eb == null ? Map.of() : eb.getEnchantments();
         return CONFIG.client.extra.kitMaker.ignoreEnchantLevels ? ma.keySet().equals(mb.keySet()) : ma.equals(mb);
+    }
+
+    private boolean sameContents(KitSlot a, KitSlot b) {
+        List<Need> na = aggregate(a.contents()), nb = aggregate(b.contents());
+        if (na.size() != nb.size()) return false;
+        outer:
+        for (Need x : na) {
+            for (Need y : nb) if (sameNeed(x.slot(), y.slot()) && x.count() == y.count()) continue outer;
+            return false;
+        }
+        return true;
+    }
+
+    /** A filled bundle holding exactly the slot's contents (each content need matched by count, nothing extra). */
+    private boolean bundleHolds(ItemStack cand, KitSlot slot) {
+        List<ItemStack> in = new ArrayList<>();
+        for (ItemStack st : bundleContents(cand)) if (isRealItem(st)) in.add(st);
+        int total = 0;
+        for (ItemStack st : in) total += st.getAmount();
+        int want = 0;
+        for (Need n : aggregate(slot.contents())) {
+            int have = 0;
+            for (ItemStack st : in) if (matchesSlot(st, n.slot())) have += st.getAmount();
+            if (have != n.count()) return false;
+            want += n.count();
+        }
+        return total == want;
+    }
+
+    /** Null if every bundle slot's contents fit one bundle, else the reason to abort. */
+    private @Nullable String overweightBundleSlot() {
+        for (KitSlot ks : template) {
+            if (!ks.bundleSlot()) continue;
+            double w = 0;
+            for (Need n : aggregate(ks.contents())) {
+                ItemData d = ItemRegistry.REGISTRY.get(n.slot().itemId());
+                w += (double) n.count() / (d == null ? 64 : Math.max(1, d.stackSize()));
+            }
+            if (w > 1.0 + 1e-6) return "the bundle in slot " + ks.index() + " needs " + (int) Math.round(w * 100) + "% of a bundle - trim it to fit one bundle (100%)";
+        }
+        return null;
     }
 
     private String itemNameOf(KitSlot slot) {

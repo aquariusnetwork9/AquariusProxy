@@ -2421,6 +2421,8 @@ public final class Config {
                      * Touch pickaxe and a Fortune pickaxe as separate, independently-enforced needs.
                      */
                     public List<String> enchants = new ArrayList<>();
+                    /** For a bundle item: what goes inside it (item + count each). The bot fills the bundle before placing it in the kit. */
+                    public List<TemplateSlot> bundle = new ArrayList<>();
                 }
 
                 /**
