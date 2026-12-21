@@ -171,7 +171,7 @@ public class DiscordNotificationsCommand extends Command {
         builder
             .primaryColor()
             .addField("Notification Role", CONFIG.discord.notificationMentionRoleId.isEmpty()
-                ? getRoleMention(CONFIG.discord.accountOwnerRoleId) + " (Manager)"
+                ? com.aquarius.discord.DiscordBot.mentionAccountOwner() + " (Manager)"
                 : getRoleMention(CONFIG.discord.notificationMentionRoleId))
             .addField("Connect Mention", toggleStr(CONFIG.discord.mentionRoleOnConnect))
             .addField("Online Mention", toggleStr(CONFIG.discord.mentionRoleOnPlayerOnline))

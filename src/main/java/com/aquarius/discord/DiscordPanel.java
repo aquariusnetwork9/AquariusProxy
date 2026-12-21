@@ -66,7 +66,7 @@ public abstract class DiscordPanel {
 
     protected static boolean owner(@Nullable Member m) {
         return m != null && m.getRoles().stream().map(ISnowflake::getId)
-            .anyMatch(r -> r.equals(CONFIG.discord.accountOwnerRoleId));
+            .anyMatch(DiscordBot::isManagerRole);
     }
 
     /** The three persistent listeners that route matching interactions into this panel's handlers. */

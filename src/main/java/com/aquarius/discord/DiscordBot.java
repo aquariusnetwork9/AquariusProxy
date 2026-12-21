@@ -144,11 +144,13 @@ public class DiscordBot {
             if (CONFIG.discord.chatRelay.channelId.isEmpty()) throw new RuntimeException("Discord chat relay is enabled and channel id is not set");
             if (CONFIG.discord.channelId.equals(CONFIG.discord.chatRelay.channelId)) throw new RuntimeException("Discord channel id and chat relay channel id cannot be the same");
         }
-        if (CONFIG.discord.accountOwnerRoleId.isEmpty()) throw new RuntimeException("Discord account owner role id is not set");
-        try {
-            Long.parseUnsignedLong(CONFIG.discord.accountOwnerRoleId);
-        } catch (final Exception e) {
-            throw new RuntimeException("Invalid account owner role ID set: " + CONFIG.discord.accountOwnerRoleId);
+        if (managerRoleIds().isEmpty()) throw new RuntimeException("Discord account owner role id is not set");
+        for (String id : managerRoleIds()) {
+            try {
+                Long.parseUnsignedLong(id);
+            } catch (final Exception e) {
+                throw new RuntimeException("Invalid account owner role ID set: " + id);
+            }
         }
 
         JDABuilder builder = JDABuilder.createLight(
@@ -265,7 +267,17 @@ public class DiscordBot {
     }
 
     public static String mentionAccountOwner() {
-        return mentionRole(CONFIG.discord.accountOwnerRoleId);
+        return managerRoleIds().stream().map(DiscordBot::mentionRole).collect(Collectors.joining(" "));
+    }
+
+    public static List<String> managerRoleIds() {
+        String raw = CONFIG.discord.accountOwnerRoleId;
+        if (raw == null || raw.isBlank()) return List.of();
+        return java.util.Arrays.stream(raw.split("[,\\s]+")).filter(s -> !s.isEmpty()).distinct().toList();
+    }
+
+    public static boolean isManagerRole(String roleId) {
+        return managerRoleIds().contains(roleId);
     }
 
     public static String mentionRole(final String roleId) {
@@ -369,7 +381,7 @@ public class DiscordBot {
         return Optional.ofNullable(event.getInteraction().getMember())
             .map(m -> m.getRoles().stream()
                 .map(ISnowflake::getId)
-                .anyMatch(roleId -> roleId.equals(CONFIG.discord.accountOwnerRoleId)))
+                .anyMatch(DiscordBot::isManagerRole))
             .orElse(false);
     }
 

@@ -109,11 +109,9 @@ public class NotificationEventListener {
     }
 
     public static String notificationMention() {
-        return mentionRole(
-            CONFIG.discord.notificationMentionRoleId.isEmpty()
-                ? CONFIG.discord.accountOwnerRoleId
-                : CONFIG.discord.notificationMentionRoleId
-        );
+        return CONFIG.discord.notificationMentionRoleId.isEmpty()
+            ? DiscordBot.mentionAccountOwner()
+            : mentionRole(CONFIG.discord.notificationMentionRoleId);
     }
 
     public void handleSessionTimeLimitEvent(SessionTimeLimitWarningEvent event) {

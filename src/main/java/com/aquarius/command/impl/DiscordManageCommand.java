@@ -41,7 +41,9 @@ public class DiscordManageCommand extends Command {
                 "on/off",
                 "channel <channel ID>",
                 "token <token>",
-                "role <role ID>",
+                "role <role ID>[,<role ID>...]",
+                "role add <role ID>",
+                "role del <role ID>",
                 "relayChannel <channelId>",
                 "manageProfileImage on/off",
                 "manageNickname on/off",
@@ -164,23 +166,39 @@ public class DiscordManageCommand extends Command {
                         }
                     });
             })))
-            .then(literal("role").requires(DiscordManageCommand::validateTerminalSource).then(argument("roleId", wordWithChars()).executes(c -> {
-                c.getSource().setSensitiveInput(true);
-                var roleId = getString(c, "roleId");
-                try {
-                    Long.parseUnsignedLong(roleId);
-                } catch (final Exception e) {
-                    // invalid id
-                    c.getSource().getEmbed()
-                        .title("Invalid Role ID")
-                        .description("The role ID provided is invalid");
+            .then(literal("role").requires(DiscordManageCommand::validateTerminalSource)
+                .then(literal("add").then(argument("roleId", wordWithChars()).executes(c -> {
+                    var id = getString(c, "roleId").trim();
+                    if (!validRoleId(id)) { c.getSource().getEmbed().title("Invalid Role ID").description("The role ID provided is invalid"); return OK; }
+                    var ids = new java.util.ArrayList<>(com.aquarius.discord.DiscordBot.managerRoleIds());
+                    if (!ids.contains(id)) ids.add(id);
+                    CONFIG.discord.accountOwnerRoleId = String.join(",", ids);
+                    c.getSource().getEmbed().title("Manager role added").description(com.aquarius.discord.DiscordBot.mentionAccountOwner());
                     return OK;
-                }
-                CONFIG.discord.accountOwnerRoleId = roleId;
-                c.getSource().getEmbed()
-                    .title("Role set!");
-                return OK;
-            })))
+                })))
+                .then(literal("del").then(argument("roleId", wordWithChars()).executes(c -> {
+                    var id = getString(c, "roleId").trim();
+                    var ids = new java.util.ArrayList<>(com.aquarius.discord.DiscordBot.managerRoleIds());
+                    if (!ids.remove(id)) { c.getSource().getEmbed().title("Not a manager role").description(id); return OK; }
+                    if (ids.isEmpty()) { c.getSource().getEmbed().title("Can't remove the last manager role").errorColor(); return OK; }
+                    CONFIG.discord.accountOwnerRoleId = String.join(",", ids);
+                    c.getSource().getEmbed().title("Manager role removed").description(com.aquarius.discord.DiscordBot.mentionAccountOwner());
+                    return OK;
+                })))
+                .then(argument("roleId", wordWithChars()).executes(c -> {
+                    c.getSource().setSensitiveInput(true);
+                    var ids = java.util.Arrays.stream(getString(c, "roleId").split(",")).map(String::trim).filter(s -> !s.isEmpty()).distinct().toList();
+                    if (ids.isEmpty() || !ids.stream().allMatch(DiscordManageCommand::validRoleId)) {
+                        c.getSource().getEmbed()
+                            .title("Invalid Role ID")
+                            .description("The role ID provided is invalid");
+                        return OK;
+                    }
+                    CONFIG.discord.accountOwnerRoleId = String.join(",", ids);
+                    c.getSource().getEmbed()
+                        .title(ids.size() == 1 ? "Role set!" : ids.size() + " manager roles set!");
+                    return OK;
+                })))
             .then(literal("manageProfileImage").then(argument("toggle", toggle()).executes(c -> {
                 CONFIG.discord.manageProfileImage = getToggle(c, "toggle");
                 c.getSource().getEmbed()
@@ -234,7 +252,7 @@ public class DiscordManageCommand extends Command {
             .addField("Relay", toggleStr(CONFIG.discord.chatRelay.enable))
             .addField("Channel ID", getChannelMention(CONFIG.discord.channelId))
             .addField("Relay Channel ID", getChannelMention(CONFIG.discord.chatRelay.channelId))
-            .addField("Manager Role ID", getRoleMention(CONFIG.discord.accountOwnerRoleId))
+            .addField("Manager Roles", com.aquarius.discord.DiscordBot.mentionAccountOwner())
             .addField("Manage Profile Image", toggleStr(CONFIG.discord.manageProfileImage))
             .addField("Manage Nickname", toggleStr(CONFIG.discord.manageNickname))
             .addField("Manage Description", toggleStr(CONFIG.discord.manageDescription))
@@ -255,6 +273,15 @@ public class DiscordManageCommand extends Command {
             // these channels might be unset on purpose
             DEFAULT_LOG.debug("Invalid channel ID: {}", channelId, e);
             return "";
+        }
+    }
+
+    private static boolean validRoleId(String id) {
+        try {
+            Long.parseUnsignedLong(id);
+            return true;
+        } catch (final Exception e) {
+            return false;
         }
     }
 

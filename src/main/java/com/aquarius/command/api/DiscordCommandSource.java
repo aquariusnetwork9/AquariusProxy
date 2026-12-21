@@ -30,11 +30,11 @@ public class DiscordCommandSource implements CommandSource {
             .stream()
             .flatMap(member -> member.getRoles().stream())
             .map(ISnowflake::getId)
-            .anyMatch(roleId -> roleId.equals(CONFIG.discord.accountOwnerRoleId));
+            .anyMatch(com.aquarius.discord.DiscordBot::isManagerRole);
         if (!hasAccountOwnerRole) {
             String accountOwnerRoleMention = "";
             try {
-                accountOwnerRoleMention = MentionUtil.forRole(CONFIG.discord.accountOwnerRoleId);
+                accountOwnerRoleMention = com.aquarius.discord.DiscordBot.mentionAccountOwner();
             } catch (final Exception e) {
                 // fall through
             }
@@ -42,7 +42,7 @@ public class DiscordCommandSource implements CommandSource {
                 .addField("Error",
                           "User: " + event.getAuthor().getName()
                               + " is not authorized to execute this command! "
-                              + "You must have the account owner role: " + accountOwnerRoleMention, false);
+                              + "You must have one of the manager roles: " + accountOwnerRoleMention, false);
         }
         return hasAccountOwnerRole;
     }
