@@ -29,6 +29,7 @@ public class ModuleManager {
             new Enchanter(),
             new AutoCrafter(),
             new Renamer(),
+            new BundleMaker(),
             new AquariusSniffer(),
             new AutoArmor(),
             new AutoDisconnect(),

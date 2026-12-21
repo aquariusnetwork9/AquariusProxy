@@ -203,6 +203,7 @@ public final class Config {
             public final Enchanter enchanter = new Enchanter();
             public final AutoCrafter autoCrafter = new AutoCrafter();
             public final Renamer renamer = new Renamer();
+            public final BundleMaker bundleMaker = new BundleMaker();
             public final StashScanner stashScanner = new StashScanner();
             public final OrderFiller orderFiller = new OrderFiller();
             public final Bridge bridge = new Bridge();
@@ -2567,6 +2568,23 @@ public final class Config {
                 /** Give up (pause) if no replacement anvil falls into the pillar within this many ticks. */
                 public int pillarTimeoutTicks = 200;
             }
+            public static class BundleMaker {
+                public boolean enabled = false;
+                public boolean craft = true;
+                public boolean pack = true;
+                public int perHolder = 16;
+                public String dyeColor = "";
+                public boolean allowDyed = false;
+                public boolean automate = false;
+                public boolean leatherSet, stringSet, dyeSet, outputSet;
+                public int leatherX, leatherY, leatherZ, stringX, stringY, stringZ, dyeX, dyeY, dyeZ, outputX, outputY, outputZ;
+                public int stacksPerTrip = 4;
+                public int clickDelayTicks = 1;
+                public int settleTicks = 6;
+                public int actionDelayTicks = 5;
+                public boolean debug = false;
+            }
+
             public static class Renamer {
                 public boolean enabled = false;
                 public final java.util.Map<String, String> rules = new java.util.LinkedHashMap<>();

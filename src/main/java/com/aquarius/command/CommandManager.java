@@ -48,6 +48,7 @@ public class CommandManager {
         new EnchanterCommand(),
         new AutoCrafterCommand(),
         new RenamerCommand(),
+        new BundleMakerCommand(),
         new BannerCommand(),
         new FireworkCommand(),
         new AuthCommand(),

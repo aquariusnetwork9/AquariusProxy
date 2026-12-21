@@ -48,7 +48,7 @@ public class ClickItem implements InventoryAction {
 
         switch (clickItemAction) {
             case LEFT_CLICK -> {
-                if (!isStackEmpty(mouseStack) && ItemRegistry.REGISTRY.get(mouseStack.getId()).itemTags().contains(ItemTags.BUNDLES)) {
+                if (!isStackEmpty(mouseStack) && !isStackEmpty(clickStack) && ItemRegistry.REGISTRY.get(mouseStack.getId()).itemTags().contains(ItemTags.BUNDLES)) {
                     var mouseStackComponents = mouseStack.getDataComponentsOrEmpty();
                     var items = new ArrayList<>(mouseStackComponents.getOrDefault(DataComponentTypes.BUNDLE_CONTENTS, Collections.emptyList()));
                     var bundleContents = new BundleContents(items);
@@ -65,7 +65,7 @@ public class ClickItem implements InventoryAction {
                     }
                 } else {
                     // swap the mouse stack with the item in slotId
-                    predictedMouseStack = clickStack;
+                    predictedMouseStack = isStackEmpty(clickStack) ? Container.EMPTY_STACK : clickStack;
                     changedSlots.put(slotId, mouseStack);
                 }
             }
