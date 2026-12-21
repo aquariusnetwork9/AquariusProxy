@@ -200,6 +200,7 @@ public class AutoCrafter extends AbstractFieldModule {
     }
 
     private void abort(String reason) {
+        recolorAfter = false; recolorDyeCrafts = 0;
         if (BARITONE.isActive()) BARITONE.stop();
         restoreBreaking();
         paused = true;
@@ -209,6 +210,7 @@ public class AutoCrafter extends AbstractFieldModule {
     }
 
     private void finish(String reason) {
+        recolorAfter = false; recolorDyeCrafts = 0;
         doneReason = reason;
         if (openContainerId() != 0) closeContainer();
         go(State.RETURN);
@@ -956,6 +958,12 @@ public class AutoCrafter extends AbstractFieldModule {
             if (job.phase == 0) { job.phase = 1; if (job.needLoom) { go(State.LOOM); return; } }
             if (job.phase == 1) { job.phase = 2; go(State.DUP); return; }
             if (job.phase == 2) { job.phase = 3; if (job.shield) { go(State.SHIELD); return; } }
+        }
+        if (recolorAfter) {
+            recolorAfter = false;
+            if (openContainerId() != 0) closeContainer();
+            go(State.SELECT);
+            return;
         }
         replans = 0;
         info("AutoCrafter: cycle {} done ({} now has {}).", cycles, target, destHave(target));
@@ -2393,7 +2401,10 @@ public class AutoCrafter extends AbstractFieldModule {
     // ---------------------------------------------------------------- shulker recolouring (2x2 grid; contents and name are kept)
 
     private @Nullable String recolorColor;
-    private int recolorPhase, recolorLeft, recolorDone, recolorBefore, recolorDyeOrig;
+    private int recolorPhase, recolorLeft, recolorDone, recolorBefore, recolorDyeOrig, recolorDyeCrafts;
+    private boolean recolorAfter;
+    private @Nullable BlockPos recolorCur;
+    private boolean recolorLeftover;
     private @Nullable BlockPos recolorDyeSrc;
     private final Map<BlockPos, Integer> recolorPulled = new LinkedHashMap<>();
     private final List<ItemStack> recolorOwn = new ArrayList<>();
@@ -2439,10 +2450,33 @@ public class AutoCrafter extends AbstractFieldModule {
             why.append(key).append(": no shulker boxes to recolour");
             return false;
         }
+        int want = Math.min(n, avail);
+        if (dye < want && recolorDyeCrafts < 2) {
+            var cfg = CONFIG.client.extra.autoCrafter;
+            Map<String, Integer> av = new HashMap<>(invCounts());
+            sourceCounts().forEach((k, val) -> av.merge(k, val, Integer::sum));
+            CraftPlanner.Plan p = CraftPlanner.chain(List.of(new CraftPlanner.Req(color + "_dye", want)), av, cfg.keep, cfg.fireworkFlight, cfg.recursive);
+            if (!p.steps.isEmpty()) {
+                recolorDyeCrafts++;
+                job = null; gridQueue.clear(); pendingStations.clear(); brewJob = null;
+                target = key; plan = p; stepIdx = 0; remaining = p.steps.get(0).crafts();
+                useTable = p.needsTable();
+                pullNeed.clear();
+                Map<String, Integer> invNow = invCounts();
+                for (var ce : p.consumed().entrySet()) if (ce.getValue() > invNow.getOrDefault(ce.getKey(), 0)) pullNeed.put(ce.getKey(), ce.getValue());
+                touched.addAll(p.consumed().keySet());
+                recolorAfter = true;
+                info("AutoCrafter: {} - crafting {}_dye first ({} craft steps), pulling {}.", key, color, p.steps.size(), pullNeed.isEmpty() ? "nothing" : shortfall());
+                srcIdx = 0;
+                go(State.GATHER);
+                return true;
+            }
+        }
         if (dye == 0) { why.append(key).append(": missing ").append(color).append("_dye"); return false; }
+        recolorDyeCrafts = 0;
         target = key; recolorColor = color; recolorPhase = 0; recolorDone = 0;
         recolorLeft = Math.min(n, Math.min(avail, dye));
-        recolorPulled.clear(); recolorOwn.clear(); recolorDyeSrc = null;
+        recolorPulled.clear(); recolorOwn.clear(); recolorDyeSrc = null; recolorCur = null; recolorLeftover = false;
         recolorDyeOrig = carriedDye(color);
         for (ItemStack st : invStacks()) if (real(st) && isShulkerBox(st)) recolorOwn.add(st);
         job = null; gridQueue.clear(); pendingStations.clear(); brewJob = null; plan = null;
@@ -2479,10 +2513,25 @@ public class AutoCrafter extends AbstractFieldModule {
                     srcIdx++;
                 }
                 if (srcIdx >= sources.size() || (!needBoxes && !needDye) || emptyMainSlots() <= cfg.reserveSlots) {
+                    if (recolorCur != null && openContainerId() != 0) {
+                        if (step == 2) { step = 3; timer = cfg.settleTicks; return; }
+                        int got = carriedOthers(color) - recolorBefore;
+                        if (got > 0) recolorPulled.merge(recolorCur, got, Integer::sum);
+                    }
+                    recolorCur = null;
                     if (openContainerId() != 0) closeContainer();
                     recolorPhase = 1; step = 0; attempts = 0; timer = cfg.settleTicks; return;
                 }
                 BlockPos src = sources.get(srcIdx);
+                if (recolorCur != null && !recolorCur.equals(src) && openContainerId() != 0) {
+                    if (step == 2) { step = 3; timer = cfg.settleTicks; return; }
+                    int got = carriedOthers(color) - recolorBefore;
+                    if (got > 0) recolorPulled.merge(recolorCur, got, Integer::sum);
+                    recolorCur = null;
+                    closeContainer();
+                    step = 0; timer = cfg.actionDelayTicks;
+                    return;
+                }
                 if (step == 0) {
                     if (!arrivedAt(new GoalNear(src, REACH_RANGE_SQ))) { pathGoal = pathToNear(src); timer = cfg.actionDelayTicks; return; }
                     if (BARITONE.isActive()) BARITONE.stop();
@@ -2493,7 +2542,7 @@ public class AutoCrafter extends AbstractFieldModule {
                     open(src); timer = cfg.settleTicks; return;
                 }
                 if (inventoryBusy()) return;
-                if (step == 1) { recolorBefore = carriedOthers(color); step = 2; }
+                if (step == 1) { recolorBefore = carriedOthers(color); recolorCur = src; step = 2; }
                 Container c = openContainer();
                 List<ItemStack> live = new ArrayList<>();
                 for (int i = 0; i < invStart(c); i++) live.add(c.getItemStack(i));
@@ -2509,8 +2558,10 @@ public class AutoCrafter extends AbstractFieldModule {
                     timer = cfg.settleTicks;
                     return;
                 }
+                if (step == 2) { step = 3; timer = cfg.settleTicks; return; }
                 int got = carriedOthers(color) - recolorBefore;
-                if (got > 0) recolorPulled.merge(src, got, Integer::sum);
+                if (got > 0) recolorPulled.merge(recolorCur != null ? recolorCur : src, got, Integer::sum);
+                recolorCur = null;
                 closeContainer();
                 srcIdx++; step = 0; timer = cfg.actionDelayTicks;
             }
@@ -2576,6 +2627,12 @@ public class AutoCrafter extends AbstractFieldModule {
                         if (isDye(dc.getItemStack(i), color) && chestTakes(dc, dc.getItemStack(i))) { shiftClick(dc, i); timer = cfg.settleTicks; return; }
                     }
                     recolorDyeSrc = null;
+                    return;
+                }
+                if (srcIdx >= back.size() && any && !toOutput && !recolorLeftover && !back.isEmpty()) {
+                    recolorLeftover = true;
+                    for (BlockPos b : back) recolorPulled.put(b, Integer.MAX_VALUE);
+                    srcIdx = 0; step = 0;
                     return;
                 }
                 if (srcIdx >= back.size() || !any) {
