@@ -37,7 +37,7 @@ public class RenamerCommand extends Command {
                 """)
             .usageLines(
                 "on/off",
-                "add <item|all> <name>  (all = every item in the input chest)",
+                "add <item|shulkers|all> <name>  (shulkers = any colour; all = every item in the input chest)",
                 "del <item|all>",
                 "list",
                 "clear",
@@ -58,6 +58,7 @@ public class RenamerCommand extends Command {
 
     private static String key(String item) {
         String k = item.toLowerCase(Locale.ROOT).replace("minecraft:", "");
+        if (k.equals("shulker") || k.equals("shulkers") || k.equals("shulker_boxes")) return Renamer.SHULKERS;
         return k.equals("all") || k.equals("*") || k.equals("any") ? Renamer.ANY : k;
     }
 
@@ -85,7 +86,7 @@ public class RenamerCommand extends Command {
             .then(literal("add").then(argument("item", word()).then(argument("name", greedyString()).executes(c -> {
                 String k = key(getString(c, "item"));
                 String name = getString(c, "name").trim();
-                if (!k.equals(Renamer.ANY) && ItemRegistry.REGISTRY.get(k) == null) {
+                if (!k.equals(Renamer.ANY) && !k.equals(Renamer.SHULKERS) && ItemRegistry.REGISTRY.get(k) == null) {
                     c.getSource().getEmbed().title("Unknown item: " + k).errorColor();
                     return;
                 }
@@ -94,7 +95,7 @@ public class RenamerCommand extends Command {
                     return;
                 }
                 cfg().rules.put(k, name);
-                c.getSource().getEmbed().title("Rename " + (k.equals(Renamer.ANY) ? "every item" : k) + " to \"" + name + "\"");
+                c.getSource().getEmbed().title("Rename " + label(k) + " to \"" + name + "\"");
             }))))
             .then(literal("del").then(argument("item", word()).executes(c -> {
                 String k = key(getString(c, "item"));
@@ -169,10 +170,14 @@ public class RenamerCommand extends Command {
             }));
     }
 
+    private static String label(String k) {
+        return k.equals(Renamer.ANY) ? "every item" : k.equals(Renamer.SHULKERS) ? "shulker boxes (any colour)" : k;
+    }
+
     private static String rulesText() {
         if (cfg().rules.isEmpty()) return "(none)";
         StringBuilder sb = new StringBuilder();
-        cfg().rules.forEach((k, v) -> sb.append(k.equals(Renamer.ANY) ? "all items" : k).append(" -> \"").append(v).append("\"\n"));
+        cfg().rules.forEach((k, v) -> sb.append(label(k)).append(" -> \"").append(v).append("\"\n"));
         return sb.toString();
     }
 

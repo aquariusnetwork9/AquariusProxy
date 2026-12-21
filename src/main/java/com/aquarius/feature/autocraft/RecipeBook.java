@@ -53,6 +53,7 @@ public final class RecipeBook {
                 for (JsonElement ie : o.getAsJsonArray("ings")) {
                     List<String> opts = new ArrayList<>();
                     for (JsonElement s : ie.getAsJsonArray()) opts.add(s.getAsString());
+                    if (o.has("keep") && o.get("keep").getAsBoolean() && opts.size() > 1) opts.remove(o.get("out").getAsString());
                     ings.add(List.copyOf(opts));
                 }
                 CraftRecipe r = new CraftRecipe(o.get("id").getAsString(), shaped,

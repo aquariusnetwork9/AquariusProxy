@@ -40,6 +40,7 @@ import static com.aquarius.Globals.INVENTORY;
 public class Renamer extends AbstractFieldModule {
 
     public static final String ANY = "*";
+    public static final String SHULKERS = "shulkers";
     public static final int MAX_NAME = 50;
 
     private enum State { IDLE, SCAN, PICK, GATHER, BOTTLES, ANVIL, DEPOSIT, RETURN }
@@ -165,6 +166,7 @@ public class Renamer extends AbstractFieldModule {
         var rules = CONFIG.client.extra.renamer.rules;
         String n = rules.get(item);
         if (n != null) return n;
+        if (item.endsWith("shulker_box") && rules.containsKey(SHULKERS)) return rules.get(SHULKERS);
         if (item.equals("experience_bottle") || item.endsWith("anvil")) return null;
         return rules.get(ANY);
     }

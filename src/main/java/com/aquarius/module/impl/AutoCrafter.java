@@ -48,7 +48,7 @@ public class AutoCrafter extends AbstractFieldModule {
 
     private enum State {
         IDLE, SCAN, SELECT, GATHER, TABLE, CRAFT, DEPOSIT, SHULKER_GET, SHULKER_PLACE, SHULKER_FILL,
-        SHULKER_BREAK, RETURN, TABLE_PICKUP, WAIT, DONE, LOOM, DUP, SHIELD, GRID, STATION, BREW, REPAIR
+        SHULKER_BREAK, RETURN, TABLE_PICKUP, WAIT, DONE, LOOM, DUP, SHIELD, GRID, STATION, BREW, REPAIR, RECOLOR
     }
 
     private State state = State.IDLE;
@@ -238,6 +238,7 @@ public class AutoCrafter extends AbstractFieldModule {
             case STATION -> tickStation();
             case BREW -> tickBrew();
             case REPAIR -> tickRepair();
+            case RECOLOR -> tickRecolor();
             case WAIT -> { if (--waitTicks <= 0) go(State.SCAN); }
             case DONE -> stop(doneReason);
             default -> { }
@@ -1630,7 +1631,7 @@ public class AutoCrafter extends AbstractFieldModule {
 
     // ---------------------------------------------------------------- special recipes
 
-    private static final List<String> SPECIAL_PREFIX = List.of("firework:", "map:", "book:", "dyed:", "pot:", "tipped:", "trim:", "mapzoom:", "maplock:", "potion:", "repair:");
+    private static final List<String> SPECIAL_PREFIX = List.of("firework:", "map:", "book:", "dyed:", "pot:", "tipped:", "trim:", "mapzoom:", "maplock:", "potion:", "repair:", "recolor:");
 
     public static final Map<String, String> TRIM_MATERIAL_ITEM = Map.ofEntries(
         Map.entry("iron", "iron_ingot"), Map.entry("copper", "copper_ingot"), Map.entry("gold", "gold_ingot"),
@@ -1769,6 +1770,7 @@ public class AutoCrafter extends AbstractFieldModule {
         var cfg = CONFIG.client.extra.autoCrafter;
         String v = key.substring(key.indexOf(':') + 1);
         if (key.startsWith("repair:")) return selectRepair(key, v, why);
+        if (key.startsWith("recolor:")) return selectRecolor(key, v, n, why);
         List<CraftPlanner.Req> reqs = new ArrayList<>();
         List<GridJob> jobs = new ArrayList<>();
         stationAdd = null;
@@ -2386,6 +2388,233 @@ public class AutoCrafter extends AbstractFieldModule {
         int ex = 0;
         for (var e : now.entrySet()) ex += Math.max(0, e.getValue() - repairOrig.getOrDefault(e.getKey(), 0));
         return ex;
+    }
+
+    // ---------------------------------------------------------------- shulker recolouring (2x2 grid; contents and name are kept)
+
+    private @Nullable String recolorColor;
+    private int recolorPhase, recolorLeft, recolorDone, recolorBefore, recolorDyeOrig;
+    private @Nullable BlockPos recolorDyeSrc;
+    private final Map<BlockPos, Integer> recolorPulled = new LinkedHashMap<>();
+    private final List<ItemStack> recolorOwn = new ArrayList<>();
+
+    private boolean otherShulker(@Nullable ItemStack st, String color) { return real(st) && isShulkerBox(st) && !matchesName(st, color + "_shulker_box"); }
+
+    private boolean recolored(@Nullable ItemStack st, String color) { return real(st) && matchesName(st, color + "_shulker_box"); }
+
+    private boolean isDye(@Nullable ItemStack st, String color) { return real(st) && matchesName(st, color + "_dye"); }
+
+    private int carriedDye(String color) {
+        int n = 0;
+        for (ItemStack st : invStacks()) if (isDye(st, color)) n += st.getAmount();
+        return n;
+    }
+
+    private boolean ownShulker(ItemStack st, List<ItemStack> pool) {
+        for (int i = 0; i < pool.size(); i++) if (sameStack(pool.get(i), st)) { pool.remove(i); return true; }
+        return false;
+    }
+
+    private int pickableSlot(Container c, java.util.function.Predicate<ItemStack> want) {
+        List<ItemStack> pool = new ArrayList<>(recolorOwn);
+        for (int i = invStart(c); i <= invEnd(c); i++) {
+            ItemStack st = c.getItemStack(i);
+            if (!real(st) || !isShulkerBox(st)) continue;
+            if (ownShulker(st, pool)) continue;
+            if (want.test(st)) return i;
+        }
+        return -1;
+    }
+
+    private boolean selectRecolor(String key, String color, int n, StringBuilder why) {
+        if (!BannerDesign.COLORS.contains(color)) { repairDrop.add(key); why.append(key).append(": unknown colour"); return false; }
+        int avail = 0, dye = carriedDye(color);
+        if (CONFIG.client.extra.autoCrafter.useSources) for (BlockPos b : sources) for (ItemStack st : snapshot.getOrDefault(b, List.of())) {
+            if (otherShulker(st, color)) avail++;
+            if (isDye(st, color)) dye += st.getAmount();
+        }
+        if (avail == 0) {
+            repairDrop.add(key);
+            info("AutoCrafter: {} - no shulker boxes of another colour in the source chests. Target removed.", key);
+            why.append(key).append(": no shulker boxes to recolour");
+            return false;
+        }
+        if (dye == 0) { why.append(key).append(": missing ").append(color).append("_dye"); return false; }
+        target = key; recolorColor = color; recolorPhase = 0; recolorDone = 0;
+        recolorLeft = Math.min(n, Math.min(avail, dye));
+        recolorPulled.clear(); recolorOwn.clear(); recolorDyeSrc = null;
+        recolorDyeOrig = carriedDye(color);
+        for (ItemStack st : invStacks()) if (real(st) && isShulkerBox(st)) recolorOwn.add(st);
+        job = null; gridQueue.clear(); pendingStations.clear(); brewJob = null; plan = null;
+        info("AutoCrafter: {} - recolouring {} shulker box(es).", key, recolorLeft);
+        srcIdx = 0;
+        go(State.RECOLOR);
+        return true;
+    }
+
+    private int carriedOthers(String color) {
+        Container w = window();
+        if (w == null) return 0;
+        int n = 0;
+        List<ItemStack> pool = new ArrayList<>(recolorOwn);
+        for (int i = invStart(w); i <= invEnd(w); i++) {
+            ItemStack st = w.getItemStack(i);
+            if (!real(st) || !isShulkerBox(st) || ownShulker(st, pool)) continue;
+            if (otherShulker(st, color)) n++;
+        }
+        return n;
+    }
+
+    private void tickRecolor() {
+        var cfg = CONFIG.client.extra.autoCrafter;
+        String color = recolorColor == null ? "white" : recolorColor;
+        switch (recolorPhase) {
+            case 0 -> {
+                if (!cfg.useSources) { recolorPhase = 1; return; }
+                boolean needBoxes = carriedOthers(color) < recolorLeft;
+                boolean needDye = carriedDye(color) < recolorLeft - recolorDone;
+                while (srcIdx < sources.size()) {
+                    List<ItemStack> l = snapshot.getOrDefault(sources.get(srcIdx), List.of());
+                    if (l.stream().anyMatch(st -> (needBoxes && otherShulker(st, color)) || (needDye && isDye(st, color)))) break;
+                    srcIdx++;
+                }
+                if (srcIdx >= sources.size() || (!needBoxes && !needDye) || emptyMainSlots() <= cfg.reserveSlots) {
+                    if (openContainerId() != 0) closeContainer();
+                    recolorPhase = 1; step = 0; attempts = 0; timer = cfg.settleTicks; return;
+                }
+                BlockPos src = sources.get(srcIdx);
+                if (step == 0) {
+                    if (!arrivedAt(new GoalNear(src, REACH_RANGE_SQ))) { pathGoal = pathToNear(src); timer = cfg.actionDelayTicks; return; }
+                    if (BARITONE.isActive()) BARITONE.stop();
+                    open(src); timer = cfg.settleTicks; step = 1; attempts = 0; return;
+                }
+                if (openContainerId() == 0) {
+                    if (++attempts >= 6) { srcIdx++; step = 0; return; }
+                    open(src); timer = cfg.settleTicks; return;
+                }
+                if (inventoryBusy()) return;
+                if (step == 1) { recolorBefore = carriedOthers(color); step = 2; }
+                Container c = openContainer();
+                List<ItemStack> live = new ArrayList<>();
+                for (int i = 0; i < invStart(c); i++) live.add(c.getItemStack(i));
+                snapshot.put(src, live);
+                for (int i = 0; i < invStart(c); i++) {
+                    ItemStack st = c.getItemStack(i);
+                    boolean box = needBoxes && otherShulker(st, color);
+                    boolean d = needDye && isDye(st, color);
+                    if (!box && !d) continue;
+                    if (emptyMainSlots() <= cfg.reserveSlots) break;
+                    shiftClick(c, i);
+                    if (d) recolorDyeSrc = src;
+                    timer = cfg.settleTicks;
+                    return;
+                }
+                int got = carriedOthers(color) - recolorBefore;
+                if (got > 0) recolorPulled.merge(src, got, Integer::sum);
+                closeContainer();
+                srcIdx++; step = 0; timer = cfg.actionDelayTicks;
+            }
+            case 1 -> {
+                if (openContainerId() != 0) { closeContainer(); timer = cfg.settleTicks; return; }
+                if (inventoryBusy()) return;
+                Container c = openContainer();
+                if (c == null) return;
+                ItemStack cursor = mouseStack();
+                if (real(cursor)) {
+                    int put = cursorHome(c, cursor);
+                    if (put == -1) { abort("inventory full while recolouring shulkers"); return; }
+                    submit(new ClickItem(0, put, ClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return;
+                }
+                ItemStack res = c.getItemStack(0);
+                boolean box = otherShulker(c.getItemStack(1), color), dye = isDye(c.getItemStack(2), color);
+                if (box && dye && recolored(res, color)) {
+                    submit(new ShiftClick(0, 0, ShiftClickItemAction.LEFT_CLICK));
+                    recolorDone++; crafted++;
+                    timer = cfg.settleTicks; attempts = 0; return;
+                }
+                for (int sl = 1; sl <= 4; sl++) {
+                    ItemStack st = c.getItemStack(sl);
+                    if (!real(st)) continue;
+                    if (sl == 1 && box && recolorDone < recolorLeft) continue;
+                    if (sl == 2 && dye && recolorDone < recolorLeft) continue;
+                    submit(new ShiftClick(0, sl, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return;
+                }
+                if (recolorDone >= recolorLeft) { recolorPhase = 2; srcIdx = 0; step = 0; return; }
+                if (!dye) {
+                    int ds = -1;
+                    for (int i = 9; i <= 44; i++) if (isDye(c.getItemStack(i), color)) { ds = i; break; }
+                    if (ds == -1) { info("AutoCrafter: {} ran out of {}_dye.", target, color); recolorLeft = recolorDone; return; }
+                    submit(new ClickItem(0, ds, ClickItemAction.LEFT_CLICK), new ClickItem(0, 2, ClickItemAction.LEFT_CLICK));
+                    timer = cfg.settleTicks; return;
+                }
+                if (!box) {
+                    int bs = pickableSlot(c, st -> otherShulker(st, color));
+                    if (bs == -1) { recolorLeft = recolorDone; return; }
+                    submit(new ClickItem(0, bs, ClickItemAction.LEFT_CLICK), new ClickItem(0, 1, ClickItemAction.LEFT_CLICK));
+                    timer = cfg.settleTicks; attempts = 0; return;
+                }
+                if (++attempts > 6) abort("the grid gave no " + color + "_shulker_box");
+                timer = cfg.settleTicks;
+            }
+            default -> {
+                boolean toOutput = !cfg.output.equals("inventory") && outputPos != null;
+                List<BlockPos> back = toOutput ? List.of(outputPos) : new ArrayList<>(recolorPulled.keySet());
+                Container w = window();
+                boolean any = w != null && pickableSlot(w, st -> recolored(st, color)) != -1;
+                if ((srcIdx >= back.size() || !any) && recolorDyeSrc != null && carriedDye(color) > recolorDyeOrig) {
+                    BlockPos ds = recolorDyeSrc;
+                    if (step < 10) { if (openContainerId() != 0) closeContainer(); timer = cfg.actionDelayTicks; step = 10; return; }
+                    if (step == 10) {
+                        if (!arrivedAt(new GoalNear(ds, REACH_RANGE_SQ))) { pathGoal = pathToNear(ds); timer = cfg.actionDelayTicks; step = 10; return; }
+                        if (BARITONE.isActive()) BARITONE.stop();
+                        open(ds); timer = cfg.settleTicks; step = 11; attempts = 0; return;
+                    }
+                    if (openContainerId() == 0) { if (++attempts >= 6) { recolorDyeSrc = null; return; } open(ds); timer = cfg.settleTicks; return; }
+                    if (inventoryBusy()) return;
+                    Container dc = openContainer();
+                    for (int i = invStart(dc); i <= invEnd(dc); i++) {
+                        if (isDye(dc.getItemStack(i), color) && chestTakes(dc, dc.getItemStack(i))) { shiftClick(dc, i); timer = cfg.settleTicks; return; }
+                    }
+                    recolorDyeSrc = null;
+                    return;
+                }
+                if (srcIdx >= back.size() || !any) {
+                    if (openContainerId() != 0) closeContainer();
+                    cfg.targets.remove(target);
+                    info("AutoCrafter: {} done - {} shulker box(es) recoloured; target removed.", target, recolorDone);
+                    cycles++;
+                    recolorColor = null;
+                    go(State.SELECT);
+                    timer = cfg.actionDelayTicks;
+                    return;
+                }
+                BlockPos dst = back.get(srcIdx);
+                if (step == 0) {
+                    if (!arrivedAt(new GoalNear(dst, REACH_RANGE_SQ))) { pathGoal = pathToNear(dst); timer = cfg.actionDelayTicks; return; }
+                    if (BARITONE.isActive()) BARITONE.stop();
+                    open(dst); timer = cfg.settleTicks; step = 1; attempts = 0; return;
+                }
+                if (openContainerId() == 0) {
+                    if (++attempts >= 6) { srcIdx++; step = 0; return; }
+                    open(dst); timer = cfg.settleTicks; return;
+                }
+                if (inventoryBusy()) return;
+                Container c = openContainer();
+                int slot = pickableSlot(c, st -> recolored(st, color));
+                int quota = toOutput ? Integer.MAX_VALUE : recolorPulled.getOrDefault(dst, 0);
+                if (slot != -1 && quota > 0 && chestTakes(c, c.getItemStack(slot))) {
+                    shiftClick(c, slot);
+                    if (!toOutput) recolorPulled.put(dst, quota - 1);
+                    timer = cfg.clickDelayTicks + 1;
+                    return;
+                }
+                List<ItemStack> live = new ArrayList<>();
+                for (int i = 0; i < invStart(c); i++) live.add(c.getItemStack(i));
+                snapshot.put(dst, live);
+                closeContainer();
+                srcIdx++; step = 0; timer = cfg.actionDelayTicks;
+            }
+        }
     }
 
     // ---------------------------------------------------------------- brewing

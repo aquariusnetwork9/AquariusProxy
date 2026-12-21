@@ -50,6 +50,7 @@ public class AutoCrafterCommand extends Command {
                 "add potion <effect> [splash|lingering] <count>  (brewing stand; e.g. add potion strong_harming splash 6)",
                 "potions  (brewable effects and their ingredients)",
                 "add repair <item|all>  (one-shot: combine damaged unenchanted copies in the grid)",
+                "add recolor <color> [count|all]  (one-shot: dye shulker boxes of other colours; contents and names are kept)",
                 "stations on/off  (use stonecutter + smithing recipes, e.g. netherite gear, stone slabs)",
                 "del <item>",
                 "clear",
@@ -115,6 +116,10 @@ public class AutoCrafterCommand extends Command {
                 cfg().targets.put("repair:" + it, 1);
                 c.getSource().getEmbed().title("One-shot: repair " + it).description("Combines damaged, unenchanted copies in the crafting grid (enchanted, trimmed, renamed or dyed items are never used), then puts them back where they came from.");
             }))))
+            .then(literal("add").then(literal("recolor")
+                .then(argument("color", word()).executes(c -> { addRecolor(c, 100000); })
+                    .then(literal("all").executes(c -> { addRecolor(c, 100000); }))
+                    .then(argument("count", integer(1)).executes(c -> { addRecolor(c, getInteger(c, "count")); })))))
             .then(literal("add").then(literal("mapzoom").executes(c -> { addOneShot(c, "mapzoom"); })))
             .then(literal("add").then(literal("maplock").executes(c -> { addOneShot(c, "maplock"); })))
             .then(literal("stations").then(argument("toggle", toggle()).executes(c -> {
@@ -290,6 +295,17 @@ public class AutoCrafterCommand extends Command {
         }
         cfg().targets.put(kind + ":" + name, getInteger(c, "count"));
         c.getSource().getEmbed().title("Target: " + kind + " " + name + " x" + getInteger(c, "count"));
+    }
+
+    private static void addRecolor(com.mojang.brigadier.context.CommandContext<CommandContext> c, int count) {
+        String color = getString(c, "color").toLowerCase(Locale.ROOT);
+        if (!com.aquarius.feature.autocraft.BannerDesign.COLORS.contains(color)) {
+            c.getSource().getEmbed().title("Unknown colour: " + color).description(String.join(", ", com.aquarius.feature.autocraft.BannerDesign.COLORS)).errorColor();
+            return;
+        }
+        cfg().targets.put("recolor:" + color, count);
+        c.getSource().getEmbed().title("One-shot: recolour " + (count >= 100000 ? "every" : String.valueOf(count)) + " shulker box" + (count == 1 ? "" : "es") + " " + color)
+            .description("Takes shulker boxes of other colours from the source chests, dyes them " + color + " in the crafting grid (contents and names stay), and puts them in the output chest - or back where they came from when output is inventory.");
     }
 
     private static void addHeld(com.mojang.brigadier.context.CommandContext<CommandContext> c, String kind, String what) {
