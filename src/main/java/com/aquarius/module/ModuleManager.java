@@ -28,6 +28,7 @@ public class ModuleManager {
             new OrderFiller(),
             new Enchanter(),
             new AutoCrafter(),
+            new Renamer(),
             new AquariusSniffer(),
             new AutoArmor(),
             new AutoDisconnect(),

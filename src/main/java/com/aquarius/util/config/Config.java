@@ -202,6 +202,7 @@ public final class Config {
             public final PearlDrop pearlDrop = new PearlDrop();
             public final Enchanter enchanter = new Enchanter();
             public final AutoCrafter autoCrafter = new AutoCrafter();
+            public final Renamer renamer = new Renamer();
             public final StashScanner stashScanner = new StashScanner();
             public final OrderFiller orderFiller = new OrderFiller();
             public final Bridge bridge = new Bridge();
@@ -2566,6 +2567,28 @@ public final class Config {
                 /** Give up (pause) if no replacement anvil falls into the pillar within this many ticks. */
                 public int pillarTimeoutTicks = 200;
             }
+            public static class Renamer {
+                public boolean enabled = false;
+                public final java.util.Map<String, String> rules = new java.util.LinkedHashMap<>();
+                public int maxItems = 0;
+                public int scanRadius = 8;
+                public int bandDown = 3;
+                public int bandUp = 3;
+                public boolean inputSet = false;
+                public int inputX, inputY, inputZ;
+                public boolean outputSet = false;
+                public int outputX, outputY, outputZ;
+                public boolean throwXp = true;
+                public int xpBottleReserve = 32;
+                public float xpThrowPitch = 88.0f;
+                public int reserveSlots = 1;
+                public int actionDelayTicks = 5;
+                public int settleTicks = 10;
+                public int fillDelayTicks = 4;
+                public int anvilSettleTicks = 4;
+                public int pillarTimeoutTicks = 200;
+            }
+
             public static class AutoCrafter {
                 public boolean enabled = false;
                 public final java.util.Map<String, Integer> targets = new java.util.LinkedHashMap<>();
