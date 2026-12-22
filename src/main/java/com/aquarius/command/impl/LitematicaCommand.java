@@ -36,7 +36,7 @@ public class LitematicaCommand extends Command {
             .category(CommandCategory.MODULE)
             .aliases("lite", "schematic")
             .description("""
-                Auto-build a structure from a Litematica .litematic (or vanilla .nbt) schematic, layer by layer from one
+                Auto-build a structure from a .litematic, .schem (WorldEdit), old .schematic (MCEdit) or vanilla .nbt schematic, layer by layer from one
                 corner, in the exact block states (stairs, slabs, logs, doors, ...). Blocks are airplaced; out-of-reach
                 parts are reached by walking on the build and pillaring / bridging with the scaffold block, which is
                 removed at the end. Out of a material with no stock: pauses and alerts (or keeps going, see `missing`).
@@ -59,6 +59,14 @@ public class LitematicaCommand extends Command {
                 "restock chests <on/off>",
                 "restock shulkers <on/off>",
                 "restock radius <blocks>",
+                "convert <file> --to=<litematic|nbt|schem>  (write the schematic in another format)",
+                "split <file> [--blocks=N] [--size=N] [--terrain] [--exclude=a,b] [--area=x0,z0,x1,z1] [--out=folder]",
+                "                        (cut a huge schematic into parts in <name>-parts/)",
+                "series <folder>         (build a split schematic part by part; several bots can share one)",
+                "series status / off / reset / materials",
+                "fleet name <name>       (name this bot claims series parts under)",
+                "folder <path|default>   (schematics folder; share one between fleet bots)",
+                "tools                   (split / convert progress)",
                 "panel                   (open the Discord control panel)"
             )
             .build();
@@ -107,7 +115,8 @@ public class LitematicaCommand extends Command {
                     cfg.originY = (int) Math.floor(CACHE.getPlayerCache().getY());
                     cfg.originZ = (int) Math.floor(CACHE.getPlayerCache().getZ());
                     cfg.originSet = true;
-                    c.getSource().getEmbed().title("Origin set to " + cfg.originX + " " + cfg.originY + " " + cfg.originZ);
+                    if (module().seriesActive()) module().seriesOrigin(cfg.originX, cfg.originY, cfg.originZ);
+                    c.getSource().getEmbed().title((module().seriesActive() ? "Series origin set to " : "Origin set to ") + cfg.originX + " " + cfg.originY + " " + cfg.originZ);
                 }))
                 .then(argument("x", integer()).then(argument("y", integer()).then(argument("z", integer()).executes(c -> {
                     var cfg = CONFIG.client.extra.litematica;
@@ -115,7 +124,8 @@ public class LitematicaCommand extends Command {
                     cfg.originY = getInteger(c, "y");
                     cfg.originZ = getInteger(c, "z");
                     cfg.originSet = true;
-                    c.getSource().getEmbed().title("Origin set to " + cfg.originX + " " + cfg.originY + " " + cfg.originZ);
+                    if (module().seriesActive()) module().seriesOrigin(cfg.originX, cfg.originY, cfg.originZ);
+                    c.getSource().getEmbed().title((module().seriesActive() ? "Series origin set to " : "Origin set to ") + cfg.originX + " " + cfg.originY + " " + cfg.originZ);
                 })))))
             .then(literal("start").executes(c -> {
                 String err = module().start();
@@ -207,6 +217,50 @@ public class LitematicaCommand extends Command {
                 CONFIG.client.extra.litematica.useEnderChest = getToggle(c, "toggle");
                 c.getSource().getEmbed().title("Ender chest overflow " + toggleStrCaps(CONFIG.client.extra.litematica.useEnderChest));
             })))
+            .then(literal("convert").then(argument("args", greedyString()).executes(c -> {
+                String err = module().convert(getString(c, "args"));
+                if (err != null) c.getSource().getEmbed().title("Can't convert").description(err).errorColor();
+                else c.getSource().getEmbed().title("Converting…").description("You'll get a message when it's written (see `tools`).").primaryColor();
+            })))
+            .then(literal("split").then(argument("args", greedyString()).executes(c -> {
+                String err = module().split(getString(c, "args"));
+                if (err != null) c.getSource().getEmbed().title("Can't split").description(err).errorColor();
+                else c.getSource().getEmbed().title("Splitting…").description("Big schematics take a while; you'll get a message when the parts are written (see `tools`).").primaryColor();
+            })))
+            .then(literal("folder").then(argument("path", greedyString()).executes(c -> {
+                String p = getString(c, "path").trim();
+                if (p.equalsIgnoreCase("default")) p = "run/schematics";
+                CONFIG.client.extra.litematica.schematicsDir = p;
+                c.getSource().getEmbed().title("Schematics folder: " + p).description("Point every bot of a fleet at the same folder so they share one series.");
+            })))
+            .then(literal("tools").executes(c -> {
+                c.getSource().getEmbed().title("Split / convert").description(module().toolStatus().isBlank() ? "Nothing run yet." : module().toolStatus()).primaryColor();
+            }))
+            .then(literal("fleet").then(literal("name").then(argument("name", wordWithChars()).executes(c -> {
+                CONFIG.client.extra.litematica.fleetName = getString(c, "name");
+                c.getSource().getEmbed().title("Fleet name: " + CONFIG.client.extra.litematica.fleetName);
+            }))))
+            .then(literal("series")
+                .then(literal("materials").executes(c -> {
+                    String err = module().seriesMaterials();
+                    c.getSource().getEmbed().title(err == null ? "Counting materials…" : "Can't count").description(err == null ? "Writes materials.txt in the series folder (see `tools`)." : err);
+                }))
+                .then(literal("status").executes(c -> {
+                    c.getSource().getEmbed().title("Series").description(module().seriesStatus()).primaryColor();
+                }))
+                .then(literal("off").executes(c -> {
+                    module().seriesOff();
+                    c.getSource().getEmbed().title("Series off");
+                }))
+                .then(literal("reset").executes(c -> {
+                    String err = module().seriesResetClaims();
+                    c.getSource().getEmbed().title(err == null ? "Series progress cleared" : "Reset failed").description(err == null ? "Every part is unclaimed again." : err);
+                }))
+                .then(argument("folder", greedyString()).executes(c -> {
+                    String err = module().seriesSelect(getString(c, "folder"));
+                    if (err != null) c.getSource().getEmbed().title("Can't use that series").description(err).errorColor();
+                    else c.getSource().getEmbed().title("Series selected").description(module().seriesStatus() + "\nSet the shared `origin`, then `start`.").successColor();
+                })))
             .then(literal("panel").executes(c -> {
                 boolean posted = DISCORD.openPanel(Panels.LITEMATICA);
                 c.getSource().getEmbed().title(posted ? "Litematica panel posted" : "Discord not connected");
@@ -228,6 +282,7 @@ public class LitematicaCommand extends Command {
                 + " — " + m.indexedShulkers() + " shulker(s) indexed; " + m.supplyStatus(), false)
             .addField("Restock", "chests " + toggleStr(cfg.restockFromChests) + ", shulkers " + toggleStr(cfg.restockFromShulkers)
                 + " (r=" + cfg.restockRadius + ")", false);
+        if (m.seriesActive()) embed.addField("Series", m.seriesStatus(), false);
         if (p != null) {
             embed.addField("Progress", p.doneCount() + " / " + p.total()
                 + (p.skippedCount() > 0 ? " (" + p.skippedCount() + " skipped)" : ""), true);

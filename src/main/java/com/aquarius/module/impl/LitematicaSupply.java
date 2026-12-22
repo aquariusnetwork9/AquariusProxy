@@ -35,7 +35,7 @@ import static com.aquarius.Globals.*;
  * </ul>
  */
 final class LitematicaSupply {
-    enum Job { NONE, INDEX, TRIP, UNPACK }
+    enum Job { NONE, INDEX, TRIP, UNPACK, RETURN }
 
     private enum Visit { GOTO, OPEN, WORK, CLOSE }
 
@@ -120,8 +120,88 @@ final class LitematicaSupply {
             startIndex(cfg);
             return job != Job.NONE;
         }
-        if (zeroTrips >= 2) { zeroTrips = 0; b.warn("Storage trips aren't getting anything (inventory full?)."); return false; }
-        return startTrip(p, short_);
+        if (zeroTrips >= 2) {
+            zeroTrips = 0;
+            if (staleIndex()) return reindex(cfg);
+            b.warn("Storage trips aren't getting anything (inventory full?).");
+            return false;
+        }
+        if (startTrip(p, short_)) return true;
+        return staleIndex() && reindex(cfg);
+    }
+
+    private long lastIndexMs = 0;
+
+    private boolean staleIndex() {
+        return System.currentTimeMillis() - lastIndexMs > 20_000;
+    }
+
+    private boolean reindex(Config.Client.Extra.Litematica cfg) {
+        index.clear();
+        indexed.clear();
+        indexDone = false;
+        startIndex(cfg);
+        return job != Job.NONE;
+    }
+
+    private final ArrayDeque<BlockPos> returnTo = new ArrayDeque<>();
+
+    private boolean returnable(@Nullable ItemStack st) {
+        if (st == null || st == Container.EMPTY_STACK) return false;
+        if (b.isShulkerBox(st)) return !b.isEmptyShulker(st);
+        String n = b.itemName(st);
+        if (n == null) return false;
+        var cfg = CONFIG.client.extra.litematica;
+        if (n.equals(cfg.scaffoldItem) || n.endsWith("_pickaxe") || n.endsWith("_axe") || n.endsWith("_shovel") || n.endsWith("_sword")
+            || n.endsWith("_hoe") || n.endsWith("_helmet") || n.endsWith("_chestplate") || n.endsWith("_leggings") || n.endsWith("_boots")
+            || n.equals("totem_of_undying") || n.equals("elytra") || n.equals("shears") || n.equals("flint_and_steel") || n.contains("apple")
+            || n.equals("ender_chest") || n.equals("ender_pearl") || n.endsWith("_bread") || n.equals("bread") || n.startsWith("cooked_")) return false;
+        return com.aquarius.mc.block.BlockRegistry.REGISTRY.get(n) != null || n.equals("redstone") || n.endsWith("_seeds");
+    }
+
+    boolean beginReturn() {
+        var cfg = CONFIG.client.extra.litematica;
+        var inv = CACHE.getPlayerCache().getPlayerInventory();
+        boolean any = false;
+        for (int i = 9; i <= 44; i++) if (returnable(inv.get(i)) || b.isEmptyShulker(inv.get(i))) { any = true; break; }
+        if (!any) return false;
+        returnTo.clear();
+        if (cfg.emptiesSet) returnTo.add(new BlockPos(cfg.emptiesX, cfg.emptiesY, cfg.emptiesZ));
+        List<BlockPos> chests = new ArrayList<>(storageChests(cfg));
+        BlockPos at = b.playerFeet();
+        chests.sort(java.util.Comparator.comparingDouble(c -> dist2(at, c)));
+        returnTo.addAll(chests);
+        if (returnTo.isEmpty()) return false;
+        b.info("Part done: taking leftovers back to storage.");
+        job = Job.RETURN;
+        beginVisit(returnTo.removeFirst());
+        status = "returning leftovers";
+        return true;
+    }
+
+    private void returnTick(Config.Client.Extra.Litematica cfg) {
+        BlockPos at = visitPos;
+        boolean empties = cfg.emptiesSet && at != null && at.equals(new BlockPos(cfg.emptiesX, cfg.emptiesY, cfg.emptiesZ));
+        Boolean r = visitTick(c -> {
+            if (b.inventoryBusy()) return false;
+            if (b.findContainerSlot(c, x -> x == Container.EMPTY_STACK) < 0) return true;
+            int slot = empties ? b.findPlayerWindowSlot(c, b::isEmptyShulker) : b.findPlayerWindowSlot(c, st -> returnable(st) || b.isEmptyShulker(st));
+            if (slot < 0) return true;
+            b.shiftClick(c, slot);
+            return false;
+        });
+        if (r == null) return;
+        if (at != null) { indexed.remove(at); index.removeIf(x -> x.chest().equals(at)); }
+        var inv = CACHE.getPlayerCache().getPlayerInventory();
+        boolean left = false;
+        for (int i = 9; i <= 44; i++) if (returnable(inv.get(i)) || b.isEmptyShulker(inv.get(i))) { left = true; break; }
+        if (!left || returnTo.isEmpty()) {
+            if (left) b.warn("Storage is full: kept some leftovers.");
+            job = Job.NONE;
+            indexDone = false;
+            return;
+        }
+        beginVisit(returnTo.removeFirst());
     }
 
     private int zeroTrips = 0;
@@ -130,7 +210,8 @@ final class LitematicaSupply {
         var cfg = CONFIG.client.extra.litematica;
         if (startUnpack(p, want)) return true;
         if (!indexDone) { startIndex(cfg); return job != Job.NONE; }
-        return startTrip(p, want);
+        if (startTrip(p, want)) return true;
+        return staleIndex() && reindex(cfg);
     }
 
     boolean beginScaffold(BuildPlan p) {
@@ -139,7 +220,8 @@ final class LitematicaSupply {
         Set<String> want = Set.of(cfg.scaffoldItem);
         if (startUnpack(p, want)) return true;
         if (!indexDone) { startIndex(cfg); return job != Job.NONE; }
-        return startTrip(p, want);
+        if (startTrip(p, want)) return true;
+        return staleIndex() && reindex(cfg);
     }
 
     /** Drive the current job one tick. False once it has finished (or given up): the builder takes over again. */
@@ -149,6 +231,7 @@ final class LitematicaSupply {
             case INDEX -> indexTick(cfg, p);
             case TRIP -> tripTick(cfg, p);
             case UNPACK -> unpackTick(cfg, p);
+            case RETURN -> returnTick(cfg);
             default -> { }
         }
         return job != Job.NONE;
@@ -156,10 +239,32 @@ final class LitematicaSupply {
 
     // ---------------------------------------------------------------- index
 
+    private @Nullable BlockPos approach;
+    private int approachTicks = 0;
+
     private void startIndex(Config.Client.Extra.Litematica cfg) {
+        if (cfg.storageSet) {
+            int cx = (cfg.storageX1 + cfg.storageX2) / 2, cz = (cfg.storageZ1 + cfg.storageZ2) / 2;
+            BlockPos c = new BlockPos(cx, Math.max(cfg.storageY1, cfg.storageY2), cz);
+            boolean loaded = World.isChunkLoadedBlockPos(cfg.storageX1, cfg.storageZ1) && World.isChunkLoadedBlockPos(cfg.storageX2, cfg.storageZ2);
+            if (!loaded || b.distToBot(c) > 64) {
+                approach = c;
+                approachTicks = 0;
+                goal = b.pathToNear(c);
+                job = Job.INDEX;
+                status = "walking to storage";
+                b.info("Walking to the storage area first.");
+                return;
+            }
+        }
+        approach = null;
+        startIndexNear(cfg);
+    }
+
+    private void startIndexNear(Config.Client.Extra.Litematica cfg) {
         toIndex.clear();
         for (BlockPos c : storageChests(cfg)) if (!indexed.contains(c)) toIndex.add(c);
-        if (toIndex.isEmpty()) { indexDone = true; job = Job.NONE; return; }
+        if (toIndex.isEmpty()) { indexDone = true; lastIndexMs = System.currentTimeMillis(); job = Job.NONE; return; }
         // nearest first, then walk the list in order of proximity to the last one
         List<BlockPos> sorted = new ArrayList<>(toIndex);
         toIndex.clear();
@@ -181,6 +286,7 @@ final class LitematicaSupply {
         while (!toIndex.isEmpty() && indexed.contains(toIndex.peekFirst())) toIndex.removeFirst();
         if (toIndex.isEmpty()) {
             indexDone = true;
+            lastIndexMs = System.currentTimeMillis();
             job = Job.NONE;
             b.info("Storage indexed: {} shulker(s), {} source(s) in {} chest(s).", indexedShulkers(), index.size(), indexed.size());
             return;
@@ -190,6 +296,21 @@ final class LitematicaSupply {
     }
 
     private void indexTick(Config.Client.Extra.Litematica cfg, BuildPlan p) {
+        if (approach != null) {
+            approachTicks++;
+            boolean loaded = World.isChunkLoadedBlockPos(cfg.storageX1, cfg.storageZ1) && World.isChunkLoadedBlockPos(cfg.storageX2, cfg.storageZ2);
+            if (loaded && b.distToBot(approach) <= 48 || approachTicks > 20 * 180) {
+                if (BARITONE.isActive()) BARITONE.stop();
+                BlockPos was = approach;
+                approach = null;
+                if (approachTicks > 20 * 180 && !loaded) { b.warn("Couldn't get to the storage area at {}.", was); job = Job.NONE; return; }
+                toIndex.clear();
+                startIndexNear(cfg);
+                return;
+            }
+            if (!BARITONE.isActive() && approachTicks % 40 == 0) goal = b.pathToNear(approach);
+            return;
+        }
         Boolean r = visitTick(c -> {
             BlockPos at = visitPos;
             int chestSlots = Math.max(0, c.getSize() - 36);
@@ -261,6 +382,8 @@ final class LitematicaSupply {
         tripKeep.addAll(p.layerItems());
         tripKeep.addAll(p.upcomingDemand(400).keySet());
         tripKeep.addAll(mustHave);
+        tripMust.clear();
+        tripMust.addAll(mustHave);
         taken = 0;
         job = Job.TRIP;
         b.info("Storage trip: taking {} shulker/stack(s) from {} chest(s).", chosen, picks.size());
@@ -299,6 +422,10 @@ final class LitematicaSupply {
                 depositPending = false;
                 if (emptiesVisit) return true;
             }
+            if (!emptiesVisit && b.findContainerSlot(c, x -> x == Container.EMPTY_STACK) >= 0) {
+                int back = b.findPlayerWindowSlot(c, st -> b.isShulkerBox(st) && !b.isEmptyShulker(st) && unneeded(st));
+                if (back >= 0) { b.shiftClick(c, back); returned++; return false; }
+            }
             List<Src> here = picks.get(at);
             if (here == null || here.isEmpty()) { if (!emptiesVisit) readChest(at, c); return true; }
             if (b.findEmptyPlayerWindowSlot(c) < 0) {
@@ -329,6 +456,23 @@ final class LitematicaSupply {
     }
 
     private final Set<String> tripKeep = new HashSet<>();
+    private final Set<String> tripMust = new HashSet<>();
+    private int returned = 0;
+
+    private boolean unneeded(ItemStack shulker) {
+        Map<String, Integer> has = contents(shulker);
+        if (has.containsKey(CONFIG.client.extra.litematica.scaffoldItem)) return false;
+        for (String n : has.keySet()) if (tripMust.contains(n)) return false;
+        if (b.seriesActive()) {
+            BuildPlan p = b.plan();
+            if (p == null) return true;
+            Map<String, Integer> all = p.upcomingDemand(Integer.MAX_VALUE), have = loose();
+            for (String n : contents(shulker).keySet()) if (all.getOrDefault(n, 0) > have.getOrDefault(n, 0)) return false;
+            return true;
+        }
+        for (String n : contents(shulker).keySet()) if (tripKeep.contains(n)) return false;
+        return true;
+    }
 
     private int depositable(Container c) {
         String scaffold = CONFIG.client.extra.litematica.scaffoldItem;
@@ -364,8 +508,9 @@ final class LitematicaSupply {
 
     private boolean startUnpack(BuildPlan p, Set<String> mustHave) {
         var cfg = CONFIG.client.extra.litematica;
-        Map<String, Integer> need = new HashMap<>(p.upcomingDemand(Math.min(cfg.demandWindow, 800)));
+        Map<String, Integer> need = new HashMap<>(p.upcomingDemand(b.seriesActive() ? Integer.MAX_VALUE : Math.min(cfg.demandWindow, 800)));
         for (var e : loose().entrySet()) need.computeIfPresent(e.getKey(), (k, v) -> Math.max(0, v - e.getValue()));
+        for (String m : mustHave) need.merge(m, 64, Math::max);
         var inv = CACHE.getPlayerCache().getPlayerInventory();
         int bestSlot = -1;
         double bestV = 0;

@@ -351,6 +351,13 @@ public final class Config {
                 public boolean neighbourClick = true;
                 /** Also keep build shulkers in the bot's ender chest as overflow (only ones it put there itself). */
                 public boolean useEnderChest = true;
+                /** Build series (split schematic folder inside {@link #schematicsDir}); empty = single schematic. */
+                public String seriesDir = "";
+                public int seriesPart = -1;
+                /** Name this bot claims series parts under (empty = account name). */
+                public String fleetName = "";
+                /** Split defaults. */
+                public int splitBlocks = 20000;
             }
 
             /**

@@ -75,7 +75,7 @@ import static com.github.rfresh2.EventConsumer.of;
  */
 public class LitematicaBuilder extends AbstractFieldModule {
 
-    public enum Phase { IDLE, BUILD, RESTOCK, SUPPLY, EXTRAS, MISSING, PAUSED, CLEANUP, COMPLETE }
+    public enum Phase { IDLE, BUILD, RESTOCK, SUPPLY, EXTRAS, MISSING, PAUSED, CLEANUP, COMPLETE, RETURN }
 
     private enum RestockPhase { FIND, PATH, OPEN, WITHDRAW, CLOSE }
 
@@ -160,6 +160,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
     // shulkers-in-chests supply: storage index, trips, unpacking carried shulkers at the build
     private final LitematicaSupply supply = new LitematicaSupply(this);
     private final LitematicaExtras extras = new LitematicaExtras(this);
+    final LitematicaSeries series = new LitematicaSeries(this);
     private boolean extrasDone = false;
     private @Nullable Step lastStep;
     private long lastDbgMs = 0;
@@ -321,8 +322,10 @@ public class LitematicaBuilder extends AbstractFieldModule {
         BlockPos cl = cleaning;
         if (cl != null && cl.x() == x && cl.y() == y && cl.z() == z) return false;
         String name = World.getBlock(x, y, z).name();
+        if (!p.inBox(x, y, z) && series.active() && series.protects(x, y, z, name)) return !name.equals(CONFIG.client.extra.litematica.scaffoldItem);
         if (!p.inBox(x, y, z)) return isContainerBlockName(name) || name.endsWith("shulker_box");   // keep storage intact
         if (p.at(x, y, z) != null) return true;                       // a build cell: never break it
+        if (series.active() && series.isExcluded(name)) return false;
         return !name.equals(CONFIG.client.extra.litematica.scaffoldItem);
     }
 
@@ -330,19 +333,45 @@ public class LitematicaBuilder extends AbstractFieldModule {
 
     public List<String> listSchematics() {
         File dir = new File(CONFIG.client.extra.litematica.schematicsDir);
-        String[] names = dir.list((d, n) -> SchematicFormat.isSupported(n));
+        String[] names = dir.list((d, n) -> SchematicFormat.isSupported(n)
+            || new File(d, n + "/" + com.aquarius.feature.litematica.io.BuildSeries.MANIFEST).exists());
         if (names == null) return List.of();
         Arrays.sort(names);
-        return Arrays.asList(names);
+        List<String> out = new ArrayList<>();
+        for (String n : names) out.add(new File(dir, n).isDirectory() ? n + "/ (series)" : n);
+        return out;
     }
 
     public synchronized @Nullable String load(String file) {
+        if (series.active()) series.off();
+        String err = loadInternal(Path.of(CONFIG.client.extra.litematica.schematicsDir, file));
+        if (err == null) CONFIG.client.extra.litematica.schematicFile = file;
+        return err;
+    }
+
+    public synchronized @Nullable String startNextPart() {
+        plan = null;
+        phase = Phase.IDLE;
+        return start();
+    }
+
+    public String seriesSelect(String dir) { return series.select(dir); }
+    public void seriesOff() { series.off(); }
+    public String seriesStatus() { return series.status(); }
+    public @Nullable String seriesResetClaims() { return series.resetClaims(); }
+    public boolean seriesActive() { return series.active(); }
+    public @Nullable String seriesOrigin(int x, int y, int z) { return series.setOrigin(x, y, z); }
+    public @Nullable String split(String args) { return series.split(args); }
+    public @Nullable String convert(String args) { return series.convert(args); }
+    public String toolStatus() { return series.toolStatus(); }
+    public @Nullable String seriesMaterials() { return series.materials(); }
+
+    synchronized @Nullable String loadInternal(Path path) {
+        String file = path.getFileName().toString();
         try {
-            Path path = Path.of(CONFIG.client.extra.litematica.schematicsDir, file);
             Schematic s = SchematicFormat.load(path);
             this.schematic = s;
             this.plan = null;
-            CONFIG.client.extra.litematica.schematicFile = file;
             info("Loaded schematic '{}' — {}x{}x{}, {} blocks, {} materials ({} unplaceable skipped).",
                 s.name(), s.sizeX(), s.sizeY(), s.sizeZ(), s.totalBlocks(), s.materials().size(), s.skipped());
             return null;
@@ -354,9 +383,23 @@ public class LitematicaBuilder extends AbstractFieldModule {
 
     public synchronized @Nullable String start() {
         var cfg = CONFIG.client.extra.litematica;
+        boolean resume = (phase == Phase.PAUSED || phase == Phase.MISSING) && plan != null;
+        if (series.active() && !resume) {
+            String err = series.preparePart();
+            if ("WAIT".equals(err)) {
+                cfg.enabled = true;
+                syncEnabledFromConfig();
+                plan = null;
+                phase = Phase.PAUSED;
+                pauseReason = "waiting for a free series part";
+                info("No free series part right now (the ones left are under parts still being built); waiting.");
+                return null;
+            }
+            if (err != null) return err;
+        }
         if (schematic == null) return "No schematic loaded. Use `load <file>` first.";
         if (!cfg.originSet) return "Origin not set. Use `origin <x y z>` or `origin here`.";
-        if ((phase == Phase.PAUSED || phase == Phase.MISSING) && plan != null) {   // resume
+        if (resume) {
             phase = Phase.BUILD;
             missing = Map.of();
             visitedContainers.clear();
@@ -386,7 +429,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
     }
 
     public synchronized void pause() {
-        if (phase == Phase.BUILD || phase == Phase.RESTOCK || phase == Phase.SUPPLY || phase == Phase.EXTRAS || phase == Phase.CLEANUP) {
+        if (phase == Phase.BUILD || phase == Phase.RESTOCK || phase == Phase.SUPPLY || phase == Phase.EXTRAS || phase == Phase.CLEANUP || phase == Phase.RETURN) {
             supply.cancel();
             phase = Phase.PAUSED;
             pauseReason = "paused by command";
@@ -398,6 +441,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
     }
 
     public synchronized void stop() {
+        series.release();
         CONFIG.client.extra.litematica.enabled = false;
         supply.cancel();
         phase = Phase.IDLE;
@@ -446,6 +490,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
             if (!World.isChunkLoadedChunkPos(cx, cz)) return;
             if (--reconnectGrace > 0) return;
         }
+        { BuildPlan sp = plan; series.tick(phase, sp == null ? 0 : sp.doneCount()); }
         if (phase == Phase.IDLE || phase == Phase.PAUSED || phase == Phase.MISSING || phase == Phase.COMPLETE) return;
         BuildPlan p = plan;
         if (p == null) { phase = Phase.IDLE; return; }
@@ -460,6 +505,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
             case BUILD -> buildTick(cfg, p);
             case RESTOCK -> restockTick(cfg, p);
             case SUPPLY -> { if (!supply.tick(p)) phase = Phase.BUILD; }
+            case RETURN -> { if (!supply.tick(p)) { phase = Phase.COMPLETE; disarmPathing(); } }
             case EXTRAS -> {
                 int r = extras.tick(p, supply);
                 if (r == 1) { extrasDone = true; phase = Phase.BUILD; }
@@ -1451,6 +1497,11 @@ public class LitematicaBuilder extends AbstractFieldModule {
         info(msg);
         inGameAlertActivePlayer("<green>Litematica " + msg);
         discordNotification(Embed.builder().title("Build complete").description(msg).successColor());
+        series.onComplete(placedCount);
+        if (series.active() && supply.beginReturn()) {
+            phase = Phase.RETURN;
+            armPathing();
+        }
     }
 
     // ---------------------------------------------------------------- restock (nearby chests / placed shulkers)
