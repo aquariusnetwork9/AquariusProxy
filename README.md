@@ -2,7 +2,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/MC-1.21.4-brightgreen.svg" alt="Minecraft"/>
-  <img src="https://img.shields.io/badge/version-6.0.0-blue.svg" alt="Version"/>
+  <img src="https://img.shields.io/badge/version-6.1.0-blue.svg" alt="Version"/>
   <img src="https://img.shields.io/badge/release-stable-brightgreen.svg" alt="Stable"/>
   <img src="https://img.shields.io/badge/license-AGPL--3.0-orange.svg" alt="License"/>
   <a href="https://github.com/aquariusnetwork9/AquariusProxy/releases"><img src="https://img.shields.io/github/downloads/aquariusnetwork9/AquariusProxy/total.svg?label=downloads&color=success" alt="Downloads"/></a>
@@ -22,12 +22,27 @@ It keeps everything ZenithProxy does — an always-online account you can also l
 
 ## Contents
 
+- [What's new in 6.1](#whats-new-in-61)
 - [What's new in 6.0](#whats-new-in-60)
 - [What's different from ZenithProxy](#whats-different-from-zenithproxy)
 - [Quick start](#quick-start)
 - [Built-in modules](#built-in-modules)
 - [Plugins](#plugins)
 - [Credits & license](#credits--license)
+
+---
+
+## What's new in 6.1
+
+6.1.0 is a stable release, built by GitHub Actions with a signed build-provenance attestation and published on the Aquarius Launcher's `java.1.21.4` channel. Full notes: **[What's New →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Whats-New)**.
+
+| Change | Status |
+| --- | --- |
+| **Litematica builder for big builds** — reads WorldEdit `.schem` / `.schematic` and converts between formats; splits a huge schematic into parts that several bots build together from one storage; fast placing of plain blocks (about 3× faster); elytra travel; take-what's-needed, hand-back, crafting and ender chest storage options; `.litematica check` material check. [Guide →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Litematica) | ⚠️ Grim test server, set to the placement limits measured on 2b2t |
+| **Renamer** (`.rename`) — names items at an anvil from an input chest to an output chest. | ⚠️ Grim test server |
+| **BundleMaker** (`.bundlemaker`) — crafts, dyes and packs bundles, automatically from supply chests. | ⚠️ Grim test server |
+| **KitMaker bundles** — kits can hold bundles with exact contents. | ⚠️ Grim test server |
+| **AutoCrafter shulker recolouring** — `.autocraft add recolor <color>` keeps contents and names and crafts the dye from flowers. | ⚠️ Grim test server |
 
 ---
 
@@ -116,7 +131,7 @@ gh attestation verify AquariusProxy.jar --repo aquariusnetwork9/AquariusProxy
 
 Each module below links to its wiki page for the setup guide and commands.
 
-> **Validation status (6.0.0):** every feature is live-validated on 2b2t **except** the ones marked ⚠️ — **PearlDrop**, the **Enchanter**, the **Litematica builder**, the **HighwayBuilder** and ElytraPilot's **multi-leg long-haul** trip planner — which are built and tested on a Grim server but not yet fully run live.
+> **Validation status (6.1.0):** every feature is live-validated on 2b2t **except** the ones marked ⚠️ — **PearlDrop**, the **Enchanter**, the **Litematica builder**, the **HighwayBuilder**, the **Renamer**, **BundleMaker** and ElytraPilot's **multi-leg long-haul** trip planner — which are built and tested on a Grim server but not yet fully run live.
 
 ### AquariusMiner — AFK quarry
 
