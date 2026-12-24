@@ -24,6 +24,10 @@ public class InventoryCache {
     private int activeContainerId = -1;
     private long containerOpenedAt = 0L;
     private long lastContainerClick = 0L;
+    /** Inventory packets from the server (slot / whole-window updates), counted so modules can wait for an answer. */
+    private final java.util.concurrent.atomic.AtomicLong serverUpdates = new java.util.concurrent.atomic.AtomicLong();
+    public long serverUpdates() { return serverUpdates.get(); }
+    public void countServerUpdate() { serverUpdates.incrementAndGet(); }
     @Nullable private ItemStack mouseStack = Container.EMPTY_STACK;
 
     public InventoryCache() {

@@ -21,6 +21,7 @@ public class ContainerSetContentHandler implements ClientEventLoopPacketHandler<
         } else {
             CLIENT_LOG.warn("Received container set content packet for unknown container id {}", packet.getContainerId());
         }
+        CACHE.getPlayerCache().getInventoryCache().countServerUpdate();
         syncPlayerEquipmentWithSpectatorsFromCache();
         return true;
     }

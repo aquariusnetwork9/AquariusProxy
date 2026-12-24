@@ -2,6 +2,12 @@ package com.aquarius.module.impl;
 
 import com.github.rfresh2.EventConsumer;
 import com.aquarius.cache.data.inventory.Container;
+import org.geysermc.mcprotocollib.protocol.data.game.inventory.ShiftClickItemAction;
+import org.geysermc.mcprotocollib.protocol.data.game.inventory.ClickItemAction;
+import com.aquarius.feature.inventory.actions.ShiftClick;
+import com.aquarius.feature.inventory.actions.ClickItem;
+import com.aquarius.feature.inventory.actions.InventoryAction;
+import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.event.client.ClientBotTick;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.mc.block.BlockPos;
@@ -29,6 +35,7 @@ import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.BARITONE;
 import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
+import static com.aquarius.Globals.INVENTORY;
 
 /**
  * Kit Maker — mass-produce filled kit shulkers from a template + a floor-level chest layout.
@@ -73,6 +80,15 @@ public class KitMaker extends AbstractFieldModule {
     private State state = State.IDLE;
     private int step;
     private int timer;
+    /** Server inventory-update count when the current wait began (-1 = not waiting on the server). */
+    private long awaitFrom = -1;
+    /** Fast pace: the fill plan for the open shulker was already sent. */
+    private boolean fillPlanned;
+    private long fillStartMs;
+    /** Inventory slot (9-44) of the bot's own pickaxe at start: it breaks the kit shulkers, so it is never used as kit
+     *  material even when the template holds the same pickaxe (-1 = none). */
+    private int ownPickaxeInvSlot = -1;
+    private int fillPlanClicks, fillSlowClicks;
     private int attempts;
     private @Nullable GoalNear pathGoal;
 
@@ -139,6 +155,7 @@ public class KitMaker extends AbstractFieldModule {
         bundleMode = activeBundleMode();
         bNeeds = null; bNeedIdx = 0; bBundleSlot = -1; bStaged.clear(); bStageSlot = -1;
         setBreakingAllowed(false);                 // forbidden until a harvest phase (bundle mode never breaks)
+        ownPickaxeInvSlot = findOwnPickaxe();
         go(State.SCAN_TEMPLATE);
         info("Kit Maker: reading the {} template + scanning the chest layout.", bundleMode ? "bundle" : "shulker");
     }
@@ -226,8 +243,35 @@ public class KitMaker extends AbstractFieldModule {
         }
         if (hazardPaused) { hazardPaused = false; info("Kit Maker: clear - resuming."); }
 
-        if (timer > 0) { timer--; return; }
+        if (timer > 0) {
+            // fast pace: a wait ends one tick after the server answered (an inventory packet)
+            // (only with a window open: a placed shulker's item count changes before the block shows up)
+            if (cfg.fastPace && awaitFrom >= 0 && openContainerId() != 0
+                && CACHE.getPlayerCache().getInventoryCache().serverUpdates() > awaitFrom) {
+                awaitFrom = -1;
+                if (timer > 1) timer = 1;
+            }
+            timer--;
+            return;
+        }
+        long u0 = CACHE.getPlayerCache().getInventoryCache().serverUpdates();
+        tickState();
+        awaitFrom = timer > 0 ? u0 : -1;
+    }
 
+    /** Ticks to wait after clicks the client already predicted: about one round trip. */
+    private static int predictedWait() {
+        long ping;
+        try { ping = com.aquarius.Proxy.getInstance().getClient().getPing(); } catch (Exception e) { ping = 100; }
+        return (int) Math.max(1, Math.min(CONFIG.client.extra.kitMaker.settleTicks, (ping + 49) / 50 + 1));
+    }
+
+    private void burst(List<InventoryAction> actions) {
+        INVENTORY.submit(InventoryActionRequest.builder().owner(this).actions(actions)
+            .actionDelayTicks(0).priority(ACTION_PRIORITY).build());
+    }
+
+    private void tickState() {
         switch (state) {
             case SCAN_TEMPLATE -> tickScanTemplate();
             case SCAN_LAYOUT -> tickScanLayout();
@@ -514,7 +558,7 @@ public class KitMaker extends AbstractFieldModule {
                 if (c != null) classify(cand, c);
                 closeContainer();
                 scanQueue.remove(0);
-                step = 1; timer = cfg.actionDelayTicks;
+                step = 1; timer = cfg.fastPace ? 1 : cfg.actionDelayTicks;
             }
         }
     }
@@ -689,13 +733,33 @@ public class KitMaker extends AbstractFieldModule {
                 if (c == null) { timer = cfg.fillDelayTicks; return; }
                 List<Need> needs = aggregateNeeds();
                 int chestSlots = Math.max(0, c.getSize() - 36);
+                if (cfg.fastPace && !inventoryBusy()) {
+                    // every needed stack in this chest in one burst (the click budget spaces them if needed)
+                    int[] want = new int[needs.size()];
+                    for (int n = 0; n < needs.size(); n++) want[n] = needs.get(n).count() - liveInvCount(needs.get(n).slot());
+                    int free = 0;
+                    for (int i = c.getSize() - 36; i < c.getSize(); i++) if (c.getItemStack(i) == Container.EMPTY_STACK) free++;
+                    List<InventoryAction> pulls = new ArrayList<>();
+                    for (int i = 0; i < chestSlots && free > 0; i++) {
+                        ItemStack cs = c.getItemStack(i);
+                        if (cs == Container.EMPTY_STACK) continue;
+                        for (int n = 0; n < needs.size(); n++) {
+                            if (want[n] <= 0 || !matchesSlot(cs, needs.get(n).slot())) continue;
+                            want[n] -= cs.getAmount();
+                            free--;
+                            pulls.add(new ShiftClick(c.getContainerId(), i, ShiftClickItemAction.LEFT_CLICK));
+                            break;
+                        }
+                    }
+                    if (!pulls.isEmpty()) { burst(pulls); timer = predictedWait(); return; }
+                }
                 int slot = -1;
                 for (int i = 0; i < chestSlots; i++) {
                     ItemStack cs = c.getItemStack(i);
                     if (cs != Container.EMPTY_STACK && windowHasRoomFor(c, cs) && satisfiesUnmetNeed(cs, needs)) { slot = i; break; }
                 }
                 if (slot != -1) { if (!inventoryBusy()) shiftClick(c, slot); timer = cfg.fillDelayTicks; }
-                else { closeContainer(); srcIdx++; step = 0; timer = cfg.actionDelayTicks; }   // nothing more needed here
+                else { closeContainer(); srcIdx++; step = 0; timer = cfg.fastPace ? 1 : cfg.actionDelayTicks; }   // nothing more needed here
             }
         }
     }
@@ -767,7 +831,7 @@ public class KitMaker extends AbstractFieldModule {
                 open(placedShulker); timer = cfg.settleTicks; step = 1; attempts = 0;
             }
             case 1 -> {
-                if (openContainerId() != 0) { fillIdx = 0; step = 2; timer = cfg.fillDelayTicks; }
+                if (openContainerId() != 0) { fillIdx = 0; step = 2; fillPlanned = false; timer = cfg.fastPace ? 1 : cfg.fillDelayTicks; }
                 else if (++attempts >= 6) abort("placed shulker wouldn't open");
                 else { open(placedShulker); timer = cfg.settleTicks; }
             }
@@ -778,12 +842,33 @@ public class KitMaker extends AbstractFieldModule {
     private void fillStep() {
         var cfg = CONFIG.client.extra.kitMaker;
         if (openContainerId() == 0) { abort("shulker closed unexpectedly while filling"); return; }
-        if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
+        if (inventoryBusy()) { timer = cfg.fastPace ? 1 : cfg.fillDelayTicks; return; }
         Container c = openContainer();
         if (c == null) { timer = cfg.fillDelayTicks; return; }
+        if (cfg.fastPace && !fillPlanned && cursorEmpty()) {
+            // the whole kit as one burst of predicted clicks; the one-click path below then checks every slot
+            // and fixes anything the server answered differently
+            fillPlanned = true;
+            fillStartMs = System.currentTimeMillis();
+            fillSlowClicks = 0;
+            List<InventoryAction> plan = planFill(c);
+            fillPlanClicks = plan.size();
+            if (!plan.isEmpty()) { burst(plan); timer = predictedWait(); return; }
+        }
+        if (cfg.fastPace) {                                        // check every finished slot in one go
+            while (fillIdx < template.size() && cursorEmpty()) {
+                KitSlot k = template.get(fillIdx);
+                ItemStack at = c.getItemStack(k.index());
+                if (at == Container.EMPTY_STACK || !matchesSlot(at, k) || at.getAmount() < k.count()) break;
+                fillIdx++;
+            }
+        }
 
         if (fillIdx >= template.size()) {                          // done: stash any leftover cursor, then break
             if (!cursorEmpty()) { stashCursor(c); timer = cfg.fillDelayTicks; return; }
+            if (cfg.fastPace && fillStartMs > 0)
+                info("Kit Maker: filled in {} ms ({} planned clicks, {} one-by-one).", System.currentTimeMillis() - fillStartMs, fillPlanClicks, fillSlowClicks);
+            fillStartMs = 0;
             closeContainer(); go(State.BREAK_SHULKER); return;
         }
 
@@ -805,19 +890,101 @@ public class KitMaker extends AbstractFieldModule {
         ItemStack cursor = mouseStack();
         if (cursor == Container.EMPTY_STACK || !matchesSlot(cursor, ks)) {
             if (cursor != Container.EMPTY_STACK) { stashCursor(c); timer = cfg.fillDelayTicks; return; }  // wrong item held
-            int src = findPlayerWindowSlot(c, s -> matchesSlot(s, ks));
+            int ownPick = ownPickaxeWindowSlot(c);
+            int src = -1;
+            for (int i = Math.max(0, c.getSize() - 36); i < c.getSize(); i++) if (i != ownPick && matchesSlot(c.getItemStack(i), ks)) { src = i; break; }
             if (src == -1) {
                 if (cfg.allowPartial) { fillIdx++; timer = cfg.fillDelayTicks; return; }   // partial kit: leave slot empty, next
                 doneReason = "ran out of " + itemNameOf(ks) + " while filling"; closeContainer(); go(State.DONE); return;
             }
             leftClick(c, src);                                     // grab the whole player stack onto the cursor
+            fillSlowClicks++;
             timer = cfg.fillDelayTicks; return;
         }
 
         // cursor holds the right item: deposit into idx
         if (current == 0 && cursor.getAmount() == needed) leftClick(c, idx);   // whole cursor into empty slot (one action)
         else rightClick(c, idx);                                                // one at a time (partial counts)
+        fillSlowClicks++;
         timer = cfg.fillDelayTicks;
+    }
+
+    /**
+     * Fast pace: every click that fills the open shulker from the inventory, simulated on a copy of the window.
+     * Whole stacks go in with a pick-up + put-down; partial counts with right clicks and the rest put back. Unknown or
+     * mismatched slots are left to the one-click path.
+     */
+    private List<InventoryAction> planFill(Container c) {
+        int size = c.getSize(), cid = c.getContainerId();
+        ItemStack[] w = new ItemStack[size];
+        for (int i = 0; i < size; i++) w[i] = c.getItemStack(i) == Container.EMPTY_STACK ? Container.EMPTY_STACK : c.getItemStack(i).clone();
+        List<InventoryAction> out = new ArrayList<>();
+        int ownPick = ownPickaxeWindowSlot(c);
+        for (KitSlot ks : template) {
+            int idx = ks.index();
+            if (idx < 0 || idx >= size - 36) continue;
+            ItemStack in = w[idx];
+            if (in != Container.EMPTY_STACK && !matchesSlot(in, ks)) continue;
+            int cur = in == Container.EMPTY_STACK ? 0 : in.getAmount();
+            int guard = 0;
+            while (cur < ks.count() && guard++ < 8) {
+                int d = ks.count() - cur, src = -1;
+                for (int i = size - 36; i < size; i++) {           // prefer a stack of exactly the missing count
+                    ItemStack s = w[i];
+                    if (i == ownPick || s == Container.EMPTY_STACK || !matchesSlot(s, ks)) continue;
+                    if (src == -1 || s.getAmount() == d && w[src].getAmount() != d) src = i;
+                }
+                if (src == -1) break;
+                ItemStack s = w[src];
+                int m = s.getAmount();
+                if (m <= d) {                                      // the whole stack goes in
+                    out.add(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
+                    out.add(new ClickItem(cid, idx, ClickItemAction.LEFT_CLICK));
+                    w[idx] = new ItemStack(s.getId(), cur + m, s.getDataComponents());
+                    w[src] = Container.EMPTY_STACK;
+                    cur += m;
+                } else if (cur == 0 && d >= (m + 1) / 2) {         // most of the stack: put it all in, take half
+                    int half = (m + 1) / 2, back = d - (m - half);  // back again, return the rest
+                    out.add(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
+                    out.add(new ClickItem(cid, idx, ClickItemAction.LEFT_CLICK));
+                    out.add(new ClickItem(cid, idx, ClickItemAction.RIGHT_CLICK));   // empty cursor: picks up half
+                    for (int k = 0; k < back; k++) out.add(new ClickItem(cid, idx, ClickItemAction.RIGHT_CLICK));
+                    out.add(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
+                    w[idx] = new ItemStack(s.getId(), d, s.getDataComponents());
+                    w[src] = new ItemStack(s.getId(), m - d, s.getDataComponents());
+                    cur = d;
+                } else {                                           // a few: one at a time, the rest goes back
+                    if (d > 32) break;                             // long right-click runs: leave to the slow path
+                    out.add(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
+                    for (int k = 0; k < d; k++) out.add(new ClickItem(cid, idx, ClickItemAction.RIGHT_CLICK));
+                    out.add(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
+                    w[idx] = new ItemStack(s.getId(), cur + d, s.getDataComponents());
+                    w[src] = new ItemStack(s.getId(), m - d, s.getDataComponents());
+                    cur += d;
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The best pickaxe the bot carries (hotbar first): netherite, diamond, iron, stone, golden, wooden. */
+    private int findOwnPickaxe() {
+        String[] tiers = {"netherite", "diamond", "iron", "stone", "golden", "wooden"};
+        var inv = CACHE.getPlayerCache().getPlayerInventory();
+        for (String t : tiers) {
+            for (int i = 36; i <= 44; i++) if ((t + "_pickaxe").equals(itemName(inv.get(i)))) return i;
+            for (int i = 9; i <= 35; i++) if ((t + "_pickaxe").equals(itemName(inv.get(i)))) return i;
+        }
+        return -1;
+    }
+
+    /** Window slot of the bot's own pickaxe while it still sits where it was at start, else -1. */
+    private int ownPickaxeWindowSlot(Container c) {
+        if (ownPickaxeInvSlot < 9) return -1;
+        int w = c.getContainerId() == 0 ? ownPickaxeInvSlot : c.getSize() - 36 + (ownPickaxeInvSlot - 9);
+        if (w < 0 || w >= c.getSize()) return -1;
+        String n = itemName(c.getItemStack(w));
+        return n != null && n.endsWith("_pickaxe") ? w : -1;
     }
 
     /** Drop the held cursor stack into the first empty player-window slot. */
@@ -1126,11 +1293,13 @@ public class KitMaker extends AbstractFieldModule {
         if (openContainerId() != 0) {
             Container c = openContainer();
             if (c == null) return 0;
-            int size = c.getSize();
-            for (int i = size - 36; i < size; i++) { ItemStack s = c.getItemStack(i); if (matchesSlot(s, slot)) n += s.getAmount(); }
+            int size = c.getSize(), own = ownPickaxeWindowSlot(c);
+            for (int i = size - 36; i < size; i++) { ItemStack s = c.getItemStack(i); if (i != own && matchesSlot(s, slot)) n += s.getAmount(); }
         } else {
             List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
-            for (int i = 9; i <= 44; i++) { ItemStack s = inv.get(i); if (matchesSlot(s, slot)) n += s.getAmount(); }
+            int own = ownPickaxeInvSlot >= 9 && itemName(inv.get(ownPickaxeInvSlot)) != null
+                && itemName(inv.get(ownPickaxeInvSlot)).endsWith("_pickaxe") ? ownPickaxeInvSlot : -1;
+            for (int i = 9; i <= 44; i++) { ItemStack s = inv.get(i); if (i != own && matchesSlot(s, slot)) n += s.getAmount(); }
         }
         return n;
     }

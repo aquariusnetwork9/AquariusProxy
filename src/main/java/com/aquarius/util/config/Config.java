@@ -107,6 +107,11 @@ public final class Config {
 
         public static final class Inventory {
             public int actionDelayTicks = 5;
+            /** Max container clicks inside clickBudgetWindowMs (0 = no limit). 2b2t kicks on the 80th click in 4 s. */
+            public int clickBudget = 75;
+            public int clickBudgetWindowMs = 4500;
+            /** Max recipe-book clicks inside the same window (0 = no limit). 2b2t kicks on the 20th in 4 s. */
+            public int recipeBudget = 18;
             public boolean autoCloseOpenContainers = true;
             public int autoCloseOpenContainerAfterSeconds = 60;
             public boolean ncpStrict = false;
@@ -2372,6 +2377,9 @@ public final class Config {
                  *  instead of aborting the whole run. Lets a 16-item template with under-stocked sources still produce
                  *  kits, and lets the final kit complete when a source runs dry. */
                 public boolean allowPartial = true;
+                /** Gather and fill clicks go out in bursts (inside the inventory click budget) and waits end as soon
+                 *  as the server answers, instead of one click every fillDelayTicks and fixed settle waits. */
+                public boolean fastPace = true;
 
                 /** Disconnect from the server when the run completes (clean AFK finish). */
                 public boolean autoDisconnect = false;
@@ -2667,6 +2675,9 @@ public final class Config {
                 public final java.util.Map<String, String> bannerDesigns = new java.util.LinkedHashMap<>();
                 public final java.util.Map<String, String> fireworkDesigns = new java.util.LinkedHashMap<>();
                 public boolean stations = true;
+                /** Clicks go out in bursts (inside the inventory click budget) and waits end as soon as the server
+                 *  answers, instead of one click a tick and fixed settle waits. */
+                public boolean fastPace = true;
             }
 
             public static final class Waypoints {

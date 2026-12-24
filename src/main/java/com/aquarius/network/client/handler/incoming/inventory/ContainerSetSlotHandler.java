@@ -21,6 +21,7 @@ public class ContainerSetSlotHandler implements ClientEventLoopPacketHandler<Cli
                 CLIENT_LOG.warn("Received container set slot packet for unknown container id {}", packet.getContainerId());
             }
         }
+        CACHE.getPlayerCache().getInventoryCache().countServerUpdate();
         SpectatorSync.syncPlayerEquipmentWithSpectatorsFromCache();
         return true;
     }

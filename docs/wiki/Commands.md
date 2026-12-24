@@ -1140,6 +1140,12 @@ Show and interact with the player's inventory or containers.
 
   ```inventory actionDelayTicks <ticks>```
 
+  ```inventory clickBudget <clicks>  (max clicks per window, 0 = no limit; 2b2t kicks on the 80th in 4 s)```
+
+  ```inventory clickBudget window <ms>```
+
+  ```inventory recipeBudget <clicks>  (max recipe-book clicks per window, 0 = no limit; 2b2t kicks on the 20th in 4 s)```
+
   ```inventory ncpStrict on/off```
 
   ```inventory autoCloseOpenContainers on/off```
@@ -1754,6 +1760,10 @@ example kit, auto-classifies nearby ground containers, then fills + deposits kit
 
   ```kitmaker autodc on/off  (disconnect when done)```
 
+  ```kitmaker fast on/off  (bursts of clicks inside the inventory click budget, waits end when the server answers)```
+
+  ```kitmaker pace <settle> <action> <fill> <placeVerify>  (ticks: wait after opening, between steps, between clicks, after placing)```
+
   ```kitmaker status  (print the discovered layout)```
 
   ```kitmaker panel  (post an interactive kit-maker panel to Discord: match dropdown + toggles + template/scan modals + run)```
@@ -1953,6 +1963,8 @@ Output to the inventory, a chest, or shulker boxes placed, filled and stored in 
 
   ```autocraft pace <click> <settle> <action>```
 
+  ```autocraft fast on/off  (bursts inside the inventory click budget, waits end when the server answers)```
+
   ```autocraft recheck <seconds>  (0 = stop when targets are met)```
 
   ```autocraft recipes <item>```
@@ -2042,6 +2054,45 @@ full holders in the output chest, round after round, until the supplies run out.
   ```bundlemaker pace <click> <settle>```
 
   ```bundlemaker status```
+
+
+### invprobe
+
+Measures how fast the server takes inventory clicks, container opens and crafting, and checks each run
+
+against the server's own copy of the window (close + reopen). Results go to invprobe-results.txt.
+
+Rates: eN = one click every N ticks, N = N clicks a tick, all = every click in one tick.
+
+Items it moves are moved back; crafts are reversible (ingots <-> blocks) and undone.
+
+**Aliases:** `ip`
+
+**Usage**
+
+  ```invprobe scan  (open each chest/barrel in reach once, list contents + open times)```
+
+  ```invprobe shift <x> <y> <z> <rate>  (chest -> inventory -> chest with shift-clicks)```
+
+  ```invprobe swap <x> <y> <z> <rate>  (hotbar-key swaps)```
+
+  ```invprobe pickup <x> <y> <z> <rate>  (pick up + put down pairs)```
+
+  ```invprobe sweep <x> <y> <z> [shift,swap,pickup]  (each kind at e4 e2 1 2 4 8 all, stops a kind at its first miss)```
+
+  ```invprobe take <x> <y> <z> <item> <stacks>  (test materials into the inventory)```
+
+  ```invprobe putback <x> <y> <z> [item]  (everything taken, or every stack of item, goes back into that chest)```
+
+  ```invprobe burst <x> <y> <z> <clicks> <rate> [quietTicks]  (exact number of swap clicks after a quiet spell, default 100 ticks)```
+
+  ```invprobe recipes [filter]  (the bot's recipe book)```
+
+  ```invprobe recipe <input> <up|down> <clicks> <gapTicks>  (recipe-book clicks at the table: how many the server takes)```
+
+  ```invprobe craft <input> <stack|recipe|drag> <rounds>  (ingots -> blocks for n rounds, then all back)```
+
+  ```invprobe status / results / stop```
 
 
 ### banner

@@ -49,6 +49,7 @@ public class CommandManager {
         new AutoCrafterCommand(),
         new RenamerCommand(),
         new BundleMakerCommand(),
+        new InvProbeCommand(),
         new BannerCommand(),
         new FireworkCommand(),
         new AuthCommand(),

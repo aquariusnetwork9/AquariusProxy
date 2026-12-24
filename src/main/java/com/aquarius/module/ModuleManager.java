@@ -30,6 +30,7 @@ public class ModuleManager {
             new AutoCrafter(),
             new Renamer(),
             new BundleMaker(),
+            new InvProbe(),
             new AquariusSniffer(),
             new AutoArmor(),
             new AutoDisconnect(),
