@@ -16,6 +16,8 @@ It keeps everything ZenithProxy does — an always-online account you can also l
 
 > 📖 **Setup guides, configuration, and the full command reference live on the [AquariusProxy Wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki).** This README is just an overview of what's here.
 
+> 🖥 **Run and control your bots from your browser with [Aquarius Bot Manager](https://github.com/aquariusnetwork9/Aquarius-Bot-Manager) (ABM).** It installs Java and AquariusProxy for you, runs as many bots as you like on one machine, and gives each one a live 3D view, a map, its inventory, a console, and switches and settings for the modules on its [Control Surface](https://github.com/aquariusnetwork9/Aquarius-Bot-Manager/wiki/Control-Surface), with their own tabs for the builder, the AutoCrafter, the Renamer and the BundleMaker. It's the easiest way to run AquariusProxy.
+
 > AquariusProxy implements only the Minecraft network protocol (no rendering / lighting / world-gen). It reads, modifies, cancels, and injects packets in either direction. See the original [ZenithProxy](https://github.com/rfresh2/ZenithProxy) project for the proxy fundamentals and the [2b2t.vc wiki](https://wiki.2b2t.vc) for the full **stock** command reference.
 
 ---
@@ -103,6 +105,8 @@ Everything from upstream ZenithProxy (AntiAFK, AutoEat, KillAura, AutoTotem, Aut
 ---
 
 ## Quick start
+
+**Easiest:** install [Aquarius Bot Manager](https://github.com/aquariusnetwork9/Aquarius-Bot-Manager/wiki/Installation), click **🚀 Deploy** and pick **AquariusProxy**. ABM downloads Java and the jar for you, and you control the bot from the dashboard. To run it by hand instead, read on.
 
 > ⚠️ **Java only — supported platforms & specs.** AquariusProxy is validated **only on the Java release channel** (the `.jar`, run on **Java 21+**) on **Windows, Ubuntu/Linux, and macOS**. The native GraalVM (`linux`) build and any other OS or runtime are **not tested or validated** — use the Java jar. The JVM + ViaVersion need roughly **600 MB on top of the OS**, so run it on a host with **at least 1 GB of RAM (2 GB recommended)**. A 512 MB VPS is **not** enough.
 
