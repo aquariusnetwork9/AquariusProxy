@@ -1758,6 +1758,10 @@ example kit, auto-classifies nearby ground containers, then fills + deposits kit
 
   ```kitmaker panel  (post an interactive kit-maker panel to Discord: match dropdown + toggles + template/scan modals + run)```
 
+  ```kitmaker bundle <slot> add <item> <count>  (active kit: put items in the bundle at that shulker slot)```
+
+  ```kitmaker bundle <slot> clear  /  bundle <slot> list```
+
 
 ### stashscanner
 
@@ -1917,6 +1921,8 @@ Output to the inventory, a chest, or shulker boxes placed, filled and stored in 
 
   ```autocraft add repair <item|all>  (one-shot: combine damaged unenchanted copies in the grid)```
 
+  ```autocraft add recolor <color> [count|all]  (one-shot: dye shulker boxes of other colours; contents and names are kept)```
+
   ```autocraft stations on/off  (use stonecutter + smithing recipes, e.g. netherite gear, stone slabs)```
 
   ```autocraft del <item>```
@@ -1954,6 +1960,88 @@ Output to the inventory, a chest, or shulker boxes placed, filled and stored in 
   ```autocraft plan <item> <count>  (dry run from the inventory)```
 
   ```autocraft status```
+
+
+### rename
+
+Names items at an anvil. Takes matching items from nearby chests (or one input chest), renames each
+
+stack in the anvil, pays the levels itself from a chest of XP bottles, and puts the named items in the
+
+output chest. A whole stack is renamed for one level.
+
+**Aliases:** `renamer` / `namer`
+
+**Usage**
+
+  ```rename on/off```
+
+  ```rename add <item|shulkers|all> <name>  (shulkers = any colour; all = every item in the input chest)```
+
+  ```rename del <item|all>```
+
+  ```rename list```
+
+  ```rename clear```
+
+  ```rename input here  /  input <x> <y> <z>  /  input clear  (only take from this chest)```
+
+  ```rename output here  /  output <x> <y> <z>  /  output clear  (default: the first empty chest found)```
+
+  ```rename max <items>  (stop after this many, 0 = everything; stacks are never split)```
+
+  ```rename radius <n>```
+
+  ```rename xp on/off  (throw XP bottles from a nearby chest for the levels)```
+
+  ```rename xpreserve <bottles>```
+
+  ```rename reserve <slots>  (inventory slots kept free)```
+
+  ```rename pace <action> <settle> <fill>```
+
+  ```rename status```
+
+
+### bundlemaker
+
+Crafts bundles from string and leather in the inventory grid and packs empty bundles into holder bundles
+
+(16 to a holder by default). With automate on, it takes string and leather from supply chests and puts
+
+full holders in the output chest, round after round, until the supplies run out.
+
+**Aliases:** `bundles`
+
+**Usage**
+
+  ```bundlemaker on/off```
+
+  ```bundlemaker craft on/off  (craft bundles from string + leather)```
+
+  ```bundlemaker pack on/off  (pack empty bundles into holders)```
+
+  ```bundlemaker perholder <1-16>```
+
+  ```bundlemaker dye <color|off>  (dye every crafted bundle before packing, 1 dye each)```
+
+  ```bundlemaker dyed on/off  (also pack bundles of any colour)```
+
+  ```bundlemaker automate on/off  (supply chests -> craft + pack -> output chest)```
+
+  ```bundlemaker leather here | <x> <y> <z>```
+
+  ```bundlemaker string here | <x> <y> <z>```
+
+  ```bundlemaker dyechest here | <x> <y> <z>```
+
+  ```bundlemaker output here | <x> <y> <z>```
+
+  ```bundlemaker trip <stacks>  (stacks of string and of leather taken per round)```
+
+  ```bundlemaker pace <click> <settle>```
+
+  ```bundlemaker status```
 
 
 ### banner
@@ -3128,7 +3216,7 @@ for the mod to render, and routes allow-listed commands the mod sends back.
 
 ### litematica
 
-Auto-build a structure from a Litematica .litematic (or vanilla .nbt) schematic, layer by layer from one
+Auto-build a structure from a .litematic, .schem (WorldEdit), old .schematic (MCEdit) or vanilla .nbt schematic, layer by layer from one
 
 corner, in the exact block states (stairs, slabs, logs, doors, ...). Blocks are airplaced; out-of-reach
 
@@ -3164,6 +3252,28 @@ removed at the end. Out of a material with no stock: pauses and alerts (or keeps
 
   ```litematica reach <blocks>          (max place distance, default 4.5)```
 
+  ```litematica settle <ticks>          (wait after each place before checking it, default 8; lower on low ping)```
+
+  ```litematica fast <on/off>           (pipelined plain blocks: several a tick, no turn/settle each; 2b2t-safe budget)```
+
+  ```litematica fast burst <n>          (places sent at once after a pause, default 4)```
+
+  ```litematica elytra <on/off>         (fly with elytra + rockets to high / far spots instead of pillaring)```
+
+  ```litematica elytra rise <n> | distance <n> | swapback <on/off> (when to fly; chestplate back after)```
+
+  ```litematica probe reach <item>      (place at rising distances: what reach the server accepts)```
+
+  ```litematica probe rate <ticks> <item> [jump] (a wall, one place every n ticks: how fast it accepts)```
+
+  ```litematica probe rot <degrees> <item> (place looking beside the block: rotation check)```
+
+  ```litematica probe face <item>       (click the face pointing away: position check)```
+
+  ```litematica probe multi <perTick> <item> (several places in one tick, one look: how many per tick it takes)```
+
+  ```litematica probe status|stop```
+
   ```litematica stop                    (stop and disarm)```
 
   ```litematica status                  (schematic, progress, missing materials)```
@@ -3173,6 +3283,38 @@ removed at the end. Out of a material with no stock: pauses and alerts (or keeps
   ```litematica restock shulkers <on/off>```
 
   ```litematica restock radius <blocks>```
+
+  ```litematica storage <x1 y1 z1 x2 y2 z2> | storage clear (only use chests in this area)```
+
+  ```litematica empties <x y z> | empties clear (where empty shulkers go)```
+
+  ```litematica carry <n>               (shulkers carried per trip, 0 = as many as fit)```
+
+  ```litematica kit <on/off>            (only a little needed from a shulker: open it at the storage, take that, put it back)```
+
+  ```litematica handback <on/off>       (each trip: put back carried shulkers it needs less than half of, after taking its share)```
+
+  ```litematica craft <on/off>          (craft what runs out from what it carries: planks from logs, stairs, doors...)```
+
+  ```litematica echest <on/off> | echest shulkers <n> (extra shulkers kept in its ender chest; needs silk touch)```
+
+  ```litematica check                   (material check: what is left to build against storage and what the fleet holds)```
+
+  ```litematica convert <file> --to=<litematic|nbt|schem>  (write the schematic in another format)```
+
+  ```litematica split <file> [--blocks=N] [--size=N] [--terrain] [--exclude=a,b] [--area=x0,z0,x1,z1] [--out=folder]```
+
+  ```litematica                         (cut a huge schematic into parts in <name>-parts/)```
+
+  ```litematica series <folder>         (build a split schematic part by part; several bots can share one)```
+
+  ```litematica series status / off / reset / materials```
+
+  ```litematica fleet name <name>       (name this bot claims series parts under)```
+
+  ```litematica folder <path|default>   (schematics folder; share one between fleet bots)```
+
+  ```litematica tools                   (split / convert progress)```
 
   ```litematica panel                   (open the Discord control panel)```
 
