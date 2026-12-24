@@ -7,6 +7,9 @@ import com.aquarius.feature.enchant.EnchantCost;
 import com.aquarius.feature.enchant.EnchantCost.EnchItem;
 import com.aquarius.feature.enchant.EnchantOptimizer;
 import com.aquarius.feature.enchant.EnchantTemplates;
+import com.aquarius.feature.inventory.InventoryActionRequest;
+import com.aquarius.feature.inventory.actions.MoveToHotbarSlot;
+import com.aquarius.feature.inventory.actions.SetHeldItem;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.feature.player.ClickTarget;
 import com.aquarius.feature.player.Input;
@@ -17,21 +20,26 @@ import com.aquarius.mc.enchantment.EnchantmentRegistry;
 import com.aquarius.mc.item.ItemRegistry;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerType;
+import org.geysermc.mcprotocollib.protocol.data.game.inventory.MoveToHotbarAction;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 import org.geysermc.mcprotocollib.protocol.data.game.item.component.DataComponentTypes;
 import org.geysermc.mcprotocollib.protocol.data.game.item.component.ItemEnchantments;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.BARITONE;
 import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.INPUTS;
+import static com.aquarius.Globals.INVENTORY;
 
 /**
  * Enchanter — auto-builds max-template gear in a purpose-built anvil station.
@@ -52,14 +60,23 @@ import static com.aquarius.Globals.INPUTS;
  *
  * <p>When the working anvil shatters, the next anvil in the pillar falls into its place; the bot
  * detects the gap, waits for the replacement to land and settle, then continues. Pillar exhausted
- * (or any unexpected state) -> soft pause + operator alert, never a hang. Modelled on
+ * (or any unexpected state) -> soft pause + operator alert, never a hang.
+ *
+ * <p>Shulkers: placed shulker boxes (a wall of them) are scanned like chests. Books and XP bottles packed in shulker
+ * items inside a chest are used too: the shulker is taken out, placed beside the bot, opened, the needed books (or
+ * bottles) taken, then it's broken, picked up and put back in its chest. Before gathering, a missing book is reported
+ * from what the scan read (loose and inside shulkers). Only the piece pulled from the gear input is ever worked on or
+ * deposited, never the bot's own gear. Modelled on
  * {@link KitMaker}; reuses the container/pathing/inventory primitives in {@link AbstractFieldModule}.
  */
 public class Enchanter extends AbstractFieldModule {
 
     private enum State {
-        IDLE, SCAN_LAYOUT, NEXT_ITEM, PLAN, GATHER, PULL_BOTTLES, COMBINE, DEPOSIT, DONE
+        IDLE, SCAN_LAYOUT, NEXT_ITEM, PLAN, GATHER, PULL_BOTTLES, UNPACK, COMBINE, DEPOSIT, DONE
     }
+
+    /** What a shulker is being unpacked for: needed books, or XP bottles up to {@link #bottleTarget}. */
+    private enum UnpackFor { BOOKS, BOTTLES }
 
     /** One enchanted book the plan still needs to pull from the book chests. */
     private record Need(String ench, int level) {}
@@ -91,11 +108,28 @@ public class Enchanter extends AbstractFieldModule {
 
     // current item being built
     private @Nullable String currentItemName;
+    /** Signature (name + enchants) of the piece pulled from the gear input, kept across a reconnect so an interrupted
+     *  piece is resumed - and so nothing else the bot carries is ever mistaken for it. Cleared once it's deposited. */
+    private @Nullable String workedGear;
     private final List<Need> neededBooks = new ArrayList<>();
     private EnchantOptimizer.@Nullable Plan plan;
     private int stepIdx;        // which combine step
     private int bookChestIdx;   // which book chest during GATHER
     private int lastGatherSlot = -1;   // last book slot we pulled from, to detect a stalled (un-moving) pull
+
+    // shulker unpacking: books / bottles packed in shulkers inside a source chest. The shulker is taken out, placed
+    // beside the bot, opened, what's needed is taken, then it's broken, picked up and put back in its chest.
+    private UnpackFor unpackFor = UnpackFor.BOOKS;
+    private State unpackReturn = State.GATHER;
+    private @Nullable BlockPos unpackChest;
+    private @Nullable BlockPos placedShulker;
+    private @Nullable BlockPos avoidSpot;
+    private int unpackSlot = -1;                        // player-inventory slot (9-44) of the shulker while carried
+    private int unpackTaken;
+    private int placeTries;
+    private Set<Integer> shulkersBefore = new HashSet<>();
+    /** Last-read contents of each book source (container half), for the missing-book check before a gather. */
+    private final Map<BlockPos, List<ItemStack>> seen = new HashMap<>();
 
     // anvil pillar settle tracking
     private int anvilStableTicks;
@@ -143,8 +177,10 @@ public class Enchanter extends AbstractFieldModule {
         reconnectGrace = 0;
         cyclesDone = 0;
         anvilPos = null; inputChest = null; outputChest = null; xpChest = null;
-        bookChests.clear(); scanQueue.clear();
+        bookChests.clear(); scanQueue.clear(); seen.clear();
         throwState = 0;
+        if (placedShulker != null) warn("Enchanter: a shulker it was unpacking may still be placed at {} - check it.", placedShulker);
+        placedShulker = null; unpackChest = null; unpackSlot = -1;
         resetItem();
         setBreakingAllowed(false);     // never dig in the station
         go(State.SCAN_LAYOUT);
@@ -155,6 +191,7 @@ public class Enchanter extends AbstractFieldModule {
     public void onDisable() {
         if (BARITONE.isActive()) BARITONE.stop();
         restoreBreaking();
+        if (placedShulker != null) warn("Enchanter: stopped while unpacking - a shulker may still be placed at {}.", placedShulker);
         state = State.IDLE;
     }
 
@@ -231,6 +268,7 @@ public class Enchanter extends AbstractFieldModule {
             case PLAN -> tickPlan();
             case GATHER -> tickGather();
             case PULL_BOTTLES -> tickPullBottles();
+            case UNPACK -> tickUnpack();
             case COMBINE -> tickCombine();
             case DEPOSIT -> tickDeposit();
             case DONE -> stop(doneReason);
@@ -247,7 +285,9 @@ public class Enchanter extends AbstractFieldModule {
                 BlockPos pf = playerFeet();
                 int radius = Math.min(32, cfg.scanRadius);
                 anvilPos = nearestBlock(radius, pf.y() - cfg.bandDown, pf.y() + cfg.bandUp, Enchanter::isAnvilName);
-                List<BlockPos> raw = findBlocks(radius, pf.y() - cfg.bandDown, pf.y() + cfg.bandUp, this::isContainerBlockName);
+                // placed shulker boxes (e.g. a wall of them, sorted by enchant) are containers like any chest
+                List<BlockPos> raw = findBlocks(radius, pf.y() - cfg.bandDown, pf.y() + cfg.bandUp,
+                    n -> isContainerBlockName(n) || n.endsWith("shulker_box"));
                 scanQueue.clear();
                 bookChests.clear(); inputChest = null; outputChest = null;
                 // Deliberately NO double-chest dedup: visiting both halves of a double is harmless (they share
@@ -294,19 +334,28 @@ public class Enchanter extends AbstractFieldModule {
             else if (isEnchantedBook(s)) anyBook = true;
             else if (isBaseGear(s)) anyGear = true;
         }
-        // A chest holding ONLY shulkers (of books/gear/bottles) must not fall through to "the finished output"
-        // (claimed by the first container with no top-level items) - peek inside every shulker (read-only, via
-        // its CONTAINER component) even though gathering only reaches top-level slots today. Classification only:
-        // this deliberately doesn't make gather() try to pull from inside them, since it can't actually reach them.
-        if (!anyItem) {
+        // Shulkers inside the chest are read from their CONTAINER component (no opening). Books and XP bottles in
+        // them are usable: the bot unpacks such a shulker (see tickUnpack). Gear packed in shulkers isn't pulled,
+        // so it never makes a chest the gear input, but it does keep the chest from being taken as the output.
+        if (!anyBottle && !anyBook && !anyGear) {
             if (findShulkerSlotContaining(c, this::isBottle) != -1) { anyItem = true; anyBottle = true; }
             if (findShulkerSlotContaining(c, this::isEnchantedBook) != -1) { anyItem = true; anyBook = true; }
-            if (findShulkerSlotContaining(c, this::isBaseGear) != -1) { anyItem = true; anyGear = true; }
+            if (findShulkerSlotContaining(c, this::isBaseGear) != -1) anyItem = true;
         }
-        if (anyBottle && xpChest == null) { xpChest = pos; info("Enchanter:  XP-bottle source @ {}", pos); return; }
-        if (anyBook) { if (!bookChests.contains(pos)) bookChests.add(pos); info("Enchanter:  book source @ {}", pos); return; }
+        boolean claimed = false;
+        if (anyBottle && xpChest == null) { xpChest = pos; claimed = true; info("Enchanter:  XP-bottle source @ {}", pos); }
+        if (anyBook) {      // a chest of bottles AND books serves as both
+            if (!bookChests.contains(pos)) bookChests.add(pos);
+            remember(pos, c);
+            info("Enchanter:  book source @ {} ({})", pos, bookCensus(c));
+            return;
+        }
+        if (claimed) return;
         if (anyGear && inputChest == null) { inputChest = pos; info("Enchanter:  gear input @ {}", pos); return; }
-        if (!anyItem && outputChest == null) { outputChest = pos; info("Enchanter:  finished output @ {}", pos); }
+        // an empty chest/barrel beats an empty placed shulker (a spare one on a wall of book shulkers) for the output
+        if (!anyItem && (outputChest == null || (isShulkerBlock(outputChest) && !isShulkerBlock(pos)))) {
+            outputChest = pos; info("Enchanter:  finished output @ {}", pos);
+        }
     }
 
     /** A genuine, non-empty item. Empty container slots can arrive as air stacks (id AIR, count 0), NOT the
@@ -332,8 +381,9 @@ public class Enchanter extends AbstractFieldModule {
         if (cfg.maxItems > 0 && cyclesDone >= cfg.maxItems) { doneReason = "reached max items (" + cfg.maxItems + ")"; go(State.DONE); return; }
         switch (step) {
             case 0 -> {
-                // resume-safe: if a base item is already carried (interrupted cycle), use it
-                int held = findInInv(this::isBaseGear);
+                // resume-safe: if the piece it pulled is still carried (interrupted cycle), carry on with it. Only that
+                // piece: the bot's own sword, pickaxe or spare armour in its inventory are never touched.
+                int held = findInInv(this::isWorkedGear);
                 if (held != -1) { go(State.PLAN); return; }
                 if (!arrivedAt(new GoalNear(inputChest, REACH_RANGE_SQ))) { pathGoal = pathToNear(inputChest); timer = cfg.actionDelayTicks; return; }
                 if (BARITONE.isActive()) BARITONE.stop();
@@ -347,12 +397,14 @@ public class Enchanter extends AbstractFieldModule {
                 Container c = openContainer();
                 int src = c == null ? -1 : findContainerSlot(c, this::isBaseGear);
                 if (src == -1) { closeContainer(); doneReason = "no more gear in the input chest"; go(State.DONE); return; }
-                if (!inventoryBusy()) shiftClick(c, src);
+                if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
+                workedGear = gearSig(c.getItemStack(src));
+                shiftClick(c, src);
                 timer = cfg.fillDelayTicks; step = 2;
             }
             default -> {
                 Container c = openContainer();
-                if (c != null && findPlayerWindowSlot(c, this::isBaseGear) != -1) { closeContainer(); go(State.PLAN); }
+                if (c != null && findPlayerWindowSlot(c, this::isWorkedGear) != -1) { closeContainer(); go(State.PLAN); }
                 else if (++attempts >= 12) { abort("pulled a gear item but it didn't reach the inventory"); }
                 else timer = cfg.fillDelayTicks;
             }
@@ -362,8 +414,13 @@ public class Enchanter extends AbstractFieldModule {
     // ---------------------------------------------------------------- plan
 
     private void tickPlan() {
-        int slot = findInInv(this::isBaseGear);
-        if (slot == -1) { go(State.NEXT_ITEM); return; }       // gear vanished -> pull another
+        // the inventory cache only catches up once the gear chest's window has closed
+        if (openContainerId() != 0) { if (++attempts > 40) closeContainer(); timer = 1; return; }
+        int slot = findInInv(this::isWorkedGear);
+        if (slot == -1) {
+            if (++attempts < 20) { timer = 1; return; }
+            workedGear = null; go(State.NEXT_ITEM); return;      // gear really gone -> pull another
+        }
         ItemStack gear = CACHE.getPlayerCache().getPlayerInventory().get(slot);
         currentItemName = itemName(gear);
         Map<String, Integer> existing = enchMapOf(gear);
@@ -380,6 +437,11 @@ public class Enchanter extends AbstractFieldModule {
         if (neededBooks.isEmpty()) {            // already at template -> just deposit it
             info("Enchanter: {} already matches its template - depositing.", currentItemName);
             go(State.DEPOSIT); return;
+        }
+        String unavailable = unavailableBooks();
+        if (!unavailable.isEmpty()) {           // say so now, before carrying books (or unpacking shulkers) for nothing
+            abort("the book chests have no " + unavailable + " book (looked at loose books and inside shulkers)");
+            return;
         }
 
         EnchItem base = EnchItem.item(existing, repairCost);
@@ -420,6 +482,8 @@ public class Enchanter extends AbstractFieldModule {
                 if (openContainerId() == 0) { step = 0; return; }
                 Container c = openContainer();
                 if (c == null) { timer = cfg.fillDelayTicks; return; }
+                BlockPos here = bookChests.get(bookChestIdx);
+                remember(here, c);
                 int slot = neededBookContainerSlot(c);
                 if (slot != -1) {
                     // A book is stack-size 1, so it needs a free slot to land in. No room -> we'd loop forever.
@@ -428,7 +492,12 @@ public class Enchanter extends AbstractFieldModule {
                     else if (++attempts >= 40) { abort("stuck gathering a book (container desynced)"); return; }
                     if (!inventoryBusy()) shiftClick(c, slot);
                     timer = cfg.fillDelayTicks;
-                } else { closeContainer(); bookChestIdx++; step = 0; lastGatherSlot = -1; timer = cfg.actionDelayTicks; }
+                    return;
+                }
+                if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }   // let the last book land before looking in shulkers
+                int sh = neededBookShulkerSlot(c);
+                if (sh != -1) { startUnpack(c, sh, here, UnpackFor.BOOKS, State.GATHER); return; }
+                closeContainer(); bookChestIdx++; step = 0; lastGatherSlot = -1; timer = cfg.actionDelayTicks;
             }
         }
     }
@@ -510,7 +579,12 @@ public class Enchanter extends AbstractFieldModule {
                 if (c == null) { timer = cfg.fillDelayTicks; return; }
                 if (countBottlesInInv() >= bottleTarget) { closeContainer(); go(afterBottles); return; }
                 int slot = findContainerSlot(c, this::isBottle);
+                if (slot == -1 && !inventoryBusy()) {
+                    int sh = findRichestShulkerSlot(c, this::isBottle);
+                    if (sh != -1) { startUnpack(c, sh, xpChest, UnpackFor.BOTTLES, State.PULL_BOTTLES); return; }
+                }
                 if (slot == -1) {     // chest dry — use what we have (or fail if none at all)
+                    if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
                     closeContainer();
                     if (countBottlesInInv() <= 0) { abort("XP-bottle chest is empty - restock it"); return; }
                     go(afterBottles);
@@ -520,6 +594,309 @@ public class Enchanter extends AbstractFieldModule {
                 timer = cfg.fillDelayTicks;
             }
         }
+    }
+
+    // ---------------------------------------------------------------- unpack a shulker (books / bottles)
+
+    /** Take the shulker at container slot {@code slot} out of {@code chest} (open as {@code c}) to unpack it. */
+    private void startUnpack(Container c, int slot, BlockPos chest, UnpackFor what, State back) {
+        var cfg = CONFIG.client.extra.enchanter;
+        // room for the shulker itself plus at least one stack taken out of it
+        if (freePlayerSlots(c) < 2) { abort("inventory full - free at least 2 slots so a shulker can be unpacked"); return; }
+        shulkersBefore = shulkerInvSlots();
+        unpackChest = chest; unpackFor = what; unpackReturn = back;
+        unpackTaken = 0; unpackSlot = -1; placeTries = 0; avoidSpot = null; placedShulker = null;
+        shiftClick(c, slot);
+        info("Enchanter: unpacking a shulker of {} from {}.", what == UnpackFor.BOOKS ? "books" : "XP bottles", chest);
+        go(State.UNPACK);
+        timer = cfg.fillDelayTicks;
+    }
+
+    private void tickUnpack() {
+        var cfg = CONFIG.client.extra.enchanter;
+        var inv = CACHE.getPlayerCache().getPlayerInventory();
+        switch (step) {
+            case 0 -> {     // the shulker reaches the inventory
+                if (inventoryBusy()) return;
+                int s = newShulkerSlot();
+                if (s == -1) {
+                    if (++attempts >= 12) abort("took a shulker out of " + unpackChest + " but it didn't reach the inventory");
+                    else timer = cfg.fillDelayTicks;
+                    return;
+                }
+                unpackSlot = s;
+                closeContainer();
+                step = 1; attempts = 0; timer = cfg.actionDelayTicks;
+            }
+            case 1 -> {     // hold it in hotbar slot 1: placing takes the first shulker of that colour it finds, so it
+                            // must be this one and not one of the bot's own
+                if (openContainerId() != 0) { closeContainer(); timer = cfg.actionDelayTicks; return; }
+                if (inventoryBusy()) return;
+                ItemStack mine = inv.get(unpackSlot);
+                if (!isShulkerBox(mine)) { abort("lost track of the shulker taken from " + unpackChest); return; }
+                ItemStack off = inv.get(45);
+                if (isRealItem(off) && off.getId() == mine.getId()) {
+                    abort("the offhand holds a shulker of the same colour, so it can't place the right one");
+                    return;
+                }
+                var req = InventoryActionRequest.builder().owner(this).priority(ACTION_PRIORITY);
+                if (unpackSlot == 36) req.actions(new SetHeldItem(0));
+                else req.actions(new MoveToHotbarSlot(unpackSlot, MoveToHotbarAction.SLOT_1), new SetHeldItem(0));
+                INVENTORY.submit(req.build());
+                unpackSlot = 36;
+                step = 2; timer = cfg.fillDelayTicks;
+            }
+            case 2 -> {     // place it beside the bot
+                if (inventoryBusy()) return;
+                if (!isShulkerBox(inv.get(36))) { abort("lost track of the shulker taken from " + unpackChest); return; }
+                if (BARITONE.isActive()) BARITONE.stop();
+                BlockPos spot = selectSpotBeside(avoidSpot);
+                if (spot == null) {
+                    if (++placeTries > 8) abort("no free spot beside the bot to place a shulker");
+                    else timer = cfg.actionDelayTicks;
+                    return;
+                }
+                place(spot, itemDataAt(36));
+                placedShulker = spot;
+                step = 3; attempts = 0; timer = cfg.settleTicks;
+            }
+            case 3 -> {     // wait for it to appear
+                if (isShulkerBlock(placedShulker)) {
+                    if (BARITONE.isActive()) BARITONE.stop();
+                    unpackTaken = -carriedCount(null);   // what it carries before taking; the difference is reported
+                    step = 4; attempts = 0; return;
+                }
+                if (++attempts > 10) {
+                    avoidSpot = placedShulker; placedShulker = null;
+                    if (++placeTries > 8) { abort("couldn't place the shulker"); return; }
+                    step = 2; return;
+                }
+                timer = 2;
+            }
+            case 4 -> {     // open it
+                if (BARITONE.isActive()) BARITONE.stop();
+                open(placedShulker); timer = cfg.settleTicks; step = 5; attempts = 0;
+            }
+            case 5 -> {
+                Container c = openContainer();
+                if (openContainerId() == 0 || c == null || c.getType() != ContainerType.SHULKER_BOX) {
+                    if (++attempts >= 6) { abort("the placed shulker at " + placedShulker + " wouldn't open"); return; }
+                    open(placedShulker); timer = cfg.settleTicks; return;
+                }
+                step = 6; attempts = 0; lastGatherSlot = -1;
+            }
+            case 6 -> {     // take what's needed
+                if (inventoryBusy()) return;
+                Container c = openContainer();
+                if (c == null || openContainerId() == 0) { step = 4; return; }
+                int slot;
+                if (unpackFor == UnpackFor.BOOKS) {
+                    slot = freePlayerSlots(c) == 0 ? -1 : neededBookContainerSlot(c);
+                } else {
+                    slot = countBottlesInInv() >= bottleTarget || !roomForBottles(c) ? -1 : findContainerSlot(c, this::isBottle);
+                }
+                if (slot != -1) {
+                    if (slot != lastGatherSlot) { lastGatherSlot = slot; attempts = 0; }
+                    else if (++attempts >= 40) { abort("stuck taking from the shulker at " + placedShulker); return; }
+                    shiftClick(c, slot);
+                    timer = cfg.fillDelayTicks;
+                    return;
+                }
+                unpackTaken += carriedCount(c);
+                closeContainer();
+                step = 7; attempts = 0; timer = cfg.actionDelayTicks;
+            }
+            case 7 -> {     // break it (it always drops itself, contents kept)
+                if (openContainerId() != 0) { closeContainer(); timer = cfg.actionDelayTicks; return; }
+                if (inventoryBusy()) return;
+                shulkersBefore = shulkerInvSlots();
+                setBreakingAllowed(true);
+                step = 8; attempts = 0;
+            }
+            case 8 -> {
+                if (isShulkerBlock(placedShulker)) {
+                    if (++attempts > 200) { setBreakingAllowed(false); abort("couldn't break the shulker at " + placedShulker); return; }
+                    breakAt(placedShulker, true);
+                    return;
+                }
+                step = 9; attempts = 0;
+            }
+            case 9 -> {     // pick it up
+                int s = newShulkerSlot();
+                if (s != -1) {
+                    if (BARITONE.isActive()) BARITONE.stop();
+                    setBreakingAllowed(false);
+                    placedShulker = null;
+                    unpackSlot = s;
+                    step = 10; attempts = 0; timer = cfg.actionDelayTicks;
+                    return;
+                }
+                if (!BARITONE.isActive()) BARITONE.pickup();
+                if (++attempts > 80) {
+                    if (BARITONE.isActive()) BARITONE.stop();
+                    setBreakingAllowed(false);
+                    abort("the shulker from " + unpackChest + " wasn't picked up (it dropped near " + placedShulker + ")");
+                    return;
+                }
+                timer = 2;
+            }
+            case 10 -> {    // back to its chest
+                if (unpackChest == null) { abort("lost the chest the shulker came from"); return; }
+                if (!arrivedAt(new GoalNear(unpackChest, REACH_RANGE_SQ))) { pathGoal = pathToNear(unpackChest); timer = cfg.actionDelayTicks; return; }
+                if (BARITONE.isActive()) BARITONE.stop();
+                open(unpackChest); timer = cfg.settleTicks; step = 11; attempts = 0;
+            }
+            case 11 -> {
+                if (openContainerId() == 0 || openContainer() == null) {
+                    if (++attempts >= 6) { abort("couldn't reopen " + unpackChest + " to put the shulker back"); return; }
+                    open(unpackChest); timer = cfg.settleTicks; return;
+                }
+                step = 12; attempts = 0;
+            }
+            default -> {    // put it back
+                if (inventoryBusy()) return;
+                Container c = openContainer();
+                if (c == null || openContainerId() == 0) { step = 10; return; }
+                int w = c.getSize() - 36 + (unpackSlot - 9);
+                if (!isShulkerBox(c.getItemStack(w))) {      // gone from the inventory = back in the chest
+                    remember(unpackChest, c);
+                    closeContainer();
+                    String what = unpackFor == UnpackFor.BOOKS ? "book(s)" : "XP bottles";
+                    if (unpackTaken == 0) { abort("unpacked a shulker from " + unpackChest + " but nothing in it could be taken"); return; }
+                    info("Enchanter: took {} {} from a shulker and put it back in {}.", unpackTaken, what, unpackChest);
+                    unpackChest = null; unpackSlot = -1;
+                    go(unpackReturn);
+                    timer = cfg.actionDelayTicks;
+                    return;
+                }
+                if (findContainerSlot(c, s -> !isRealItem(s)) == -1) { abort("no room in " + unpackChest + " to put the shulker back"); return; }
+                if (++attempts > 12) { abort("couldn't put the shulker back in " + unpackChest); return; }
+                shiftClick(c, w);
+                timer = cfg.fillDelayTicks;
+            }
+        }
+    }
+
+    /** Books or XP bottles (whatever is being unpacked) in the player half of the open window. */
+    private int carriedCount(@Nullable Container c) {
+        if (unpackFor == UnpackFor.BOTTLES) return countBottlesInInv();
+        int n = 0;
+        if (c != null) {
+            int size = c.getSize();
+            for (int i = Math.max(0, size - 36); i < size; i++) if (isEnchantedBook(c.getItemStack(i))) n++;
+        } else {
+            var inv = CACHE.getPlayerCache().getPlayerInventory();
+            for (int i = 9; i <= 44; i++) if (isEnchantedBook(inv.get(i))) n++;
+        }
+        return n;
+    }
+
+    private boolean isShulkerBlock(@Nullable BlockPos p) {
+        return p != null && com.aquarius.feature.player.World.getBlock(p.x(), p.y(), p.z()).name().endsWith("shulker_box");
+    }
+
+    /** Player-inventory slots (9-44) holding a shulker box, read from the open window when one is open. */
+    private Set<Integer> shulkerInvSlots() {
+        Set<Integer> out = new HashSet<>();
+        Container c = openContainerId() != 0 ? openContainer() : null;
+        if (c != null) {
+            int base = c.getSize() - 36;
+            for (int k = 0; k < 36; k++) if (isShulkerBox(c.getItemStack(base + k))) out.add(9 + k);
+        } else {
+            var inv = CACHE.getPlayerCache().getPlayerInventory();
+            for (int i = 9; i <= 44; i++) if (isShulkerBox(inv.get(i))) out.add(i);
+        }
+        return out;
+    }
+
+    /** The inventory slot of a shulker that wasn't there at the last {@link #shulkersBefore} snapshot, or -1. */
+    private int newShulkerSlot() {
+        for (int i : shulkerInvSlots()) if (!shulkersBefore.contains(i)) return i;
+        return -1;
+    }
+
+    private int freePlayerSlots(Container c) {
+        int n = 0, size = c.getSize();
+        for (int i = Math.max(0, size - 36); i < size; i++) if (!isRealItem(c.getItemStack(i))) n++;
+        return n;
+    }
+
+    private boolean roomForBottles(Container c) {
+        int size = c.getSize();
+        for (int i = Math.max(0, size - 36); i < size; i++) {
+            ItemStack s = c.getItemStack(i);
+            if (!isRealItem(s) || (isBottle(s) && s.getAmount() < 64)) return true;
+        }
+        return false;
+    }
+
+    /** The shulker in this chest holding the most distinct books the plan still needs (and doesn't carry), or -1. */
+    private int neededBookShulkerSlot(Container c) {
+        int best = -1, bestN = 0;
+        int chestSlots = Math.max(0, c.getSize() - 36);
+        for (int i = 0; i < chestSlots; i++) {
+            ItemStack s = c.getItemStack(i);
+            if (!isShulkerBox(s)) continue;
+            List<ItemStack> in = containerContents(s);
+            int n = 0;
+            for (Need need : neededBooks) {
+                if (liveHasSingleBook(c, need)) continue;
+                for (ItemStack x : in) if (isSingleBook(x, need)) { n++; break; }
+            }
+            if (n > bestN) { bestN = n; best = i; }
+        }
+        return best;
+    }
+
+    /** Keep a copy of a book source's contents (container half), for {@link #unavailableBooks()}. */
+    private void remember(@Nullable BlockPos pos, Container c) {
+        if (pos == null) return;
+        int chestSlots = Math.max(0, c.getSize() - 36);
+        List<ItemStack> l = new ArrayList<>(chestSlots);
+        for (int i = 0; i < chestSlots; i++) l.add(c.getItemStack(i));
+        seen.put(pos, l);
+    }
+
+    /** Needed books that neither the bot carries nor any book source holds (loose or in a shulker), as "thorns 3, ...". */
+    private String unavailableBooks() {
+        Container open = openContainerId() != 0 ? openContainer() : null;
+        StringBuilder sb = new StringBuilder();
+        for (Need n : neededBooks) {
+            if (liveHasSingleBook(open, n)) continue;
+            boolean found = false;
+            for (BlockPos b : bookChests) {
+                for (ItemStack s : seen.getOrDefault(b, List.of())) {
+                    if (isSingleBook(s, n)) { found = true; break; }
+                    if (isShulkerBox(s)) for (ItemStack in : containerContents(s)) if (isSingleBook(in, n)) { found = true; break; }
+                    if (found) break;
+                }
+                if (found) break;
+            }
+            if (found) continue;
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(n.ench()).append(' ').append(n.level());
+        }
+        return sb.toString();
+    }
+
+    /** "12 loose books, 3 shulkers holding 81 books" for the scan log. */
+    private String bookCensus(Container c) {
+        int loose = 0, shulkers = 0, packed = 0;
+        int chestSlots = Math.max(0, c.getSize() - 36);
+        for (int i = 0; i < chestSlots; i++) {
+            ItemStack s = c.getItemStack(i);
+            if (isEnchantedBook(s)) loose++;
+            else if (isShulkerBox(s)) {
+                int n = 0;
+                for (ItemStack in : containerContents(s)) if (isEnchantedBook(in)) n++;
+                if (n > 0) { shulkers++; packed += n; }
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(loose).append(" loose book").append(loose == 1 ? "" : "s");
+        if (shulkers > 0) sb.append(", ").append(shulkers).append(" shulker").append(shulkers == 1 ? "" : "s")
+            .append(" holding ").append(packed).append(" book").append(packed == 1 ? "" : "s");
+        return sb.toString();
     }
 
     /** A safe over-estimate of bottles a run consumes (XP points per step / a conservative 5 per bottle). */
@@ -629,6 +1006,7 @@ public class Enchanter extends AbstractFieldModule {
             default -> {    // verify the result reached the inventory, then advance to the next step
                 if (carrying(s.result)) {
                     if (openContainerId() != 0) closeContainer();
+                    if (!s.result.isBook) workedGear = currentItemName + new java.util.TreeMap<>(s.result.enchants);
                     stepIdx++;
                     xpNeed = 0;
                     step = 0; timer = cfg.actionDelayTicks;     // step 0 re-checks XP for the next step
@@ -767,6 +1145,7 @@ public class Enchanter extends AbstractFieldModule {
                     closeContainer();
                     cyclesDone++;
                     info("Enchanter: item #{} ({}) finished + deposited.", cyclesDone, currentItemName);
+                    workedGear = null;
                     resetItem();
                     go(State.NEXT_ITEM);
                     return;
@@ -780,13 +1159,25 @@ public class Enchanter extends AbstractFieldModule {
 
     private boolean outputFull(Container c) {
         int chestSlots = Math.max(0, c.getSize() - 36);
-        for (int i = 0; i < chestSlots; i++) if (c.getItemStack(i) == Container.EMPTY_STACK) return false;
+        for (int i = 0; i < chestSlots; i++) if (!isRealItem(c.getItemStack(i))) return false;   // air stacks are empty too
         return true;
     }
 
-    /** The finished gear = the carried piece of the current item type that is NOT an enchanted book. */
+    /** The finished gear = the piece it has been working on (not just any carried item of that type). */
     private boolean isFinishedGear(@Nullable ItemStack s) {
-        return s != null && s != Container.EMPTY_STACK && !isEnchantedBook(s) && matchesName(s, currentItemName);
+        return isWorkedGear(s);
+    }
+
+    /** Item name + enchant map: what identifies the piece being worked on from pull to deposit. */
+    private @Nullable String gearSig(@Nullable ItemStack s) {
+        if (!isRealItem(s) || isEnchantedBook(s)) return null;
+        return itemName(s) + new java.util.TreeMap<>(enchMapOf(s));
+    }
+
+    /** The piece pulled from the gear input (as it stands after the anvil steps done so far). */
+    private boolean isWorkedGear(@Nullable ItemStack s) {
+        String sig = workedGear;
+        return sig != null && sig.equals(gearSig(s));
     }
 
     // ---------------------------------------------------------------- item / enchant helpers
