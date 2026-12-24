@@ -37,6 +37,13 @@ public final class RecipeBook {
 
     public static boolean craftable(String item) { return !forOutput(item).isEmpty(); }
 
+    /** True if the item's recipe uses the item itself: trim and upgrade template copies (1 template in, 2 out). */
+    public static boolean copiesItself(String item) {
+        for (CraftRecipe r : forOutput(item))
+            for (List<String> opts : r.ings()) if (opts.size() == 1 && opts.get(0).equals(item)) return true;
+        return false;
+    }
+
     private static synchronized void load() {
         if (byOutput != null) return;
         Map<String, List<CraftRecipe>> map = new LinkedHashMap<>();

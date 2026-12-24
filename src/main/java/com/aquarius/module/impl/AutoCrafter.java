@@ -80,6 +80,9 @@ public class AutoCrafter extends AbstractFieldModule {
     private final java.util.Set<String> touched = new java.util.HashSet<>();
     /** Containers the bot pulled ingredients from this run: leftovers go back to these first. */
     private final java.util.LinkedHashSet<BlockPos> pulledFrom = new java.util.LinkedHashSet<>();
+    /** Which chests each item was pulled from, so leftovers go back to their own chest, not just any we opened. */
+    private final Map<String, java.util.LinkedHashSet<BlockPos>> pulledItemFrom = new HashMap<>();
+    private int returnPass;
     private int cycles, crafted, noProgress;
     private @Nullable BlockPos placedShulker;
     private int resultClicks;
@@ -170,7 +173,7 @@ public class AutoCrafter extends AbstractFieldModule {
         paused = false; complete = false;
         sources.clear(); snapshot.clear(); scanQueue.clear();
         tablePos = null; tableOurs = false; placedShulker = null;
-        original.clear(); touched.clear(); pulledFrom.clear();
+        original.clear(); touched.clear(); pulledFrom.clear(); pulledItemFrom.clear();
         cycles = 0; crafted = 0; noProgress = 0; replans = 0;
         var cfg = CONFIG.client.extra.autoCrafter;
         CraftPlanner.stations = cfg.stations;
@@ -593,10 +596,17 @@ public class AutoCrafter extends AbstractFieldModule {
             int room = destRoom(item);
             if (need <= 0) continue;
             if (room <= 0) { why.append(item).append(": output is full; "); full = true; continue; }
+            // template copies (1 template in, 2 out): the copies in the source chests come along and end up in the
+            // output too, so only the rest are made; when the chests already hold enough, there is nothing to copy
+            int borrow = 0;
+            if (RecipeBook.copiesItself(item)) {
+                borrow = sourceCounts().getOrDefault(item, 0);
+                if (borrow >= need) { why.append(item).append(": enough in the source chests already; "); continue; }
+            }
             anyNeed = true;
             int st = stackSize(item);
             if (cfg.output.equals("shulker")) room = Math.min(room, 27 * st);
-            CraftPlanner.Plan p0 = fit(item, Math.min(need, room), room, why);
+            CraftPlanner.Plan p0 = fit(item, Math.min(need - borrow, room), room, why);
             if (p0 == null) { why.append("; "); continue; }
             Map<String, Integer> av = new HashMap<>(invCounts());
             sourceCounts().forEach((k, val) -> av.merge(k, val, Integer::sum));
@@ -607,6 +617,7 @@ public class AutoCrafter extends AbstractFieldModule {
             pullNeed.clear();
             Map<String, Integer> invNow = invCounts();
             for (var ce : p.consumed().entrySet()) if (ce.getValue() > invNow.getOrDefault(ce.getKey(), 0)) pullNeed.put(ce.getKey(), ce.getValue());
+            if (borrow > 0) pullNeed.merge(item, invNow.getOrDefault(item, 0) + borrow, Math::max);   // every source copy comes along
             touched.addAll(p.consumed().keySet());
             for (CraftPlanner.Step s : p.steps) if (!s.recipe().out().equals(item)) touched.add(s.recipe().out());
             info("AutoCrafter: {} x{} -> {} craft steps{}, pulling {}.", item, p.produced, p.steps.size(),
@@ -680,6 +691,7 @@ public class AutoCrafter extends AbstractFieldModule {
                     free--;
                     stillShort.put(n, w - s.getAmount());
                     pulls.add(new ShiftClick(c.getContainerId(), i, ShiftClickItemAction.LEFT_CLICK));
+                    pulledItemFrom.computeIfAbsent(n, k -> new java.util.LinkedHashSet<>()).add(sources.get(srcIdx));
                 }
                 if (!pulls.isEmpty()) {
                     pulledFrom.add(sources.get(srcIdx));
@@ -698,6 +710,7 @@ public class AutoCrafter extends AbstractFieldModule {
                     if (!roomFor(c, s)) { abort("inventory full while gathering " + n); return; }
                     shiftClick(c, i);
                     pulledFrom.add(sources.get(srcIdx));
+                    pulledItemFrom.computeIfAbsent(n, k -> new java.util.LinkedHashSet<>()).add(sources.get(srcIdx));
                     dbg("pull {} x{} from slot {} (short {})", n, s.getAmount(), i, want);
                     timer = cfg.settleTicks;
                     return;
@@ -1282,9 +1295,11 @@ public class AutoCrafter extends AbstractFieldModule {
                 for (BlockPos b : pulledFrom) if (sources.contains(b)) order.add(b);
                 for (BlockPos b : sources) if (!order.contains(b)) order.add(b);
                 sources.clear(); sources.addAll(order);
-                srcIdx = 0; step = 1;
+                srcIdx = 0; step = 1; returnPass = 0;
             }
             case 1 -> {
+                // first pass: each leftover only into a chest it came from; second pass: anywhere with room
+                if (srcIdx >= sources.size() && returnPass == 0 && hasExcess()) { returnPass = 1; srcIdx = 0; }
                 if (srcIdx >= sources.size() || !hasExcess()) { if (openContainerId() != 0) closeContainer(); go(State.TABLE_PICKUP); return; }
                 BlockPos src = sources.get(srcIdx);
                 if (!arrivedAt(new GoalNear(src, REACH_RANGE_SQ))) { pathGoal = pathToNear(src); timer = cfg.actionDelayTicks; return; }
@@ -1307,6 +1322,8 @@ public class AutoCrafter extends AbstractFieldModule {
                     if (n.equals(target) && !cfg.output.equals("inventory")) continue;
                     if (cfg.targets.containsKey(n)) continue;
                     if (!touched.contains(n)) continue;
+                    var from = pulledItemFrom.get(n);
+                    if (returnPass == 0 && from != null && !from.isEmpty() && !from.contains(sources.get(srcIdx))) continue;
                     int excess = inv.getOrDefault(n, 0) - original.getOrDefault(n, 0);
                     if (excess < s.getAmount()) continue;
                     if (!chestTakes(c, s)) continue;

@@ -46,10 +46,23 @@ public final class CraftPlanner {
             return out;
         }
 
+        /** How much of each starting item the steps need on hand: the deepest the running count dips below its start
+         *  while the steps run in order. For most plans that is just start - end, but a recipe that uses its own
+         *  output (1 trim template in, 2 out) needs its first template up front even though it ends with more. */
         public Map<String, Integer> consumed() {
+            Map<String, Integer> cur = new HashMap<>(start), low = new HashMap<>(start);
+            for (Step s : steps) {
+                Map<String, Integer> per = s.perCraft();
+                for (var e : per.entrySet()) low.merge(e.getKey(), cur.merge(e.getKey(), -e.getValue() * s.crafts(), Integer::sum), Math::min);
+                for (var e : per.entrySet()) {
+                    String rem = REMAINDER.get(e.getKey());
+                    if (rem != null) cur.merge(rem, e.getValue() * s.crafts(), Integer::sum);
+                }
+                cur.merge(s.recipe().out(), s.crafts() * s.recipe().count(), Integer::sum);
+            }
             Map<String, Integer> m = new LinkedHashMap<>();
             for (var e : start.entrySet()) {
-                int d = e.getValue() - end.getOrDefault(e.getKey(), 0);
+                int d = e.getValue() - low.getOrDefault(e.getKey(), e.getValue());
                 if (d > 0) m.put(e.getKey(), d);
             }
             return m;
@@ -123,9 +136,13 @@ public final class CraftPlanner {
                 if (r.id().equals("firework_rocket_simple") && flight != 1) continue;
                 if (r.station() != null && !stations) continue;
                 if (usesStacked(r, stack)) continue;
+                // a recipe that uses its own output (trim / upgrade template copies: 1 template in, 2 out) only
+                // gains its net amount per craft
+                int net = r.count() - selfUse(r);
+                if (net <= 0) continue;
                 int guard = 0;
                 while (produced < qty && guard++ < 64) {
-                    int want = (qty - produced + r.count() - 1) / r.count();
+                    int want = (qty - produced + net - 1) / net;
                     String[] picks = pick(r);
                     int m = maxCrafts(r, picks);
                     if (m < want && recursive && depth < maxDepth) {
@@ -160,7 +177,7 @@ public final class CraftPlanner {
                     }
                     avail.merge(r.out(), c * r.count(), Integer::sum);
                     steps.add(new Step(r, picks.clone(), c));
-                    produced += c * r.count();
+                    produced += c * net;
                 }
                 if (produced >= qty) break;
             }
@@ -168,6 +185,17 @@ public final class CraftPlanner {
             stack.pop();
         }
         return produced;
+    }
+
+    /** How many of the recipe's own output each craft uses (cells whose only option is the output item). */
+    private static int selfUse(CraftRecipe r) {
+        int n = 0;
+        for (int c : r.cells()) {
+            if (c < 0) continue;
+            List<String> opts = r.ings().get(c);
+            if (opts.size() == 1 && opts.get(0).equals(r.out())) n++;
+        }
+        return n;
     }
 
     private boolean usesStacked(CraftRecipe r, Deque<String> stack) {

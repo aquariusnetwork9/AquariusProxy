@@ -1117,6 +1117,7 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         final Map<String, Object> ac = new LinkedHashMap<>();
         ac.put("enabled", CONFIG.client.extra.autoCrafter.enabled);
         ac.put("status", MODULE.get(com.aquarius.module.impl.AutoCrafter.class).statusLine());
+        ac.put("templateCopies", true);   // copies trim / upgrade templates (the dashboard offers it only when set)
         m.put("autoCrafter", ac);
         m.put("control", CONFIG.server.viewer.control);
         m.put("t", System.currentTimeMillis());
