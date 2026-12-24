@@ -169,4 +169,81 @@ public final class BuildSeries {
             return done + "/" + m.parts.size() + " parts done (" + blocksDone + "/" + m.totalBlocks + " blocks), " + active + " active\n" + who;
         });
     }
+
+    // ---------------------------------------------------------------- shared storage view
+
+    public static final String STORAGE = "storage.json";
+
+    /** One storage slot as a bot last saw it: a filled shulker (its contents) or a loose stack. */
+    public static final class Slot {
+        public int slot;
+        public boolean shulker;
+        public Map<String, Integer> items = new LinkedHashMap<>();
+        public Slot() {}
+        public Slot(int slot, boolean shulker, Map<String, Integer> items) { this.slot = slot; this.shulker = shulker; this.items = new LinkedHashMap<>(items); }
+    }
+
+    /** What one chest held when a bot last opened it, and when. */
+    public static final class ChestView {
+        public long seen;
+        public String bot;
+        /** Slots in the chest window (54 = a double chest; the view covers both halves). */
+        public int size;
+        public List<Slot> slots = new ArrayList<>();
+        public ChestView() {}
+        public ChestView(long seen, String bot, int size, List<Slot> slots) { this.seen = seen; this.bot = bot; this.size = size; this.slots = slots; }
+    }
+
+    /** What one bot holds (inventory + carried shulkers + ender chest) and what its current part still needs. */
+    public static final class BotView {
+        public long seen;
+        public int part = -1;
+        public Map<String, Integer> holding = new LinkedHashMap<>();
+        public Map<String, Integer> remaining = new LinkedHashMap<>();
+        public BotView() {}
+    }
+
+    public static final class StorageView {
+        /** "x,y,z" -> the newest view of that chest any bot of the fleet has had. */
+        public Map<String, ChestView> chests = new LinkedHashMap<>();
+        /** bot name -> what it holds and still needs (for the material check). */
+        public Map<String, BotView> bots = new LinkedHashMap<>();
+    }
+
+    /** The fleet's shared view of the storage (empty when nobody has written one yet). */
+    public static StorageView readStorage(Path dir) throws IOException {
+        Path f = dir.resolve(STORAGE);
+        if (!Files.exists(f)) return new StorageView();
+        try (RandomAccessFile raf = new RandomAccessFile(dir.resolve("storage.lock").toFile(), "rw");
+             FileChannel ch = raf.getChannel();
+             FileLock ignored = ch.lock()) {
+            StorageView v = GSON.fromJson(Files.readString(f), StorageView.class);
+            if (v == null) v = new StorageView();
+            if (v.chests == null) v.chests = new LinkedHashMap<>();
+            return v;
+        }
+    }
+
+    /** Merge chest views in: each replaces the stored one only if it is newer. */
+    public static void writeStorage(Path dir, Map<String, ChestView> views) throws IOException { writeStorage(dir, views, null, null); }
+
+    public static void writeStorage(Path dir, Map<String, ChestView> views, String bot, BotView me) throws IOException {
+        Files.createDirectories(dir);
+        try (RandomAccessFile raf = new RandomAccessFile(dir.resolve("storage.lock").toFile(), "rw");
+             FileChannel ch = raf.getChannel();
+             FileLock ignored = ch.lock()) {
+            Path f = dir.resolve(STORAGE);
+            StorageView v = null;
+            try { if (Files.exists(f)) v = GSON.fromJson(Files.readString(f), StorageView.class); } catch (Exception e) { v = null; }
+            if (v == null) v = new StorageView();
+            if (v.chests == null) v.chests = new LinkedHashMap<>();
+            for (var e : views.entrySet()) {
+                ChestView old = v.chests.get(e.getKey());
+                if (old == null || old.seen <= e.getValue().seen) v.chests.put(e.getKey(), e.getValue());
+            }
+            if (v.bots == null) v.bots = new LinkedHashMap<>();
+            if (bot != null && me != null) v.bots.put(bot, me);
+            writeAtomic(f, new Gson().toJson(v));
+        }
+    }
 }

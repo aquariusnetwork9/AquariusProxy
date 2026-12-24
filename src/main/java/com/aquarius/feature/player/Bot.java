@@ -189,6 +189,7 @@ public final class Bot extends ModuleUtils {
     private ItemStack useItem = Container.EMPTY_STACK;
     private Hand usingItemHand = Hand.MAIN_HAND;
     private boolean startedUsingItem = false;
+    private int groundedGlideTicks = 0;
 
     public Bot() {
         EVENT_BUS.subscribe(
@@ -419,6 +420,15 @@ public final class Bot extends ModuleUtils {
         }
 
         updateFallFlying();
+        // A glide the server never accepted (a locally opened elytra it rejected) is never cleared by it: its flag
+        // didn't change, so no metadata comes. Standing on the ground the server always stops gliding, so after a
+        // few grounded ticks drop the stale local flag -- otherwise elytra physics on the ground leave the bot crawling.
+        groundedGlideTicks = isFallFlying && onGround ? groundedGlideTicks + 1 : 0;
+        if (groundedGlideTicks >= 10) {
+            groundedGlideTicks = 0;
+            debug("Clearing a stale fall-flying flag (on the ground for 10 ticks)");
+            stopFallFlying();
+        }
 
         // Jump-toggle e-bounce: when the server's fall-flying clear lands mid-tick and jump was released last tick,
         // press jump now so the vanilla edge-deploy below re-engages the glide this tick instead of next.
@@ -2304,6 +2314,18 @@ public final class Bot extends ModuleUtils {
      * module must call this every airborne bounce tick; it's consumed once. {@code minY} = the world Y above which the
      * deploy is allowed (deploying too near the ground gets server-rejected).
      */
+    /** One-line walking state for builder diagnostics. */
+    public String movementDebugState() {
+        return String.format("pos %.3f,%.3f,%.3f v %.3f,%.3f,%.3f ground=%s pose=%s slow=%s using=%s ff=%s hcol=%s speed=%.3f sneak=%.2f container=%d/%d input=%s",
+            x, y, z, velocity.getX(), velocity.getY(), velocity.getZ(), onGround, pose, isSlowMovement, startedUsingItem, isFallFlying,
+            horizontalCollision, speed, sneakSpeed, CACHE.getPlayerCache().getInventoryCache().getOpenContainerId(),
+            CACHE.getPlayerCache().getInventoryCache().getActiveContainerId(), movementInput)
+            + String.format(" gravity=%.4f flying=%s canFly=%s step=%.2f jump=%.3f eff=%.2f floor=%s fr=%.3f effects=%s",
+                gravity, isFlying, CACHE.getPlayerCache().isCanFly(), stepHeight, jumpStrength, movementEfficiency,
+                World.getBlock(getVelocityAffectingPos()).name(), World.getBlock(getVelocityAffectingPos()).friction(),
+                CACHE.getPlayerCache().getThePlayer().getPotionEffectMap().keySet());
+    }
+
     /** One-line physics state for e-bounce telemetry. */
     public String bounceDebugState() {
         return "pose=" + pose + " njd=" + noJumpDelay + " slow=" + isSlowMovement + " hcol=" + horizontalCollision

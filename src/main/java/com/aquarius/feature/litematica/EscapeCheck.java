@@ -16,6 +16,9 @@ public final class EscapeCheck {
     private EscapeCheck() {}
 
     private static final int MAX_NODES = 40_000;
+    /** Longest drop counted as a way out (the pathfinder's maxFallHeight default; a scaffold pillar under a
+     *  roof-like build is often taller than 4). */
+    private static final int MAX_DROP = 8;
 
     /** True if, with an extra solid block at (bx,by,bz) (none if {@code withBlock} is false), the bot is closed in. */
     public static boolean trapped(BuildPlan p, int fx, int fy, int fz, boolean withBlock, int bx, int by, int bz) {
@@ -37,8 +40,8 @@ public final class EscapeCheck {
                 int nx = x + d[0], nz = z + d[1];
                 if (standable(nx, y, nz, withBlock, bx, by, bz)) {
                     int ly = y;                                                             // drop down
-                    for (int i = 0; i < 4 && !solid(nx, ly - 1, nz, withBlock, bx, by, bz); i++) ly--;
-                    if (!solid(nx, ly - 1, nz, withBlock, bx, by, bz) && ly < y - 3) continue;   // too far down
+                    for (int i = 0; i < MAX_DROP && !solid(nx, ly - 1, nz, withBlock, bx, by, bz); i++) ly--;
+                    if (!solid(nx, ly - 1, nz, withBlock, bx, by, bz)) continue;                 // too far down
                     visit(nx, ly, nz, seen, q);
                 } else if (head2 && standable(nx, y + 1, nz, withBlock, bx, by, bz)) {
                     visit(nx, y + 1, nz, seen, q);                                          // step up

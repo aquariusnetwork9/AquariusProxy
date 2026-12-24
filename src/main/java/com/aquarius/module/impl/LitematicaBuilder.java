@@ -121,6 +121,18 @@ public class LitematicaBuilder extends AbstractFieldModule {
     private final Set<Placement> unreachableSkipped = new HashSet<>();
     private boolean secondPassDone = false;
     private boolean escaping = false;
+    private long escapeRetryMs = 0;
+    // pipelined placing (fastPlace): sent places waiting for the server's answer -> tick sent; budget like 2b2t's
+    private final Map<Placement, Integer> fastPending = new java.util.LinkedHashMap<>();
+    private final Map<Placement, String> fastHow = new java.util.HashMap<>();
+    private final Map<Placement, Integer> fastFails = new java.util.HashMap<>();
+    private final Set<Placement> slowOnly = new HashSet<>();
+    private double fastTokens = 0;
+    private int fastLastSend = -1000;
+    private int fastHeldKey = 0, fastHeldSince = 0;
+    private double fastLastX, fastLastY, fastLastZ;
+    private int fastClock = 0;
+    int fastSent = 0, fastOk = 0, fastLate = 0;
     private int scaffoldWarned = 0;
 
     private int countItem(String name) {
@@ -161,6 +173,10 @@ public class LitematicaBuilder extends AbstractFieldModule {
     private final LitematicaSupply supply = new LitematicaSupply(this);
     private final LitematicaExtras extras = new LitematicaExtras(this);
     final LitematicaSeries series = new LitematicaSeries(this);
+    final PlaceProbe probe = new PlaceProbe(this);
+    private final BuildFlight flight = new BuildFlight(this, ACTION_PRIORITY, this::ensureHeld, this::submitInv, m -> info(m));
+    private long flyAgainAt = 0;
+    { flight.trace = this::dbg; }
     private boolean extrasDone = false;
     private @Nullable Step lastStep;
     private long lastDbgMs = 0;
@@ -232,6 +248,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
 
     private void resetRuntime() {
         clearCurrent();
+        if (flight.active()) flight.cancel();
         moveGoal = null;
         moveTicks = 0;
         restockPhase = RestockPhase.FIND;
@@ -251,6 +268,10 @@ public class LitematicaBuilder extends AbstractFieldModule {
         floorAt = null;
         unreachableSkipped.clear();
         secondPassDone = false;
+        fastPending.clear();
+        fastFails.clear();
+        slowOnly.clear();
+        fastTokens = 0;
         supply.cancel();
         supply.reset();
         extras.reset();
@@ -358,13 +379,101 @@ public class LitematicaBuilder extends AbstractFieldModule {
     public String seriesSelect(String dir) { return series.select(dir); }
     public void seriesOff() { series.off(); }
     public String seriesStatus() { return series.status(); }
+    /** Placement probe (reach / rate): null if started, else why not. Arms the module (its tick drives the probe). */
+    public synchronized @Nullable String probeStart(String kind, String item, int arg, String flag) {
+        if (phase != Phase.IDLE && phase != Phase.PAUSED && phase != Phase.COMPLETE) return "Stop the build first";
+        String err = probe.start(kind, item, arg, flag);
+        if (err == null) { CONFIG.client.extra.litematica.enabled = true; syncEnabledFromConfig(); }
+        return err;
+    }
+    public void probeStop() { probe.stop(); }
+    public String probeSummary() { return probe.summary(); }
+    public java.util.List<String> probeResults() { return probe.results(); }
     public @Nullable String seriesResetClaims() { return series.resetClaims(); }
     public boolean seriesActive() { return series.active(); }
+    java.nio.file.Path seriesDir() { return series.dir(); }
+    String fleetName() { return series.botName(); }
     public @Nullable String seriesOrigin(int x, int y, int z) { return series.setOrigin(x, y, z); }
     public @Nullable String split(String args) { return series.split(args); }
     public @Nullable String convert(String args) { return series.convert(args); }
     public String toolStatus() { return series.toolStatus(); }
     public @Nullable String seriesMaterials() { return series.materials(); }
+
+    // ---------------------------------------------------------------- crafting (AutoCrafter as a helper)
+
+    private java.util.@Nullable Map<String, Object> craftSaved;
+    private boolean craftVetoHeld = false;
+
+    /**
+     * Have AutoCrafter make {@code item} until the inventory holds {@code target} of it, from what the bot carries
+     * (no chests), placing and picking up its own crafting table. {@code keep}: counts it must not use up. False if
+     * AutoCrafter is already busy with something of the user's.
+     */
+    boolean startCraft(String item, int target, Map<String, Integer> keep, boolean stations) {
+        var ac = CONFIG.client.extra.autoCrafter;
+        if (ac.enabled || craftSaved != null) return false;
+        Map<String, Object> sv = new java.util.HashMap<>();
+        sv.put("targets", new java.util.LinkedHashMap<>(ac.targets));
+        sv.put("keep", new java.util.LinkedHashMap<>(ac.keep));
+        sv.put("output", ac.output); sv.put("outputSet", ac.outputSet); sv.put("useSources", ac.useSources);
+        sv.put("placeTable", ac.placeTable); sv.put("pickupTable", ac.pickupTable); sv.put("recursive", ac.recursive);
+        sv.put("recheckSeconds", ac.recheckSeconds); sv.put("stations", ac.stations); sv.put("reserveSlots", ac.reserveSlots);
+        craftSaved = sv;
+        ac.targets.clear();
+        ac.targets.put(item, target);
+        ac.keep.clear();
+        ac.keep.putAll(keep);
+        ac.output = "inventory"; ac.outputSet = false; ac.useSources = false;
+        ac.placeTable = true; ac.pickupTable = true; ac.recursive = true; ac.recheckSeconds = 0; ac.stations = stations; ac.reserveSlots = 0;
+        if (BARITONE.isActive()) BARITONE.stop();
+        MovementHelper.BREAK_VETO = null;                // its own crafting table has to come back up
+        craftVetoHeld = true;
+        ac.enabled = true;
+        MODULE.get(AutoCrafter.class).syncEnabledFromConfig();
+        return true;
+    }
+
+    /** 0 still crafting, 1 finished, -1 stopped on a problem. */
+    int craftState() {
+        var ac = CONFIG.client.extra.autoCrafter;
+        if (craftSaved == null) return 1;
+        if (!ac.enabled) return 1;
+        if (MODULE.get(AutoCrafter.class).isPausedOnProblem()) return -1;
+        return 0;
+    }
+
+    /** Put AutoCrafter back the way the user had it. */
+    @SuppressWarnings("unchecked")
+    void endCraft() {
+        var ac = CONFIG.client.extra.autoCrafter;
+        if (ac.enabled) { ac.enabled = false; MODULE.get(AutoCrafter.class).syncEnabledFromConfig(); }
+        Map<String, Object> sv = craftSaved;
+        craftSaved = null;
+        if (sv != null) {
+            ac.targets.clear(); ac.targets.putAll((Map<String, Integer>) sv.get("targets"));
+            ac.keep.clear(); ac.keep.putAll((Map<String, Integer>) sv.get("keep"));
+            ac.output = (String) sv.get("output"); ac.outputSet = (Boolean) sv.get("outputSet"); ac.useSources = (Boolean) sv.get("useSources");
+            ac.placeTable = (Boolean) sv.get("placeTable"); ac.pickupTable = (Boolean) sv.get("pickupTable"); ac.recursive = (Boolean) sv.get("recursive");
+            ac.recheckSeconds = (Integer) sv.get("recheckSeconds"); ac.stations = (Boolean) sv.get("stations"); ac.reserveSlots = (Integer) sv.get("reserveSlots");
+        }
+        if (craftVetoHeld) { MovementHelper.BREAK_VETO = this::vetoBreak; craftVetoHeld = false; }
+        armPathing();
+    }
+
+    /** Material check: series -> parts left vs the fleet's storage view (async, logged); else the plan vs this bot's index. */
+    public String checkMaterials() {
+        if (series.active()) {
+            String err = series.check(supply.storageTotals());
+            return err == null ? "Checking the parts left against the storage… (logged when done; also check.txt in the series folder)" : err;
+        }
+        BuildPlan p = plan;
+        if (p == null) return "No schematic loaded.";
+        Map<String, Integer> need = new java.util.TreeMap<>(p.upcomingDemand(Integer.MAX_VALUE));
+        Map<String, Integer> have = new java.util.TreeMap<>(supply.storageTotals());
+        supply.loose().forEach((k, v) -> have.merge(k, v, Integer::sum));
+        supply.carried().forEach((k, v) -> have.merge(k, v, Integer::sum));
+        return LitematicaSupply.checkReport(need, have, "this bot's storage index + inventory", "Blocks left");
+    }
 
     synchronized @Nullable String loadInternal(Path path) {
         String file = path.getFileName().toString();
@@ -381,7 +490,10 @@ public class LitematicaBuilder extends AbstractFieldModule {
         }
     }
 
-    public synchronized @Nullable String start() {
+    public synchronized @Nullable String start() { return start(true); }
+
+    /** {@code byHand}: a person (re)started it, so the storage may have been refilled; a series retry isn't. */
+    synchronized @Nullable String start(boolean byHand) {
         var cfg = CONFIG.client.extra.litematica;
         boolean resume = (phase == Phase.PAUSED || phase == Phase.MISSING) && plan != null;
         if (series.active() && !resume) {
@@ -403,7 +515,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
             phase = Phase.BUILD;
             missing = Map.of();
             visitedContainers.clear();
-            supply.reset();                      // storage may have been refilled
+            supply.reset(byHand);                // by hand: storage may have been refilled
             armPathing();
             info("Build resumed.");
             return null;
@@ -420,6 +532,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         splitPlaced = 0;
         neighbourPlaced = 0;
         airPlaced = 0;
+        fastSent = fastOk = fastLate = 0;
         missing = Map.of();
         phase = Phase.BUILD;
         armPathing();
@@ -490,6 +603,9 @@ public class LitematicaBuilder extends AbstractFieldModule {
             if (!World.isChunkLoadedChunkPos(cx, cz)) return;
             if (--reconnectGrace > 0) return;
         }
+        if (probe.active()) { probe.tick(); return; }
+        fastClock++;
+        fastTokens = Math.min(cfg.fastBurst, fastTokens + cfg.fastRefill);   // the server's budget refills all the time
         { BuildPlan sp = plan; series.tick(phase, sp == null ? 0 : sp.doneCount()); }
         if (phase == Phase.IDLE || phase == Phase.PAUSED || phase == Phase.MISSING || phase == Phase.COMPLETE) return;
         BuildPlan p = plan;
@@ -529,6 +645,8 @@ public class LitematicaBuilder extends AbstractFieldModule {
                 MovementHelper.BREAK_VETO = this::vetoBreak;
                 moveGoal = null;
                 p.rewind();                      // what it broke on the way out gets placed again
+                // a failed dig-out isn't retried for a while (it would loop every couple of seconds otherwise)
+                escapeRetryMs = still ? System.currentTimeMillis() + 30_000 : 0;
                 info(still ? "Couldn't dig out; carrying on from here." : "Out again; carrying on.");
             }
             return;
@@ -536,10 +654,20 @@ public class LitematicaBuilder extends AbstractFieldModule {
 
         if (floorAt != null) { floorTick(cfg, p); return; }
 
+        if (flight.active()) {                   // elytra hop to a far / high standing spot
+            flight.tick();
+            if (!flight.active()) {
+                moveGoal = null;
+                if (flight.state == BuildFlight.State.FAILED) flyAgainAt = System.currentTimeMillis() + 15_000;
+            }
+            return;
+        }
+
         // walking to get within reach of something
         if (moveGoal != null) {
             if (BARITONE.isActive() && !arrivedAt(moveGoal)) {
-                if (pickReachable(cfg, p) != null && moveTicks > 10) {               // reach on the way
+                if (cfg.fastPlace) fastTick(cfg, p, true);      // places what comes into reach without stopping
+                if (!cfg.fastPlace && pickReachable(cfg, p) != null && moveTicks > 10) {               // reach on the way
                     BARITONE.stop();
                     moveGoal = null;
                     // not a failed attempt at the cell we were walking to: don't count it toward skipping that cell
@@ -582,10 +710,13 @@ public class LitematicaBuilder extends AbstractFieldModule {
             return;
         }
 
+        if (cfg.fastPlace && fastTick(cfg, p, false)) return;
+
         Placement next = pickReachable(cfg, p);
         if (next != null) { begin(next); return; }
 
         Placement want = p.next(this::haveItem);
+        if (want == null && fastClock - fastLastSend < 20) return;     // offhand-swap slot updates still coming in
         if (want == null) { dbg("nothing placeable with current items"); outOfMaterial(cfg, p); return; }
         dbg("nothing in reach; pathing near " + want.x() + "," + want.y() + "," + want.z());
         if (supply.beginScaffold(p)) {
@@ -597,7 +728,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
             warn("Out of scaffold ({}); it can't climb to the higher parts. Put some in storage or the bot's inventory.", cfg.scaffoldItem);
         }
         BlockPos feet = playerFeet();
-        if (EscapeCheck.trapped(p, feet.x(), feet.y(), feet.z(), false, 0, 0, 0)) {
+        if (System.currentTimeMillis() >= escapeRetryMs && EscapeCheck.trapped(p, feet.x(), feet.y(), feet.z(), false, 0, 0, 0)) {
             // boxed in (by us or by a player): let the pathfinder break build blocks to get out, then re-place them
             warn("Boxed in at {} {} {}; breaking out (anything broken gets placed again).", feet.x(), feet.y(), feet.z());
             escaping = true;
@@ -620,8 +751,10 @@ public class LitematicaBuilder extends AbstractFieldModule {
             unplaceableFrom.remove(want);
             return;
         }
-        moveGoal = standGoal(cfg, want, tries);
+        GoalNear fs = cfg.fastPlace && tries <= 2 && fastEligible(want) ? fastStand(cfg, p, want) : null;
+        moveGoal = fs != null ? fs : standGoal(cfg, want, tries);
         moveWant = want;
+        if (cfg.elytraTravel && tries <= 3 && tryFly(cfg, p, want, moveGoal)) return;
         BARITONE.pathTo(moveGoal);
         moveTicks = 0;
     }
@@ -709,6 +842,284 @@ public class LitematicaBuilder extends AbstractFieldModule {
         }
     }
 
+    /**
+     * Pipelined placing: plain blocks go out without a turn or a settle each, as many in a tick as the budget allows
+     * (2b2t: about 9 at once, then 1 a tick; neither checks the look), and are checked when the server answers.
+     * True when it's busy (placed, waiting for answers, switching item); false to let the one-at-a-time path run.
+     */
+    private boolean fastTick(Config.Client.Extra.Litematica cfg, BuildPlan p, boolean walking) {
+        int timeout = Math.max(cfg.settleTicks, 4) + 12;
+        for (var it = fastPending.entrySet().iterator(); it.hasNext(); ) {
+            var e = it.next();
+            Placement c = e.getKey();
+            if (p.done(c)) { it.remove(); fastHow.remove(c); placedCount++; fastOk++; unplaceableFrom.remove(c); continue; }
+            if (p.wrongBlock(c) || p.needsToggle(c)) { it.remove(); slowOnly.add(c); continue; }   // the careful path fixes it
+            if (fastClock - e.getValue() > timeout) {                                            // rejected / lost
+                it.remove();
+                fastLate++;
+                fastTokens = Math.min(fastTokens, -2);    // the server turned one down: let its budget recover
+                dbg("fast: no answer for " + c.entry() + " @" + c.x() + "," + c.y() + "," + c.z() + " (" + fastHow.remove(c) + ")");
+                if (fastFails.merge(c, 1, Integer::sum) >= 2) slowOnly.add(c);
+            }
+        }
+        double ex = CACHE.getPlayerCache().getX(), ey = CACHE.getPlayerCache().getY() + EYE, ez = CACHE.getPlayerCache().getZ();
+        double reachSq = (cfg.reach + 0.9) * (cfg.reach + 0.9);       // rough cut; the click distance is checked below
+        // the server measures from where it last saw us: keep a margin, more while still moving
+        double moved = Math.abs(ex - fastLastX) + Math.abs(ey - fastLastY) + Math.abs(ez - fastLastZ);
+        fastLastX = ex; fastLastY = ey; fastLastZ = ez;
+        boolean moving = walking || moved > 0.03;
+        double fastReach = cfg.reach - 0.15;
+        // a held-item change (hotbar pick / inventory click) can still be on its way: places with it would go out
+        // with the old item, so wait until the hand has been the same for a few ticks
+        var hs = CACHE.getPlayerCache().getPlayerInventory().get(36 + CACHE.getPlayerCache().getHeldItemSlot());
+        int heldKey = CACHE.getPlayerCache().getHeldItemSlot() * 100_000 + (hs == null ? 0 : hs.getId());
+        if (heldKey != fastHeldKey) { fastHeldKey = heldKey; fastHeldSince = fastClock; }
+        boolean handSettled = fastClock - fastHeldSince >= cfg.fastHandTicks && !INVENTORY.hasActiveRequest();
+        boolean deferred = false;
+        var heldStack = CACHE.getPlayerCache().getPlayerInventory().get(36 + CACHE.getPlayerCache().getHeldItemSlot());
+        List<Placement> batch = new ArrayList<>();
+        List<PlacementSolver.Click> clicks = new ArrayList<>();
+        ItemData other = null;
+        int room = (int) Math.floor(fastTokens);
+        int inHand = heldStack == null || heldStack == Container.EMPTY_STACK ? 0 : heldStack.getAmount();
+        room = Math.min(room, inHand);           // a place past the end of the stack does nothing
+        for (Placement c : p.layerCells()) {
+            if (batch.size() >= Math.max(room, 1)) break;
+            if (fastPending.containsKey(c) || slowOnly.contains(c)) continue;
+            ItemData it = c.entry().placeItem();
+            if (it == null || !haveItem(it)) continue;
+            double dx = c.x() + 0.5 - ex, dy = c.y() + 0.5 - ey, dz = c.z() + 0.5 - ez;
+            if (dx * dx + dy * dy + dz * dz > reachSq) continue;
+            Recipe r = firstRecipe(c);
+            if (r == null || r.rule() != PlacementSolver.LookRule.NONE || r.mode() != PlacementSolver.FaceMode.ANY || r.clicks() != 1) continue;
+            if (recipesFor(c).size() != 1 || p.wrongBlock(c)) continue;
+            if (insideBot(c.x(), c.y(), c.z())) continue;
+            PlacementSolver.Click k = aim(r, c);
+            if (k == null || needsSneak(c, k)) continue;
+            double cd = clickDistance(k, c, ex, ey, ez);
+            if (cd > fastReach) continue;
+            if (moving && cd > cfg.reach - 0.6) { deferred = true; continue; }   // moving: only the nearer ones
+            if (!isItem(heldStack, it.id())) { if (other == null) other = it; continue; }
+            if (closesUsIn(p, c)) continue;
+            batch.add(c);
+            clicks.add(k);
+        }
+        if (!batch.isEmpty() && !handSettled) return true;
+        if (!batch.isEmpty()) dbg("fast: batch " + batch.size() + " (budget " + String.format("%.1f", fastTokens) + ", in hand " + inHand
+            + ", hand settled " + (fastClock - fastHeldSince) + "t)" + (moving ? " moving" : ""));
+        if (walking) { if (batch.isEmpty() || room < 1) return false; }
+        else if (batch.isEmpty() && deferred) { if (BARITONE.isActive()) BARITONE.stop(); return true; }
+        if (batch.isEmpty()) {
+            if (other != null && fastPending.isEmpty()) {           // nothing for the held item: switch, then go on
+                if (BARITONE.isActive()) BARITONE.stop();
+                ensureHeld(other.id());
+                return true;
+            }
+            return !fastPending.isEmpty();       // wait for the answers before walking off / the careful path
+        }
+        if (room < 1) return true;               // over budget this tick: wait for it to refill
+        if (!walking && BARITONE.isActive()) BARITONE.stop();
+        look(clicks.get(0));
+        for (int i = 0; i < batch.size(); i++) {
+            Placement c = batch.get(i);
+            PlacementSolver.Click k = clicks.get(i);
+            if (k.neighbour()) {
+                BOT.getInteractions().placeAgainst(c.x() - k.face().x(), c.y() - k.face().y(), c.z() - k.face().z(),
+                    k.face(), k.cx(), k.cy(), k.cz());
+                neighbourPlaced++;
+            } else if (BOT.getInteractions().emitAirPlace(c.x(), c.y(), c.z(), k.face(), k.cx(), k.cy(), k.cz())) {
+                airPlaced++;
+            } else break;                        // yielded to auto-totem: the rest next tick
+            fastPending.put(c, fastClock);
+            fastLastSend = fastClock;
+            if (CONFIG.client.extra.litematica.debug) {
+                double px = CACHE.getPlayerCache().getX(), py = CACHE.getPlayerCache().getY(), pz = CACHE.getPlayerCache().getZ();
+                fastHow.put(c, String.format("%s %s batch %d/%d, %.2f away, feet %.2f,%.2f,%.2f%s", k.neighbour() ? "neighbour" : "air",
+                    k.face(), i + 1, batch.size(), clickDistance(k, c, px, py + EYE, pz), px, py, pz, BOT.isOnGround() ? "" : " airborne"));
+            }
+            fastTokens -= 1;
+            fastSent++;
+        }
+        return true;
+    }
+
+    /** A plain block the pipelined path places: any face, no facing, one click, one way to place it. */
+    private static boolean fastEligible(Placement c) {
+        Recipe r = firstRecipe(c);
+        return r != null && r.rule() == PlacementSolver.LookRule.NONE && r.mode() == PlacementSolver.FaceMode.ANY && r.clicks() == 1
+            && recipesFor(c).size() == 1;
+    }
+
+    /**
+     * Where to stand for pipelined placing: a spot near {@code want} (floor under it, room for the bot, not an open build
+     * cell) that has {@code want} and as many other open plain cells of this layer in reach as possible, so each stop
+     * places a big batch instead of walking cell to cell. Null if there's no such spot (the usual stand goal then).
+     */
+    private @Nullable GoalNear fastStand(Config.Client.Extra.Litematica cfg, BuildPlan p, Placement want) {
+        List<Placement> open = new ArrayList<>();
+        for (Placement c : p.layerCells()) {
+            if (slowOnly.contains(c) || fastPending.containsKey(c) || !fastEligible(c)) continue;
+            ItemData it = c.entry().placeItem();
+            if (it == null || !haveItem(it)) continue;
+            if (Math.abs(c.x() - want.x()) > 9 || Math.abs(c.z() - want.z()) > 9) continue;
+            open.add(c);
+        }
+        double r = cfg.reach - 0.5, rSq = r * r;
+        BlockPos f = playerFeet();
+        int bx = 0, by = 0, bz = 0, best = 0;
+        double bestD = Double.MAX_VALUE;
+        for (int dx = -4; dx <= 4; dx++) for (int dz = -4; dz <= 4; dz++) for (int dy = -3; dy <= 2; dy++) {
+            int sx = want.x() + dx, sy = want.y() + dy, sz = want.z() + dz;
+            if (!clickable(sx, sy - 1, sz) || !open(sx, sy, sz) || !open(sx, sy + 1, sz)) continue;
+            Placement here = p.at(sx, sy, sz), above = p.at(sx, sy + 1, sz);
+            if (here != null && !p.done(here) || above != null && !p.done(above)) continue;
+            double ex = sx + 0.5, ey = sy + EYE, ez = sz + 0.5;
+            double wx = want.x() + 0.5 - ex, wy = want.y() + 0.5 - ey, wz = want.z() + 0.5 - ez;
+            if (wx * wx + wy * wy + wz * wz > rSq) continue;
+            int n = 0;
+            for (Placement c : open) {
+                double cx = c.x() + 0.5 - ex, cy = c.y() + 0.5 - ey, cz = c.z() + 0.5 - ez;
+                if (cx * cx + cy * cy + cz * cz > rSq) continue;
+                if (c.x() == sx && c.z() == sz && (c.y() == sy || c.y() == sy + 1)) continue;   // where it'd stand
+                n++;
+            }
+            double d = Math.abs(sx - f.x()) + Math.abs(sz - f.z()) + Math.abs(sy - f.y()) * 2;
+            if (n > best || n == best && d < bestD) { best = n; bestD = d; bx = sx; by = sy; bz = sz; }
+        }
+        if (best == 0) return null;
+        dbg("fast: standing at " + bx + "," + by + "," + bz + " for " + best + " cell(s)");
+        return new GoalNear(bx, by, bz, 0);
+    }
+
+    /**
+     * Elytra travel: when the spot to stand at is well above (or far from) the bot, fly there instead of pillaring /
+     * bridging with scaffold. Picks a landing spot near {@code want} with open sky above it.
+     */
+    private boolean tryFly(Config.Client.Extra.Litematica cfg, BuildPlan p, Placement want, GoalNear goal) {
+        if (System.currentTimeMillis() < flyAgainAt || !BuildFlight.canFly()) return false;
+        BlockPos f = playerFeet();
+        int rise = goal.y() - f.y();
+        double h = Math.hypot(goal.x() - f.x(), goal.z() - f.z());
+        if (rise < cfg.elytraMinRise && rise > -cfg.elytraMinRise - 2 && h < cfg.elytraMinDistance) return false;
+        if (!skyAbove(f, goal.y() + 6)) return false;                                         // room to take off
+        int[] spot = landSpot(cfg, p, want.x(), want.y(), want.z(), goal.x(), goal.y(), goal.z(), true);
+        if (spot == null) { dbg("elytra: no open spot to land near " + want.x() + "," + want.y() + "," + want.z()); return false; }
+        boolean floor = !clickable(spot[0], spot[1] - 1, spot[2]);
+        if (floor && countItem(cfg.scaffoldItem) == 0) return false;
+        if (BARITONE.isActive()) BARITONE.stop();
+        moveGoal = null;
+        info("Flying to {} {} {} ({} up, {} across{}).", spot[0], spot[1], spot[2], rise, (int) h, floor ? ", landing on a scaffold block" : "");
+        flight.begin(spot[0], spot[1], spot[2], floor, cfg.scaffoldItem, cfg.elytraSwapBack);
+        return true;
+    }
+
+    /** Cleanup: fly to within reach of a scaffold block that's well above / below / far away (no new scaffold for it). */
+    private boolean flyToRemove(BuildPlan p, BlockPos b) {
+        var cfg = CONFIG.client.extra.litematica;
+        if (System.currentTimeMillis() < flyAgainAt || !BuildFlight.canFly()) return false;
+        BlockPos f = playerFeet();
+        int rise = b.y() - f.y();
+        double h = Math.hypot(b.x() - f.x(), b.z() - f.z());
+        if (Math.abs(rise) < cfg.elytraMinRise && h < cfg.elytraMinDistance) return false;
+        if (!skyAbove(f, b.y() + 6)) return false;
+        int[] spot = landSpot(cfg, p, b.x(), b.y(), b.z(), b.x(), b.y(), b.z(), false);
+        if (spot == null) return false;
+        if (BARITONE.isActive()) BARITONE.stop();
+        info("Flying to {} {} {} to remove the scaffold at {} {} {}.", spot[0], spot[1], spot[2], b.x(), b.y(), b.z());
+        flight.begin(spot[0], spot[1], spot[2], false, cfg.scaffoldItem, cfg.elytraSwapBack);
+        return true;
+    }
+
+    // ---- elytra travel for the storage legs (LitematicaSupply)
+
+    boolean flying() { return flight.active(); }
+
+    void flightTick() { flight.tick(); }
+
+    /**
+     * Fly to near {@code t} (a storage area / chest) when it's far away; true if a flight started. Lands on open
+     * ground with a floor, within a few blocks of it.
+     */
+    boolean flyNear(BlockPos t) {
+        var cfg = CONFIG.client.extra.litematica;
+        if (!cfg.elytraTravel || flight.active() || System.currentTimeMillis() < flyAgainAt || !BuildFlight.canFly()) return false;
+        BlockPos f = playerFeet();
+        double h = Math.hypot(t.x() - f.x(), t.z() - f.z());
+        if (h < cfg.elytraMinDistance && Math.abs(t.y() - f.y()) < cfg.elytraMinRise) return false;
+        int[] best = null;
+        double bd = Double.MAX_VALUE;
+        for (int r = 2; r <= 6 && best == null; r++)
+            for (int dx = -r; dx <= r; dx++) for (int dz = -r; dz <= r; dz++) {
+                if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                int sx = t.x() + dx, sz = t.z() + dz;
+                if (!World.isChunkLoadedBlockPos(sx, sz)) continue;
+                for (int sy = t.y() + 3; sy >= t.y() - 6; sy--) {
+                    if (!clickable(sx, sy - 1, sz) || !open(sx, sy, sz) || !open(sx, sy + 1, sz)) continue;
+                    // not a one-block pit (between chests, say): a glide lands within about half a block
+                    if (!open(sx + 1, sy, sz) || !open(sx - 1, sy, sz) || !open(sx, sy, sz + 1) || !open(sx, sy, sz - 1)) continue;
+                    boolean sky = true;
+                    for (int up = 2; up <= 14 && sky; up++) if (!open(sx, sy + up, sz)) sky = false;
+                    if (!sky) break;
+                    double d = Math.abs(dx) + Math.abs(dz) + Math.abs(sy - t.y());
+                    if (d < bd) { bd = d; best = new int[]{sx, sy, sz}; }
+                    break;
+                }
+            }
+        // not loaded yet (far away): fly to above it and come down on whatever is there
+        if (best == null && !World.isChunkLoadedBlockPos(t.x(), t.z())) best = new int[]{t.x() + 2, t.y(), t.z() + 2};
+        if (best == null || !skyAbove(f, Math.max(f.y(), best[1]) + 6)) return false;
+        if (BARITONE.isActive()) BARITONE.stop();
+        info("Flying to {} {} {} ({} blocks away).", best[0], best[1], best[2], (int) h);
+        flight.begin(best[0], best[1], best[2], false, cfg.scaffoldItem, cfg.elytraSwapBack);
+        return true;
+    }
+
+    /** Open column over the bot from head height up to {@code toY} (the climb goes nearly straight up). */
+    private static boolean skyAbove(BlockPos f, int toY) {
+        for (int y = f.y() + 2; y <= Math.max(toY, f.y() + 4); y++) if (!open(f.x(), y, f.z())) return false;
+        return true;
+    }
+
+    /** A feet block near {@code want}, within reach of it, with two open cells, open sky above and either a floor or room for one. */
+    private int @Nullable [] landSpot(Config.Client.Extra.Litematica cfg, BuildPlan p, int wantX, int wantY, int wantZ,
+                                      int goalX, int goalY, int goalZ, boolean allowFloor) {
+        double r = cfg.reach - 0.5, rSq = r * r;
+        int[] best = null;
+        double bestScore = Double.MAX_VALUE;
+        for (int dx = -4; dx <= 4; dx++) for (int dz = -4; dz <= 4; dz++) for (int dy = -3; dy <= 2; dy++) {
+            int sx = wantX + dx, sy = wantY + dy, sz = wantZ + dz;
+            if (!open(sx, sy, sz) || !open(sx, sy + 1, sz)) continue;
+            Placement here = p.at(sx, sy, sz), above = p.at(sx, sy + 1, sz);
+            if (here != null && !p.done(here) || above != null && !p.done(above)) continue;
+            boolean hasFloor = clickable(sx, sy - 1, sz);
+            if (!hasFloor && !allowFloor) continue;
+            if (sx == wantX && sz == wantZ && sy - 1 == wantY) continue;     // standing on the block it's here to break
+            if (!hasFloor) {
+                Placement fl = p.at(sx, sy - 1, sz);
+                if (fl != null || !open(sx, sy - 1, sz)) continue;           // don't put scaffold in a build cell
+            }
+            boolean sky = true;
+            for (int up = 2; up <= 7 && sky; up++) {
+                Placement c = p.at(sx, sy + up, sz);
+                if (!open(sx, sy + up, sz) || c != null && !p.done(c) && up <= 3) sky = false;
+            }
+            if (!sky) continue;
+            double ex = sx + 0.5, ey = sy + EYE, ez = sz + 0.5;
+            double wx = wantX + 0.5 - ex, wy = wantY + 0.5 - ey, wz = wantZ + 0.5 - ez;
+            if (wx * wx + wy * wy + wz * wz > rSq) continue;
+            if (wantX == sx && wantZ == sz && (wantY == sy || wantY == sy + 1)) continue;
+            double score = (hasFloor ? 0 : 6) + Math.abs(sx - goalX) + Math.abs(sz - goalZ) + Math.abs(sy - goalY)
+                - (sy >= wantY ? 1 : 0);
+            if (score < bestScore) { bestScore = score; best = new int[]{sx, sy, sz}; }
+        }
+        return best;
+    }
+
+    /** Pipelined-placing counters for status: sent, confirmed, timed out (rejected), waiting. */
+    public String fastStats() {
+        return fastSent + " sent, " + fastOk + " confirmed, " + fastLate + " rejected, " + fastPending.size() + " waiting";
+    }
+
     /** First open cell of the current layer (sweep order) we hold the item for and can reach from here. */
     private @Nullable Placement pickReachable(Config.Client.Extra.Litematica cfg, BuildPlan p) {
         double ex = CACHE.getPlayerCache().getX(), ey = CACHE.getPlayerCache().getY() + EYE, ez = CACHE.getPlayerCache().getZ();
@@ -719,6 +1130,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
             double dx = c.x() + 0.5 - ex, dy = c.y() + 0.5 - ey, dz = c.z() + 0.5 - ez;
             if (dx * dx + dy * dy + dz * dz > reachSq) continue;
             if (insideBot(c.x(), c.y(), c.z())) continue;          // can't place into our own hitbox
+            if (fastPending.containsKey(c)) continue;              // sent, waiting for the server's answer
             Recipe fr = firstRecipe(c);
             if (fr != null && aimFrom(fr, c, ex, ey - EYE, ez) == null) continue;   // not from here
             if (closesUsIn(p, c)) continue;                         // it'd box the bot in: place it from outside later
@@ -949,6 +1361,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
                 }
                 if (k.split()) splitPlaced++;
                 clicksDone++;
+                fastTokens -= 1;                 // the server's budget is shared with the pipelined path
                 step = Step.SETTLE;
                 stepTicks = 0;
             }
@@ -1433,6 +1846,14 @@ public class LitematicaBuilder extends AbstractFieldModule {
     private boolean approaching = false;
 
     private void cleanupTick(BuildPlan p) {
+        if (flight.active()) {                   // flying to scaffold that's high up / far away
+            flight.tick();
+            if (!flight.active()) {
+                cleanTicks = 0;
+                if (flight.state == BuildFlight.State.FAILED) flyAgainAt = System.currentTimeMillis() + 15_000;
+            }
+            return;
+        }
         if (cleaning != null && approaching) {
             cleanTicks++;
             double dx = cleaning.x() + 0.5 - CACHE.getPlayerCache().getX(), dy = cleaning.y() + 0.5 - CACHE.getPlayerCache().getY() - EYE,
@@ -1474,6 +1895,16 @@ public class LitematicaBuilder extends AbstractFieldModule {
             ddz = cleaning.z() + 0.5 - CACHE.getPlayerCache().getZ();
         if (Math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz) > CONFIG.client.extra.litematica.reach - 0.5) {
             approaching = true;
+            if (CONFIG.client.extra.litematica.elytraTravel) {
+                if (flyToRemove(p, cleaning)) return;
+                // flying builds: don't pillar up from the ground just to take scaffold down
+                if (cleaning.y() - playerFeet().y() >= CONFIG.client.extra.litematica.elytraMinRise) {
+                    warn("Leaving the scaffold at {} {} {}: too high to walk to and can't fly there from here.", cleaning.x(), cleaning.y(), cleaning.z());
+                    approaching = false;
+                    cleaning = null;
+                    return;
+                }
+            }
             BARITONE.pathTo(new GoalNear(cleaning.x(), cleaning.y() - 1, cleaning.z(), 4));
             return;
         }
@@ -1490,6 +1921,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         int skipped = p.skippedCount();
         info("Placement methods: {} against a neighbour block, {} airplaced ({} with a separate facing turn).",
             neighbourPlaced, airPlaced, splitPlaced);
+        if (fastSent > 0) info("Pipelined: {}.", fastStats());
         if (extras.total() > 0) info("Extras: {} sign(s), {} item frame(s), {} water/waterlogged done; {} not right.",
             extras.textDone, extras.frameDone, extras.waterDone, extras.left());
         String msg = "Build complete: " + placedCount + " placed" + (fixedCount > 0 ? ", " + fixedCount + " corrected" : "")

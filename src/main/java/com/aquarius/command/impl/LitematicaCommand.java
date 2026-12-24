@@ -54,6 +54,17 @@ public class LitematicaCommand extends Command {
                 "missing <pause/continue> (what to do when a material runs out)",
                 "scaffold <item>         (block used to climb; removed at the end)",
                 "reach <blocks>          (max place distance, default 4.5)",
+                "settle <ticks>          (wait after each place before checking it, default 8; lower on low ping)",
+                "fast <on/off>           (pipelined plain blocks: several a tick, no turn/settle each; 2b2t-safe budget)",
+                "fast burst <n>          (places sent at once after a pause, default 4)",
+                "elytra <on/off>         (fly with elytra + rockets to high / far spots instead of pillaring)",
+                "elytra rise <n> | distance <n> | swapback <on/off> (when to fly; chestplate back after)",
+                "probe reach <item>      (place at rising distances: what reach the server accepts)",
+                "probe rate <ticks> <item> [jump] (a wall, one place every n ticks: how fast it accepts)",
+                "probe rot <degrees> <item> (place looking beside the block: rotation check)",
+                "probe face <item>       (click the face pointing away: position check)",
+                "probe multi <perTick> <item> (several places in one tick, one look: how many per tick it takes)",
+                "probe status|stop",
                 "stop                    (stop and disarm)",
                 "status                  (schematic, progress, missing materials)",
                 "restock chests <on/off>",
@@ -163,6 +174,60 @@ public class LitematicaCommand extends Command {
                 CONFIG.client.extra.litematica.reach = getDouble(c, "blocks");
                 c.getSource().getEmbed().title("Reach: " + CONFIG.client.extra.litematica.reach);
             })))
+            .then(literal("probe")
+                .then(literal("reach").then(argument("item", wordWithChars()).executes(c -> { probe(c, "reach", 0, ""); })))
+                .then(literal("face").then(argument("item", wordWithChars()).executes(c -> { probe(c, "face", 0, ""); })))
+                .then(literal("rot").then(argument("degrees", integer(-180, 180)).then(argument("item", wordWithChars())
+                    .executes(c -> { probe(c, "rot", getInteger(c, "degrees"), ""); }))))
+                .then(literal("multi").then(argument("perTick", integer(1, 16)).then(argument("item", wordWithChars())
+                    .executes(c -> { probe(c, "multi", getInteger(c, "perTick"), ""); }))))
+                .then(literal("rate").then(argument("ticks", integer(1, 20)).then(argument("item", wordWithChars())
+                    .executes(c -> { probe(c, "rate", getInteger(c, "ticks"), ""); })
+                    .then(literal("jump").executes(c -> { probe(c, "rate", getInteger(c, "ticks"), "jump"); })))))
+                .then(literal("stop").executes(c -> { module().probeStop(); c.getSource().getEmbed().title("Probe stopped"); }))
+                .then(literal("status").executes(c -> {
+                    var r = module().probeResults();
+                    c.getSource().getEmbed().title("Probe").description(module().probeSummary()
+                        + (r.isEmpty() ? "" : "\n```\n" + String.join("\n", r.subList(Math.max(0, r.size() - 27), r.size())) + "\n```"));
+                })))
+            .then(literal("settle").then(argument("ticks", integer(1, 40)).executes(c -> {
+                CONFIG.client.extra.litematica.settleTicks = getInteger(c, "ticks");
+                c.getSource().getEmbed().title("Settle: " + CONFIG.client.extra.litematica.settleTicks + " ticks");
+            })))
+            .then(literal("fast")
+                .then(literal("burst").then(argument("n", integer(1, 16)).executes(c -> {
+                    CONFIG.client.extra.litematica.fastBurst = getInteger(c, "n");
+                    c.getSource().getEmbed().title("Pipelined burst: " + CONFIG.client.extra.litematica.fastBurst);
+                })))
+                .then(literal("hand").then(argument("ticks", integer(0, 100)).executes(c -> {
+                    CONFIG.client.extra.litematica.fastHandTicks = getInteger(c, "ticks");
+                    c.getSource().getEmbed().title("Pipelined: hand settle " + CONFIG.client.extra.litematica.fastHandTicks + " ticks");
+                })))
+                .then(argument("toggle", toggle()).executes(c -> {
+                    CONFIG.client.extra.litematica.fastPlace = getToggle(c, "toggle");
+                    c.getSource().getEmbed().title("Pipelined placing " + toggleStrCaps(CONFIG.client.extra.litematica.fastPlace))
+                        .description("burst " + CONFIG.client.extra.litematica.fastBurst + ", then "
+                            + CONFIG.client.extra.litematica.fastRefill + " a tick");
+                })))
+            .then(literal("elytra")
+                .then(literal("rise").then(argument("n", integer(2, 64)).executes(c -> {
+                    CONFIG.client.extra.litematica.elytraMinRise = getInteger(c, "n");
+                    c.getSource().getEmbed().title("Elytra travel: fly when " + CONFIG.client.extra.litematica.elytraMinRise + "+ blocks up");
+                })))
+                .then(literal("distance").then(argument("n", integer(4, 512)).executes(c -> {
+                    CONFIG.client.extra.litematica.elytraMinDistance = getInteger(c, "n");
+                    c.getSource().getEmbed().title("Elytra travel: fly when " + CONFIG.client.extra.litematica.elytraMinDistance + "+ blocks away");
+                })))
+                .then(literal("swapback").then(argument("toggle", toggle()).executes(c -> {
+                    CONFIG.client.extra.litematica.elytraSwapBack = getToggle(c, "toggle");
+                    c.getSource().getEmbed().title("Elytra travel: chestplate back after landing " + toggleStrCaps(CONFIG.client.extra.litematica.elytraSwapBack));
+                })))
+                .then(argument("toggle", toggle()).executes(c -> {
+                    CONFIG.client.extra.litematica.elytraTravel = getToggle(c, "toggle");
+                    c.getSource().getEmbed().title("Elytra travel " + toggleStrCaps(CONFIG.client.extra.litematica.elytraTravel))
+                        .description("needs an elytra and rockets; flies when the spot is " + CONFIG.client.extra.litematica.elytraMinRise
+                            + "+ up or " + CONFIG.client.extra.litematica.elytraMinDistance + "+ away");
+                })))
             .then(literal("stop").executes(c -> {
                 module().stop();
                 c.getSource().getEmbed().title("Build stopped");
@@ -213,9 +278,29 @@ public class LitematicaCommand extends Command {
                 c.getSource().getEmbed().title("Shulkers carried per trip: "
                     + (CONFIG.client.extra.litematica.carryShulkers == 0 ? "as many as fit" : CONFIG.client.extra.litematica.carryShulkers));
             })))
-            .then(literal("echest").then(argument("toggle", toggle()).executes(c -> {
+            .then(literal("craft").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.litematica.craftMissing = getToggle(c, "toggle");
+                c.getSource().getEmbed().title("Craft missing blocks " + toggleStrCaps(CONFIG.client.extra.litematica.craftMissing))
+                    .description("On: something it's out of that it can craft from what it carries (logs, planks, stone, ...) is crafted on the spot with AutoCrafter. Carry a crafting table (and a stonecutter for stone stairs/slabs/walls).");
+            })))
+            .then(literal("handback").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.litematica.handBack = getToggle(c, "toggle");
+                c.getSource().getEmbed().title("Hand back half-used shulkers " + toggleStrCaps(CONFIG.client.extra.litematica.handBack));
+            })))
+            .then(literal("kit").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.litematica.kitShulkers = getToggle(c, "toggle");
+                c.getSource().getEmbed().title("Take from shulkers at the storage " + toggleStrCaps(CONFIG.client.extra.litematica.kitShulkers))
+                    .description("On: a shulker only a little is needed from is opened at the storage and put back; off: whole shulkers are carried.");
+            })))
+            .then(literal("echest")
+                .then(literal("shulkers").then(argument("n", integer(1, 27)).executes(c -> {
+                    CONFIG.client.extra.litematica.enderChestShulkers = getInteger(c, "n");
+                    c.getSource().getEmbed().title("Ender chest: up to " + CONFIG.client.extra.litematica.enderChestShulkers + " extra shulker(s) per trip");
+                })))
+                .then(argument("toggle", toggle()).executes(c -> {
                 CONFIG.client.extra.litematica.useEnderChest = getToggle(c, "toggle");
-                c.getSource().getEmbed().title("Ender chest overflow " + toggleStrCaps(CONFIG.client.extra.litematica.useEnderChest));
+                c.getSource().getEmbed().title("Ender chest overflow " + toggleStrCaps(CONFIG.client.extra.litematica.useEnderChest))
+                    .description("On: storage trips bring extra whole shulkers and keep them in the bot's ender chest (needs an ender chest and a silk-touch pickaxe).");
             })))
             .then(literal("convert").then(argument("args", greedyString()).executes(c -> {
                 String err = module().convert(getString(c, "args"));
@@ -240,6 +325,9 @@ public class LitematicaCommand extends Command {
                 CONFIG.client.extra.litematica.fleetName = getString(c, "name");
                 c.getSource().getEmbed().title("Fleet name: " + CONFIG.client.extra.litematica.fleetName);
             }))))
+            .then(literal("check").executes(c -> {
+                c.getSource().getEmbed().title("Material check").description(module().checkMaterials()).primaryColor();
+            }))
             .then(literal("series")
                 .then(literal("materials").executes(c -> {
                     String err = module().seriesMaterials();
@@ -267,6 +355,12 @@ public class LitematicaCommand extends Command {
             }));
     }
 
+    private void probe(com.mojang.brigadier.context.CommandContext<CommandContext> c, String kind, int arg, String flag) {
+        String err = module().probeStart(kind, getString(c, "item"), arg, flag);
+        if (err != null) c.getSource().getEmbed().title("Can't probe").addField("Error", err, false).errorColor();
+        else c.getSource().getEmbed().title("Probe started").description(module().probeSummary());
+    }
+
     private void statusEmbed(Embed embed) {
         var cfg = CONFIG.client.extra.litematica;
         LitematicaBuilder m = module();
@@ -283,6 +377,8 @@ public class LitematicaCommand extends Command {
             .addField("Restock", "chests " + toggleStr(cfg.restockFromChests) + ", shulkers " + toggleStr(cfg.restockFromShulkers)
                 + " (r=" + cfg.restockRadius + ")", false);
         if (m.seriesActive()) embed.addField("Series", m.seriesStatus(), false);
+        if (cfg.fastPlace) embed.addField("Pipelined", m.fastStats(), false);
+        if (cfg.debug) embed.addField("Movement", com.aquarius.Globals.BOT.movementDebugState(), false);
         if (p != null) {
             embed.addField("Progress", p.doneCount() + " / " + p.total()
                 + (p.skippedCount() > 0 ? " (" + p.skippedCount() + " skipped)" : ""), true);

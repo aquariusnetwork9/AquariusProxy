@@ -310,6 +310,25 @@ public final class Config {
                 public int restockVerticalRange = 8;
                 /** Ticks to wait for a place to settle before retrying / skipping (lag rejects places silently). */
                 public int settleTicks = 8;
+                /**
+                 * Pipelined placing for plain blocks (any face, no facing, one click): no turn or settle per block, several
+                 * placed in one tick from a budget like 2b2t's (about 9 at once, then 1 a tick), checked afterwards.
+                 */
+                public boolean fastPlace = false;
+                /** Places it may send at once after a pause (2b2t takes about 9; 4 leaves room for its slower refill after a burst). */
+                public int fastBurst = 4;
+                /** Places the budget regains each tick. */
+                public double fastRefill = 1.0;
+                /** Ticks the held item must stay the same before pipelined places go out with it. */
+                public int fastHandTicks = 4;
+                /** Fly (elytra + rockets) to standing spots well above or far from the bot instead of pillaring with scaffold. */
+                public boolean elytraTravel = false;
+                /** Fly when the spot is at least this many blocks higher (or lower)... */
+                public int elytraMinRise = 5;
+                /** ...or at least this far away sideways. */
+                public int elytraMinDistance = 24;
+                /** Put the chestplate back on after landing. */
+                public boolean elytraSwapBack = true;
                 /** Attempts at a single placement before it is skipped (floating / repeatedly rejected). */
                 public int maxPlaceRetries = 3;
                 /** Soft-pause the build while a non-self player is within {@link #playerPauseRange} blocks. */
@@ -346,11 +365,19 @@ public final class Config {
                 public int keepFreeSlots = 6;
                 /** How far ahead (open cells in build order) a trip is planned for. */
                 public int demandWindow = 6000;
+                /** Open shulkers the bot only needs a little from at the storage and put them back, instead of carrying them. */
+                public boolean kitShulkers = true;
+                /** On a storage trip, open carried shulkers the bot needs less than half of, take that, and put them back. */
+                public boolean handBack = true;
+                /** Craft what the bot is out of from what it carries (AutoCrafter; carries its own crafting table). */
+                public boolean craftMissing = false;
                 /** Place against an existing neighbour block like a normal client where there is one; airplace only
                  *  into open air (off = always airplace). */
                 public boolean neighbourClick = true;
-                /** Also keep build shulkers in the bot's ender chest as overflow (only ones it put there itself). */
-                public boolean useEnderChest = true;
+                /** Keep extra build shulkers in the bot's ender chest (needs an ender chest + a silk-touch pickaxe). */
+                public boolean useEnderChest = false;
+                /** With {@link #useEnderChest}: extra whole shulkers a storage trip brings for the ender chest. */
+                public int enderChestShulkers = 12;
                 /** Build series (split schematic folder inside {@link #schematicsDir}); empty = single schematic. */
                 public String seriesDir = "";
                 public int seriesPart = -1;

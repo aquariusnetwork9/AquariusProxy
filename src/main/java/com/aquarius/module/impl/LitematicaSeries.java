@@ -225,7 +225,7 @@ final class LitematicaSeries {
             if (++missingTicks >= 1200) {
                 missingTicks = 0;
                 b.info("Series: trying storage again (other bots bring leftovers back).");
-                b.start();
+                b.start(false);
             }
         } else missingTicks = 0;
         if (waitTicks >= 0 && !allDone && (phase == LitematicaBuilder.Phase.COMPLETE || phase == LitematicaBuilder.Phase.PAUSED)) {
@@ -276,6 +276,58 @@ final class LitematicaSeries {
         return null;
     }
 
+    /**
+     * Material check for the parts not done yet: what they need against what the fleet has seen in the storage
+     * ({@code storage.json}, else {@code local}), and how much of a shortfall could be crafted from what's spare.
+     * Runs off the game thread; the result is logged and written to check.txt in the series folder.
+     */
+    @Nullable String check(java.util.Map<String, Integer> local) {
+        if (!active()) return "No series selected.";
+        if (!toolBusy.compareAndSet(false, true)) return "Another tool is running (" + toolStatus + ")";
+        toolStatus = "checking materials";
+        io.execute(() -> {
+            try {
+                BuildSeries.Manifest m = manifest();
+                java.util.Set<Integer> done = new java.util.HashSet<>();
+                BuildSeries.withClaims(dir(), c -> { for (BuildSeries.Part p : m.parts) if (BuildSeries.isDone(c, p.index())) done.add(p.index()); return null; });
+                java.util.Map<String, Integer> need = new java.util.TreeMap<>();
+                java.util.Map<String, Integer> have = new java.util.TreeMap<>();
+                var view = BuildSeries.readStorage(dir());
+                // a part a bot is on counts with what that bot says it still needs; the bots' holdings count as stock
+                long now = System.currentTimeMillis();
+                java.util.Map<Integer, BuildSeries.BotView> onPart = new java.util.HashMap<>();
+                int botsSeen = 0;
+                if (view.bots != null) for (var bv : view.bots.values()) {
+                    if (bv == null || now - bv.seen > 120_000) continue;
+                    botsSeen++;
+                    if (bv.holding != null) bv.holding.forEach((k, v) -> have.merge(k, v, Integer::sum));
+                    if (bv.part >= 0 && !done.contains(bv.part) && bv.remaining != null) onPart.put(bv.part, bv);
+                }
+                for (BuildSeries.Part p : m.parts) {
+                    if (done.contains(p.index())) continue;
+                    BuildSeries.BotView bv = onPart.get(p.index());
+                    if (bv != null) { bv.remaining.forEach((k, v) -> { if (!isExcluded(k)) need.merge(k, v, Integer::sum); }); continue; }
+                    var s = com.aquarius.feature.litematica.SchematicFormat.load(dir().resolve(p.file()));
+                    for (var e : s.materials()) if (!isExcluded(e.item())) need.merge(e.item(), e.count(), Integer::sum);
+                }
+                for (var cv : view.chests.values()) if (cv != null && cv.slots != null)
+                    for (var sl : cv.slots) if (sl.items != null) sl.items.forEach((k, v) -> have.merge(k, v, Integer::sum));
+                String src = "the fleet's storage view (" + view.chests.size() + " chests) + what " + botsSeen + " bot(s) hold";
+                if (have.isEmpty()) { have.putAll(local); src = "this bot's storage index"; }
+                String msg = LitematicaSupply.checkReport(need, have, src, (m.parts.size() - done.size()) + " part(s) left");
+                java.nio.file.Files.writeString(dir().resolve("check.txt"), msg);
+                toolStatus = "material check done";
+                b.info("Material check: {}", msg);
+            } catch (Throwable e) {
+                toolStatus = "check failed: " + e;
+                b.warn("Material check failed: {}", e.toString());
+            } finally {
+                toolBusy.set(false);
+            }
+        });
+        return null;
+    }
+
     String status() {
         if (!active()) return "off";
         try {
@@ -290,6 +342,7 @@ final class LitematicaSeries {
     @Nullable String resetClaims() {
         try {
             Files.deleteIfExists(dir().resolve(BuildSeries.CLAIMS));
+            Files.deleteIfExists(dir().resolve(BuildSeries.STORAGE));   // the fleet's storage view starts over too
             CONFIG.client.extra.litematica.seriesPart = -1;
             allDone = false;
             return null;

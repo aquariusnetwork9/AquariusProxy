@@ -2929,6 +2929,9 @@ public class AutoCrafter extends AbstractFieldModule {
 
     // ---------------------------------------------------------------- status / dry run
 
+    /** Stopped on a problem (needs a person), as opposed to finished. */
+    public boolean isPausedOnProblem() { return paused; }
+
     public String statusLine() {
         if (complete) return "done: " + doneReason + " (" + crafted + " crafted)";
         if (paused) return "paused";
