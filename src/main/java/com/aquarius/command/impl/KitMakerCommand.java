@@ -42,8 +42,6 @@ public class KitMakerCommand extends Command {
                 "partial on/off  (build a kit even if sources can't fully fill it; missing slots left empty)",
                 "pauseplayer on/off",
                 "autodc on/off  (disconnect when done)",
-                "fast on/off  (bursts of clicks inside the inventory click budget, waits end when the server answers)",
-                "pace <settle> <action> <fill> <placeVerify>  (ticks: wait after opening, between steps, between clicks, after placing)",
                 "status  (print the discovered layout)",
                 "panel  (post an interactive kit-maker panel to Discord: match dropdown + toggles + template/scan modals + run)",
                 "bundle <slot> add <item> <count>  (active kit: put items in the bundle at that shulker slot)",
@@ -141,23 +139,6 @@ public class KitMakerCommand extends Command {
                 CONFIG.client.extra.kitMaker.autoDisconnect = getToggle(c, "toggle");
                 c.getSource().getEmbed().title("Auto-disconnect when done " + toggleStrCaps(CONFIG.client.extra.kitMaker.autoDisconnect));
             })))
-            .then(literal("fast").then(argument("toggle", toggle()).executes(c -> {
-                CONFIG.client.extra.kitMaker.fastPace = getToggle(c, "toggle");
-                c.getSource().getEmbed().title("Kit Maker fast pace " + toggleStrCaps(CONFIG.client.extra.kitMaker.fastPace))
-                    .description(CONFIG.client.extra.kitMaker.fastPace
-                        ? "Gathers and fills in bursts inside the inventory click budget; waits end when the server answers."
-                        : "One click every " + CONFIG.client.extra.kitMaker.fillDelayTicks + " ticks, fixed settle waits.");
-            })))
-            .then(literal("pace").then(argument("settle", integer(1, 100)).then(argument("action", integer(1, 100))
-                .then(argument("fill", integer(0, 100)).then(argument("verify", integer(1, 100)).executes(c -> {
-                    var k = CONFIG.client.extra.kitMaker;
-                    k.settleTicks = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "settle");
-                    k.actionDelayTicks = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "action");
-                    k.fillDelayTicks = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "fill");
-                    k.placeVerifyTicks = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "verify");
-                    c.getSource().getEmbed().title("Kit Maker pace: settle " + k.settleTicks + ", action " + k.actionDelayTicks
-                        + ", fill " + k.fillDelayTicks + ", place verify " + k.placeVerifyTicks);
-                }))))))
             .then(literal("status").executes(c -> {
                 c.getSource().getEmbed().title("Kit Maker status")
                     .description(MODULE.get(KitMaker.class).statusLine() + "\n" + MODULE.get(KitMaker.class).setupLine());
@@ -238,8 +219,6 @@ public class KitMakerCommand extends Command {
             .addField("Max kits", cfg.maxKits == 0 ? "unlimited" : String.valueOf(cfg.maxKits))
             .addField("Partial kits", toggleStr(cfg.allowPartial))
             .addField("Safety", "player-pause " + toggleStr(cfg.pauseOnPlayer) + " (" + (int) cfg.playerPauseRange + "b)")
-            .addField("Auto-dc", toggleStr(cfg.autoDisconnect))
-            .addField("Pace", (cfg.fastPace ? "fast (bursts in the click budget)" : "fixed") + ": settle " + cfg.settleTicks
-                + ", action " + cfg.actionDelayTicks + ", fill " + cfg.fillDelayTicks + ", place verify " + cfg.placeVerifyTicks);
+            .addField("Auto-dc", toggleStr(cfg.autoDisconnect));
     }
 }

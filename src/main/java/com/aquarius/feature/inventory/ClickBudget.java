@@ -7,28 +7,30 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
 
-import static com.aquarius.Globals.CONFIG;
-
 /**
- * Client-side budget for inventory clicks and recipe-book clicks, so fast modules can burst without tripping a
- * server's packet limiter. Measured on 2b2t (2026-12-24): the 80th container click inside any 4 s window kicks, and
- * so does the 20th recipe-book click inside 4 s; nothing below that is dropped. The defaults (75 clicks and 18 recipe
- * clicks per 4.5 s) keep a margin for network jitter, which can squeeze clicks closer together on arrival.
+ * Keeps the bot's inventory clicks and recipe-book clicks under 2b2t's packet limiter, so modules can send clicks in
+ * bursts without getting kicked. Measured on 2b2t (2026-12-24): the 80th container click inside any 4 s kicks, and so
+ * does the 20th recipe-book click; nothing below that is dropped. The bot stays 10% under both (72 and 18), counted
+ * over 4.5 s rather than 4 s so ping jitter can't squeeze two bursts into one of the server's windows. Fixed, no
+ * settings.
  *
  * <p>Every click the bot sends is counted (the outbound packet hook calls {@link #record}), whoever sent it - a
  * module, the inventory manager or a player controlling the proxy. Only the {@link InventoryManager} waits on it: it
  * holds the next action back until the window has room again.
  */
 public final class ClickBudget {
+    /** Container clicks allowed per window: 10% under the 80 that kick on 2b2t. */
+    public static final int CLICK_LIMIT = 72;
+    /** Recipe-book clicks allowed per window: 10% under the 20 that kick on 2b2t. */
+    public static final int RECIPE_LIMIT = 18;
+    /** 2b2t counts over 4 s; the extra half second absorbs ping jitter. */
+    public static final long WINDOW_MS = 4500;
+
     private final ArrayDeque<Long> clicks = new ArrayDeque<>();
     private final ArrayDeque<Long> recipes = new ArrayDeque<>();
 
-    private static long windowMs() {
-        return Math.max(250, CONFIG.client.inventory.clickBudgetWindowMs);
-    }
-
     private static void prune(ArrayDeque<Long> q, long now) {
-        long cut = now - windowMs();
+        long cut = now - WINDOW_MS;
         while (!q.isEmpty() && q.peekFirst() <= cut) q.pollFirst();
     }
 
@@ -39,30 +41,18 @@ public final class ClickBudget {
         else if (p instanceof ServerboundPlaceRecipePacket) { prune(recipes, now); recipes.addLast(now); }
     }
 
-    /** True if sending this packet now stays inside the budget (always true for other packets or when off). */
+    /** True if sending this packet now stays under the limit (always true for other packets). */
     public synchronized boolean allows(@Nullable MinecraftPacket p) {
         long now = System.currentTimeMillis();
-        if (p instanceof ServerboundContainerClickPacket) {
-            int max = CONFIG.client.inventory.clickBudget;
-            if (max <= 0) return true;
-            prune(clicks, now);
-            return clicks.size() < max;
-        }
-        if (p instanceof ServerboundPlaceRecipePacket) {
-            int max = CONFIG.client.inventory.recipeBudget;
-            if (max <= 0) return true;
-            prune(recipes, now);
-            return recipes.size() < max;
-        }
+        if (p instanceof ServerboundContainerClickPacket) { prune(clicks, now); return clicks.size() < CLICK_LIMIT; }
+        if (p instanceof ServerboundPlaceRecipePacket) { prune(recipes, now); return recipes.size() < RECIPE_LIMIT; }
         return true;
     }
 
-    /** Clicks still allowed right now (Integer.MAX_VALUE when the budget is off). */
+    /** Clicks still allowed right now. */
     public synchronized int clicksLeft() {
-        int max = CONFIG.client.inventory.clickBudget;
-        if (max <= 0) return Integer.MAX_VALUE;
         prune(clicks, System.currentTimeMillis());
-        return Math.max(0, max - clicks.size());
+        return Math.max(0, CLICK_LIMIT - clicks.size());
     }
 
     /** Clicks sent inside the current window. */

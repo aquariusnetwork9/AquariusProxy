@@ -66,7 +66,6 @@ public class AutoCrafterCommand extends Command {
                 "flight <1-3>  (firework rocket duration)",
                 "table on/off  (place a carried crafting table if none is nearby)",
                 "pace <click> <settle> <action>",
-                "fast on/off  (bursts inside the inventory click budget, waits end when the server answers)",
                 "recheck <seconds>  (0 = stop when targets are met)",
                 "recipes <item>",
                 "plan <item> <count>  (dry run from the inventory)",
@@ -255,12 +254,6 @@ public class AutoCrafterCommand extends Command {
                 cfg().actionDelayTicks = getInteger(c, "action");
                 c.getSource().getEmbed().title("Pace: click " + cfg().clickDelayTicks + ", settle " + cfg().settleTicks + ", action " + cfg().actionDelayTicks);
             })))))
-            .then(literal("fast").then(argument("toggle", toggle()).executes(c -> {
-                cfg().fastPace = getToggle(c, "toggle");
-                c.getSource().getEmbed().title("Fast pace " + toggleStrCaps(cfg().fastPace))
-                    .description(cfg().fastPace ? "Clicks go out in bursts inside the inventory click budget; waits end when the server answers."
-                        : "One click every " + cfg().clickDelayTicks + " tick(s), fixed settle waits.");
-            })))
             .then(literal("recheck").then(argument("s", integer(0)).executes(c -> {
                 cfg().recheckSeconds = getInteger(c, "s");
                 c.getSource().getEmbed().title(cfg().recheckSeconds == 0 ? "Stop when targets are met" : "Recheck every " + cfg().recheckSeconds + "s");
@@ -288,9 +281,7 @@ public class AutoCrafterCommand extends Command {
                     .description(MODULE.get(AutoCrafter.class).dryRun(item, getInteger(c, "count")));
             }))))
             .then(literal("status").executes(c -> {
-                c.getSource().getEmbed().title("AutoCrafter").description(MODULE.get(AutoCrafter.class).statusLine()
-                    + "\nPace: " + (cfg().fastPace ? "fast (bursts in the click budget)" : "fixed") + ", click " + cfg().clickDelayTicks
-                    + ", settle " + cfg().settleTicks + ", action " + cfg().actionDelayTicks);
+                c.getSource().getEmbed().title("AutoCrafter").description(MODULE.get(AutoCrafter.class).statusLine());
             }));
     }
 

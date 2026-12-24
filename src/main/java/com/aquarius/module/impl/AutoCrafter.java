@@ -224,9 +224,9 @@ public class AutoCrafter extends AbstractFieldModule {
         if (notReady()) return;
         if (state == State.IDLE || complete || paused) return;
         if (timer > 0) {
-            // fast pace: a wait inside a window ends one tick after the server answered (an inventory packet)
+            // a wait inside a window ends one tick after the server answered (an inventory packet)
             // (only with a window open: a placed block's item count can change before the block shows up)
-            if (fast() && awaitFrom >= 0 && windowState() && openContainerId() != 0
+            if (awaitFrom >= 0 && windowState() && openContainerId() != 0
                 && CACHE.getPlayerCache().getInventoryCache().serverUpdates() > awaitFrom) {
                 awaitFrom = -1;
                 if (timer > 1) timer = 1;
@@ -238,8 +238,6 @@ public class AutoCrafter extends AbstractFieldModule {
         tickState();
         awaitFrom = timer > 0 ? u0 : -1;
     }
-
-    private static boolean fast() { return CONFIG.client.extra.autoCrafter.fastPace; }
 
     /** States that wait on container windows (where an inventory packet is the server's answer). */
     private boolean windowState() {
@@ -455,7 +453,7 @@ public class AutoCrafter extends AbstractFieldModule {
                 }
                 closeContainer();
                 scanQueue.remove(0);
-                step = 1; timer = fast() ? 1 : cfg.actionDelayTicks;     // fast: the next chest opens right away
+                step = 1; timer = 1;     // the next chest opens right away
             }
         }
     }
@@ -666,33 +664,31 @@ public class AutoCrafter extends AbstractFieldModule {
                 snapshot.put(sources.get(srcIdx), live);
                 Map<String, Integer> shortNow = shortfall();
                 if (shortNow.isEmpty()) { closeContainer(); step = 0; timer = cfg.actionDelayTicks; return; }
-                if (fast()) {
-                    // every needed stack this chest holds in one burst (the click budget spaces them if needed)
-                    Map<String, Integer> want = new HashMap<>(shortNow);
-                    int free = 0;
-                    for (int i = invStart(c); i <= invEnd(c); i++) if (!real(c.getItemStack(i))) free++;
-                    free -= Math.max(0, cfg.reserveSlots);
-                    List<InventoryAction> pulls = new ArrayList<>();
-                    for (int i = 0; i < invStart(c); i++) {
-                        ItemStack s = c.getItemStack(i);
-                        if (!plain(s)) continue;
-                        String n = itemName(s);
-                        Integer w = want.get(n);
-                        if (w == null || w <= 0) continue;
-                        if (free <= 0) break;
-                        free--;
-                        want.put(n, w - s.getAmount());
-                        pulls.add(new ShiftClick(c.getContainerId(), i, ShiftClickItemAction.LEFT_CLICK));
-                    }
-                    if (!pulls.isEmpty()) {
-                        pulledFrom.add(sources.get(srcIdx));
-                        dbg("pull {} stacks in one burst", pulls.size());
-                        submit(pulls.toArray(new InventoryAction[0]));
-                        timer = predictedWait();
-                        return;
-                    }
-                    // nothing pullable here (or no room): fall through to the one-stack path, which reports it
+                // every needed stack this chest holds in one burst (the click budget spaces them if needed)
+                Map<String, Integer> stillShort = new HashMap<>(shortNow);
+                int free = 0;
+                for (int i = invStart(c); i <= invEnd(c); i++) if (!real(c.getItemStack(i))) free++;
+                free -= Math.max(0, cfg.reserveSlots);
+                List<InventoryAction> pulls = new ArrayList<>();
+                for (int i = 0; i < invStart(c); i++) {
+                    ItemStack s = c.getItemStack(i);
+                    if (!plain(s)) continue;
+                    String n = itemName(s);
+                    Integer w = stillShort.get(n);
+                    if (w == null || w <= 0) continue;
+                    if (free <= 0) break;
+                    free--;
+                    stillShort.put(n, w - s.getAmount());
+                    pulls.add(new ShiftClick(c.getContainerId(), i, ShiftClickItemAction.LEFT_CLICK));
                 }
+                if (!pulls.isEmpty()) {
+                    pulledFrom.add(sources.get(srcIdx));
+                    dbg("pull {} stacks in one burst", pulls.size());
+                    submit(pulls.toArray(new InventoryAction[0]));
+                    timer = predictedWait();
+                    return;
+                }
+                // nothing pullable here (or no room): fall through to the one-stack path, which reports it
                 for (int i = 0; i < invStart(c); i++) {
                     ItemStack s = c.getItemStack(i);
                     if (!plain(s)) continue;
@@ -707,7 +703,7 @@ public class AutoCrafter extends AbstractFieldModule {
                     return;
                 }
                 closeContainer();
-                srcIdx++; step = 0; timer = fast() ? 1 : cfg.actionDelayTicks;
+                srcIdx++; step = 0; timer = 1;
             }
         }
     }
@@ -779,7 +775,7 @@ public class AutoCrafter extends AbstractFieldModule {
 
     private void submit(InventoryAction... actions) {
         INVENTORY.submit(InventoryActionRequest.builder().owner(this).actions(actions)
-            .actionDelayTicks(fast() ? 0 : CONFIG.client.extra.autoCrafter.clickDelayTicks).priority(ACTION_PRIORITY).build());
+            .actionDelayTicks(0).priority(ACTION_PRIORITY).build());
     }
 
     private void tickCraft() {
@@ -887,40 +883,38 @@ public class AutoCrafter extends AbstractFieldModule {
                 else { abort("ran out of " + item + " for " + r.out()); return; }
             } else {
                 List<Integer> cells = first.getValue();
-                int need = 0, maxDef = 0;
+                int need = 0;
                 for (int g : cells) {
                     ItemStack gs = c.getItemStack(g);
                     int d = batch - (real(gs) ? gs.getAmount() : 0);
-                    need += d; maxDef = Math.max(maxDef, d);
+                    need += d;
                 }
-                if (fast()) {
-                    // a whole source stack into each empty cell it doesn't overfill: 2 clicks a cell, and a full
-                    // grid of 64s crafts a whole stack at once (a drag over 9 cells only puts 7 in each)
-                    List<InventoryAction> whole = new ArrayList<>();
-                    java.util.Set<Integer> used = new java.util.HashSet<>();
-                    for (int g : cells) {
-                        if (real(c.getItemStack(g))) continue;
-                        int pick = -1, pickAmt = 0;
-                        for (int i = invStart(c); i <= invEnd(c); i++) {
-                            ItemStack w = c.getItemStack(i);
-                            if (used.contains(i) || !plain(w) || !matchesName(w, item)) continue;
-                            if (w.getAmount() <= batch && w.getAmount() > pickAmt) { pickAmt = w.getAmount(); pick = i; }
-                        }
-                        if (pick == -1 || pickAmt * 2 < batch) continue;   // only stacks that fill most of the cell
-                        used.add(pick);
-                        whole.add(new ClickItem(cid, pick, ClickItemAction.LEFT_CLICK));
-                        whole.add(new ClickItem(cid, g, ClickItemAction.LEFT_CLICK));
+                // a whole source stack into each empty cell it doesn't overfill: 2 clicks a cell, and a full
+                // grid of 64s crafts a whole stack at once (a drag over 9 cells only puts 7 in each)
+                List<InventoryAction> whole = new ArrayList<>();
+                java.util.Set<Integer> used = new java.util.HashSet<>();
+                for (int g : cells) {
+                    if (real(c.getItemStack(g))) continue;
+                    int pick = -1, pickAmt = 0;
+                    for (int i = invStart(c); i <= invEnd(c); i++) {
+                        ItemStack w = c.getItemStack(i);
+                        if (used.contains(i) || !plain(w) || !matchesName(w, item)) continue;
+                        if (w.getAmount() <= batch && w.getAmount() > pickAmt) { pickAmt = w.getAmount(); pick = i; }
                     }
-                    if (!whole.isEmpty()) {
-                        dbg("fill {} whole stacks of {} into empty cells, batch {}", whole.size() / 2, item, batch);
-                        submit(whole.toArray(new InventoryAction[0]));
-                        timer = predictedWait();
-                        return;
-                    }
+                    if (pick == -1 || pickAmt * 2 < batch) continue;   // only stacks that fill most of the cell
+                    used.add(pick);
+                    whole.add(new ClickItem(cid, pick, ClickItemAction.LEFT_CLICK));
+                    whole.add(new ClickItem(cid, g, ClickItemAction.LEFT_CLICK));
+                }
+                if (!whole.isEmpty()) {
+                    dbg("fill {} whole stacks of {} into empty cells, batch {}", whole.size() / 2, item, batch);
+                    submit(whole.toArray(new InventoryAction[0]));
+                    timer = predictedWait();
+                    return;
                 }
                 List<InventoryAction> acts = new ArrayList<>();
                 acts.add(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
-                if (fast() ? need <= 12 : maxDef <= 16 || need <= best) {
+                if (need <= 12) {
                     int budget = best;
                     for (int g : cells) {
                         ItemStack gs = c.getItemStack(g);
@@ -929,14 +923,13 @@ public class AutoCrafter extends AbstractFieldModule {
                     }
                 } else {
                     if (cells.size() > best) cells = cells.subList(0, best);
-                    // fast: a one-cell drag predicts a merge correctly (a left click is predicted as a swap)
-                    if (cells.size() == 1 && !fast()) acts.add(new ClickItem(cid, cells.get(0), ClickItemAction.LEFT_CLICK));
-                    else for (InventoryAction a : SpreadItems.evenly(cid, cells)) acts.add(a);
+                    // even one cell gets a drag: its merge is predicted right
+                    for (InventoryAction a : SpreadItems.evenly(cid, cells)) acts.add(a);
                 }
                 acts.add(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
                 dbg("fill {} from slot {} ({}) into {} cells, batch {}", item, src, best, cells.size(), batch);
                 submit(acts.toArray(new InventoryAction[0]));
-                timer = fast() ? predictedWait() : cfg.settleTicks;
+                timer = predictedWait();
                 return;
             }
         }
@@ -1095,23 +1088,21 @@ public class AutoCrafter extends AbstractFieldModule {
                 for (int i = 0; i < invStart(c); i++) l.add(c.getItemStack(i));
                 snapshot.put(outputPos, l);
                 Predicate<ItemStack> pred = depositPred();
-                if (fast()) {
-                    // all outputs in one burst, as many as the chest's empty slots take (merges come on top)
-                    int emptyTop = 0;
-                    for (int i = 0; i < invStart(c); i++) if (!real(c.getItemStack(i))) emptyTop++;
-                    List<InventoryAction> puts = new ArrayList<>();
-                    for (int i = invStart(c); i <= invEnd(c); i++) {
-                        ItemStack s = c.getItemStack(i);
-                        if (!pred.test(s)) continue;
-                        if (emptyTop <= 0) break;
-                        emptyTop--;
-                        puts.add(new ShiftClick(c.getContainerId(), i, ShiftClickItemAction.LEFT_CLICK));
-                    }
-                    if (!puts.isEmpty()) {
-                        submit(puts.toArray(new InventoryAction[0]));
-                        timer = predictedWait();
-                        return;
-                    }
+                // all outputs in one burst, as many as the chest's empty slots take (merges come on top)
+                int emptyTop = 0;
+                for (int i = 0; i < invStart(c); i++) if (!real(c.getItemStack(i))) emptyTop++;
+                List<InventoryAction> puts = new ArrayList<>();
+                for (int i = invStart(c); i <= invEnd(c); i++) {
+                    ItemStack s = c.getItemStack(i);
+                    if (!pred.test(s)) continue;
+                    if (emptyTop <= 0) break;
+                    emptyTop--;
+                    puts.add(new ShiftClick(c.getContainerId(), i, ShiftClickItemAction.LEFT_CLICK));
+                }
+                if (!puts.isEmpty()) {
+                    submit(puts.toArray(new InventoryAction[0]));
+                    timer = predictedWait();
+                    return;
                 }
                 for (int i = invStart(c); i <= invEnd(c); i++) {
                     ItemStack s = c.getItemStack(i);

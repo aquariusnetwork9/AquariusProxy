@@ -244,9 +244,9 @@ public class KitMaker extends AbstractFieldModule {
         if (hazardPaused) { hazardPaused = false; info("Kit Maker: clear - resuming."); }
 
         if (timer > 0) {
-            // fast pace: a wait ends one tick after the server answered (an inventory packet)
+            // a wait ends one tick after the server answered (an inventory packet)
             // (only with a window open: a placed shulker's item count changes before the block shows up)
-            if (cfg.fastPace && awaitFrom >= 0 && openContainerId() != 0
+            if (awaitFrom >= 0 && openContainerId() != 0
                 && CACHE.getPlayerCache().getInventoryCache().serverUpdates() > awaitFrom) {
                 awaitFrom = -1;
                 if (timer > 1) timer = 1;
@@ -558,7 +558,7 @@ public class KitMaker extends AbstractFieldModule {
                 if (c != null) classify(cand, c);
                 closeContainer();
                 scanQueue.remove(0);
-                step = 1; timer = cfg.fastPace ? 1 : cfg.actionDelayTicks;
+                step = 1; timer = 1;
             }
         }
     }
@@ -733,7 +733,7 @@ public class KitMaker extends AbstractFieldModule {
                 if (c == null) { timer = cfg.fillDelayTicks; return; }
                 List<Need> needs = aggregateNeeds();
                 int chestSlots = Math.max(0, c.getSize() - 36);
-                if (cfg.fastPace && !inventoryBusy()) {
+                if (!inventoryBusy()) {
                     // every needed stack in this chest in one burst (the click budget spaces them if needed)
                     int[] want = new int[needs.size()];
                     for (int n = 0; n < needs.size(); n++) want[n] = needs.get(n).count() - liveInvCount(needs.get(n).slot());
@@ -759,7 +759,7 @@ public class KitMaker extends AbstractFieldModule {
                     if (cs != Container.EMPTY_STACK && windowHasRoomFor(c, cs) && satisfiesUnmetNeed(cs, needs)) { slot = i; break; }
                 }
                 if (slot != -1) { if (!inventoryBusy()) shiftClick(c, slot); timer = cfg.fillDelayTicks; }
-                else { closeContainer(); srcIdx++; step = 0; timer = cfg.fastPace ? 1 : cfg.actionDelayTicks; }   // nothing more needed here
+                else { closeContainer(); srcIdx++; step = 0; timer = 1; }   // nothing more needed here
             }
         }
     }
@@ -831,7 +831,7 @@ public class KitMaker extends AbstractFieldModule {
                 open(placedShulker); timer = cfg.settleTicks; step = 1; attempts = 0;
             }
             case 1 -> {
-                if (openContainerId() != 0) { fillIdx = 0; step = 2; fillPlanned = false; timer = cfg.fastPace ? 1 : cfg.fillDelayTicks; }
+                if (openContainerId() != 0) { fillIdx = 0; step = 2; fillPlanned = false; timer = 1; }
                 else if (++attempts >= 6) abort("placed shulker wouldn't open");
                 else { open(placedShulker); timer = cfg.settleTicks; }
             }
@@ -842,10 +842,10 @@ public class KitMaker extends AbstractFieldModule {
     private void fillStep() {
         var cfg = CONFIG.client.extra.kitMaker;
         if (openContainerId() == 0) { abort("shulker closed unexpectedly while filling"); return; }
-        if (inventoryBusy()) { timer = cfg.fastPace ? 1 : cfg.fillDelayTicks; return; }
+        if (inventoryBusy()) { timer = 1; return; }
         Container c = openContainer();
         if (c == null) { timer = cfg.fillDelayTicks; return; }
-        if (cfg.fastPace && !fillPlanned && cursorEmpty()) {
+        if (!fillPlanned && cursorEmpty()) {
             // the whole kit as one burst of predicted clicks; the one-click path below then checks every slot
             // and fixes anything the server answered differently
             fillPlanned = true;
@@ -855,18 +855,17 @@ public class KitMaker extends AbstractFieldModule {
             fillPlanClicks = plan.size();
             if (!plan.isEmpty()) { burst(plan); timer = predictedWait(); return; }
         }
-        if (cfg.fastPace) {                                        // check every finished slot in one go
-            while (fillIdx < template.size() && cursorEmpty()) {
-                KitSlot k = template.get(fillIdx);
-                ItemStack at = c.getItemStack(k.index());
-                if (at == Container.EMPTY_STACK || !matchesSlot(at, k) || at.getAmount() < k.count()) break;
-                fillIdx++;
-            }
+        // check every finished slot in one go
+        while (fillIdx < template.size() && cursorEmpty()) {
+            KitSlot k = template.get(fillIdx);
+            ItemStack at = c.getItemStack(k.index());
+            if (at == Container.EMPTY_STACK || !matchesSlot(at, k) || at.getAmount() < k.count()) break;
+            fillIdx++;
         }
 
         if (fillIdx >= template.size()) {                          // done: stash any leftover cursor, then break
             if (!cursorEmpty()) { stashCursor(c); timer = cfg.fillDelayTicks; return; }
-            if (cfg.fastPace && fillStartMs > 0)
+            if (fillStartMs > 0)
                 info("Kit Maker: filled in {} ms ({} planned clicks, {} one-by-one).", System.currentTimeMillis() - fillStartMs, fillPlanClicks, fillSlowClicks);
             fillStartMs = 0;
             closeContainer(); go(State.BREAK_SHULKER); return;

@@ -55,9 +55,6 @@ public class InventoryCommand extends Command {
                 "click <left/right> <slot>",
                 "button <buttonId>",
                 "actionDelayTicks <ticks>",
-                "clickBudget <clicks>  (max clicks per window, 0 = no limit; 2b2t kicks on the 80th in 4 s)",
-                "clickBudget window <ms>",
-                "recipeBudget <clicks>  (max recipe-book clicks per window, 0 = no limit; 2b2t kicks on the 20th in 4 s)",
                 "ncpStrict on/off",
                 "autoCloseOpenContainers on/off",
                 "autoCloseOpenContainers delaySeconds <seconds>"
@@ -426,19 +423,6 @@ public class InventoryCommand extends Command {
                 settingsEmbed(c.getSource().getEmbed()
                     .title("Action Delay Ticks Set"));
             })))
-            .then(literal("clickBudget")
-                .then(literal("window").then(argument("ms", integer(250, 60000)).executes(c -> {
-                    CONFIG.client.inventory.clickBudgetWindowMs = getInteger(c, "ms");
-                    settingsEmbed(c.getSource().getEmbed().title("Click Budget Window Set"));
-                })))
-                .then(argument("clicks", integer(0, 10000)).executes(c -> {
-                    CONFIG.client.inventory.clickBudget = getInteger(c, "clicks");
-                    settingsEmbed(c.getSource().getEmbed().title("Click Budget Set"));
-                })))
-            .then(literal("recipeBudget").then(argument("clicks", integer(0, 10000)).executes(c -> {
-                CONFIG.client.inventory.recipeBudget = getInteger(c, "clicks");
-                settingsEmbed(c.getSource().getEmbed().title("Recipe Budget Set"));
-            })))
             .then(literal("ncpStrict").then(argument("toggle", toggle()).executes(c -> {
                 CONFIG.client.inventory.ncpStrict = getToggle(c, "toggle");
                 settingsEmbed(c.getSource().getEmbed()
@@ -609,10 +593,6 @@ public class InventoryCommand extends Command {
     private void settingsEmbed(Embed embed) {
         embed
             .addField("Action Delay Ticks", CONFIG.client.inventory.actionDelayTicks)
-            .addField("Click Budget", CONFIG.client.inventory.clickBudget <= 0 ? "off"
-                : CONFIG.client.inventory.clickBudget + " per " + CONFIG.client.inventory.clickBudgetWindowMs + " ms")
-            .addField("Recipe Budget", CONFIG.client.inventory.recipeBudget <= 0 ? "off"
-                : CONFIG.client.inventory.recipeBudget + " per " + CONFIG.client.inventory.clickBudgetWindowMs + " ms")
             .addField("NCP Strict", CONFIG.client.inventory.ncpStrict)
             .addField("Auto Close Open Containers", CONFIG.client.inventory.autoCloseOpenContainers)
             .addField("Auto Close Open Containers Delay", CONFIG.client.inventory.autoCloseOpenContainerAfterSeconds + "s")

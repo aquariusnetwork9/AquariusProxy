@@ -1140,12 +1140,6 @@ Show and interact with the player's inventory or containers.
 
   ```inventory actionDelayTicks <ticks>```
 
-  ```inventory clickBudget <clicks>  (max clicks per window, 0 = no limit; 2b2t kicks on the 80th in 4 s)```
-
-  ```inventory clickBudget window <ms>```
-
-  ```inventory recipeBudget <clicks>  (max recipe-book clicks per window, 0 = no limit; 2b2t kicks on the 20th in 4 s)```
-
   ```inventory ncpStrict on/off```
 
   ```inventory autoCloseOpenContainers on/off```
@@ -1760,10 +1754,6 @@ example kit, auto-classifies nearby ground containers, then fills + deposits kit
 
   ```kitmaker autodc on/off  (disconnect when done)```
 
-  ```kitmaker fast on/off  (bursts of clicks inside the inventory click budget, waits end when the server answers)```
-
-  ```kitmaker pace <settle> <action> <fill> <placeVerify>  (ticks: wait after opening, between steps, between clicks, after placing)```
-
   ```kitmaker status  (print the discovered layout)```
 
   ```kitmaker panel  (post an interactive kit-maker panel to Discord: match dropdown + toggles + template/scan modals + run)```
@@ -1962,8 +1952,6 @@ Output to the inventory, a chest, or shulker boxes placed, filled and stored in 
   ```autocraft table on/off  (place a carried crafting table if none is nearby)```
 
   ```autocraft pace <click> <settle> <action>```
-
-  ```autocraft fast on/off  (bursts inside the inventory click budget, waits end when the server answers)```
 
   ```autocraft recheck <seconds>  (0 = stop when targets are met)```
 
