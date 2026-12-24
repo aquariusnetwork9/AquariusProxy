@@ -33,6 +33,7 @@ import com.aquarius.feature.player.raycast.RaycastHelper;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.EquipmentSlot;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
@@ -68,6 +69,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 
@@ -851,18 +853,20 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
 
     // ---- live config read/write (opt-in via server.viewer.control) ----
 
-    /** Config field paths that must never be exposed or written through this API (auth/proxy/discord/db secrets). */
+    /** Config fields that must never be exposed or written through this API: these, plus every field whose name ends
+     *  in password, token, secret or key (Redis password, PearlPlus API token, coord obfuscation key, ...). */
     private static final Set<String> SECRET_PATHS = Set.of(
             "authentication.password",
             "client.connectionProxy.user",
             "client.connectionProxy.password",
             "discord.token",
             "database.password");
+    private static final Pattern SECRET_LEAF = Pattern.compile("(?i).*(password|passwd|pwd|token|secret|key)");
 
     private static boolean isSecretPath(final String p) {
         if (SECRET_PATHS.contains(p)) return true;
-        final String lp = p.toLowerCase(Locale.ROOT);
-        return lp.endsWith(".password") || lp.endsWith(".token") || lp.endsWith(".secret");
+        final int dot = p.lastIndexOf('.');
+        return SECRET_LEAF.matcher(dot < 0 ? p : p.substring(dot + 1)).matches();
     }
 
     /**
@@ -885,22 +889,22 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
      */
     private JsonObject controlConfig() {
         final JsonObject root = GSON.toJsonTree(CONFIG).getAsJsonObject();
-        for (final String sp : SECRET_PATHS) {
-            redact(root, sp);
-        }
+        redact(root, "");
         return root;
     }
 
-    private static void redact(final JsonObject root, final String path) {
-        final String[] parts = path.split("\\.");
-        JsonObject o = root;
-        for (int i = 0; i < parts.length - 1 && o != null; i++) {
-            final JsonElement el = o.get(parts[i]);
-            o = (el != null && el.isJsonObject()) ? el.getAsJsonObject() : null;
+    /** Blank every secret string field (see {@link #isSecretPath}) anywhere under this object. */
+    private static void redact(final JsonObject o, final String prefix) {
+        final List<String> blank = new ArrayList<>();
+        for (final Map.Entry<String, JsonElement> e : o.entrySet()) {
+            final String p = prefix.isEmpty() ? e.getKey() : prefix + "." + e.getKey();
+            final JsonElement v = e.getValue();
+            if (v.isJsonObject()) redact(v.getAsJsonObject(), p);
+            else if (v.isJsonArray()) {
+                for (final JsonElement el : v.getAsJsonArray()) if (el.isJsonObject()) redact(el.getAsJsonObject(), p);
+            } else if (v.isJsonPrimitive() && v.getAsJsonPrimitive().isString() && isSecretPath(p)) blank.add(e.getKey());
         }
-        if (o != null && o.has(parts[parts.length - 1])) {
-            o.addProperty(parts[parts.length - 1], "");
-        }
+        for (final String k : blank) o.add(k, new JsonPrimitive(""));
     }
 
     /** POST /control/config {path,value} — set a single config field by dot-path on the live config, then persist. */
