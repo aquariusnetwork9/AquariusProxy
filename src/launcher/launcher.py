@@ -1,3 +1,4 @@
+import os
 import platform
 import shlex
 import subprocess
@@ -14,6 +15,10 @@ default_java_xmx = 300
 
 default_java_args = """\
 -XX:+IgnoreUnrecognizedVMOptions -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -Xms32m -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20 -XX:G1PeriodicGCInterval=30000 -XX:TrimNativeHeapInterval=30000 -XX:+PerfDisableSharedMem -XX:-UseBASE64Intrinsics"""
+
+# the JVM sizes its GC structures and thread pools for every core
+if (os.cpu_count() or 0) > 4:
+    default_java_args += " -XX:ActiveProcessorCount=4"
 
 java24_addnl_args = """\
 -XX:+UseCompactObjectHeaders --sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"""
