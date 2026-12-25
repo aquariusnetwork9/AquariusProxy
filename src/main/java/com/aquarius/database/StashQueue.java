@@ -11,16 +11,6 @@ import java.util.function.Consumer;
 import static com.aquarius.Globals.DATABASE_LOG;
 import static com.aquarius.Globals.OBJECT_MAPPER;
 
-/**
- * Redis IPC for the order pipeline (stashBot CONTEXT.md section 7.3), built on the proxy's existing
- * {@link RedisClient} (Redisson). Three channels:
- * <ul>
- *   <li>{@code orders:queue} — a reliable list the OrderService pushes paid jobs onto and the OrderFiller
- *       polls (one job at a time);</li>
- *   <li>{@code orders:status} — live fill progress the filler publishes and the OrderService relays to Discord;</li>
- *   <li>{@code orders:paid} — an inbound signal the external shop / TicketTool bot publishes to trigger a fill.</li>
- * </ul>
- */
 public class StashQueue {
     public static final String QUEUE = "orders:queue";
     public static final String STATUS = "orders:status";
@@ -41,7 +31,6 @@ public class StashQueue {
         return redisClient.getRedissonClient().getTopic(name);
     }
 
-    /** Push a paid job. Payload: {@code {"order_id":N}}. */
     public void enqueueOrder(final int orderId) {
         try {
             queue().offer("{\"order_id\":" + orderId + "}");
@@ -50,7 +39,6 @@ public class StashQueue {
         }
     }
 
-    /** Non-blocking pop of the next job's order id, or null if the queue is empty / unavailable. */
     public Integer pollOrder() {
         try {
             String msg = queue().poll();
@@ -63,7 +51,6 @@ public class StashQueue {
         }
     }
 
-    /** Publish a status update JSON to {@code orders:status}. */
     public void publishStatus(final String json) {
         try {
             topic(STATUS).publish(json);
@@ -72,7 +59,6 @@ public class StashQueue {
         }
     }
 
-    /** Subscribe to the inbound paid signal. Listener gets (order_id, payment_ref?). */
     public void subscribePaid(final BiConsumer<Integer, String> handler) {
         try {
             MessageListener<String> l = (channel, msg) -> {
@@ -90,7 +76,6 @@ public class StashQueue {
         }
     }
 
-    /** Subscribe to status updates (the OrderService relays these to Discord). */
     public void subscribeStatus(final Consumer<String> handler) {
         try {
             MessageListener<String> l = (channel, msg) -> handler.accept(msg);

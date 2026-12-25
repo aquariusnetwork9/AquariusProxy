@@ -16,12 +16,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Pins the parser's risky math (bit width, spanning packed-long unpacking, index ordering, negative-size
- * normalization, air-skipping) against a tiny in-memory schematic written through the same NBT library the parser
- * reads. Pure NBT + arithmetic — no Minecraft connection. The full-parse cases assume the item registry resolves
- * {@code stone} (it loads from bundled resources, as the block/item registries do everywhere else).
- */
 class LitematicParserTest {
 
     @Test
@@ -36,7 +30,6 @@ class LitematicParserTest {
 
     @Test
     void getAtRoundTripSpanningWords() {
-        // 40 entries of 5 bits = 200 bits -> 4 longs, with entries straddling 64-bit boundaries.
         int bits = 5, n = 40;
         long max = (1L << bits) - 1;
         long[] arr = new long[(int) Math.ceil(n * bits / 64.0)];
@@ -68,7 +61,6 @@ class LitematicParserTest {
     @Test
     void negativeSizeStillYields2x2x2(@TempDir Path tmp) throws IOException, LitematicaParseException {
         Path file = tmp.resolve("neg.litematic");
-        // Position at a corner with negative X size: the min corner is offset, normalised back to a 0-based 2x2x2.
         writeBox(file, 5, 0, 0, -2, 2, 2);
 
         Schematic s = LitematicParser.parse(file);
@@ -78,13 +70,10 @@ class LitematicParserTest {
         assertEquals(7, s.totalBlocks());
     }
 
-    // ---------------------------------------------------------------- helpers
-
     private static boolean hasBlock(Schematic s, int x, int y, int z) {
         return s.blocks().stream().anyMatch(b -> b.x() == x && b.y() == y && b.z() == z);
     }
 
-    /** Write a |size|^3 box of stone with a single air cell at local (0,0,0). */
     private static void writeBox(Path file, int px, int py, int pz, int sx, int sy, int sz) throws IOException {
         int asx = Math.abs(sx), asy = Math.abs(sy), asz = Math.abs(sz);
         int total = asx * asy * asz, bits = LitematicParser.bitsPerEntry(2);
@@ -93,7 +82,7 @@ class LitematicParserTest {
             for (int z = 0; z < asz; z++)
                 for (int x = 0; x < asx; x++) {
                     int index = (y * asz + z) * asx + x;
-                    setAt(states, bits, index, index == 0 ? 0 : 1); // palette 0=air, 1=stone
+                    setAt(states, bits, index, index == 0 ? 0 : 1);
                 }
 
         CompoundTag region = new CompoundTag();
@@ -129,7 +118,6 @@ class LitematicParserTest {
         return t;
     }
 
-    /** Inverse of {@link LitematicParser#getAt}: write a {@code bits}-wide value, spanning words if needed. */
     private static void setAt(long[] arr, int bits, int index, long value) {
         long max = (1L << bits) - 1;
         value &= max;

@@ -18,15 +18,10 @@ import java.util.Map;
 
 import static com.aquarius.Globals.DISCORD;
 
-/**
- * Collects alert lines and sends them as one Discord embed every few seconds, so a griefer breaking
- * 200 blocks is one message, not 200. Only used from the sentry worker thread.
- */
 public final class Alerts {
     private static final int MAX_LINES = 25;
     private static final int MAX_CHARS = 3800;
 
-    /** Identical messages (same player doing the same thing to the same block type) are merged with a count. */
     private static final class Agg {
         final String line;
         int count = 1;
@@ -67,7 +62,6 @@ public final class Alerts {
         return sb.toString();
     }
 
-    /** Called on the worker thread every second. */
     public void tick() {
         SentryConfig cfg = SentryPlugin.CONFIG;
         if (pending.isEmpty()) return;
@@ -141,10 +135,6 @@ public final class Alerts {
 
     private long lastChannelWarning;
 
-    /**
-     * The separate sentry channel, or null to use the proxy's main channel (no channel set, or the proxy's Discord
-     * bot cannot see the channel: then alerts fall back to the main channel so none are lost).
-     */
     private TextChannel sentryChannel(String id) {
         if (id == null || id.isBlank()) return null;
         TextChannel ch = null;
@@ -159,7 +149,6 @@ public final class Alerts {
         return ch;
     }
 
-    /** Name of the configured sentry channel as Discord shows it, or a reason it cannot be used. */
     public static String describeChannel(String id) {
         if (id == null || id.isBlank()) return "proxy's main channel";
         try {

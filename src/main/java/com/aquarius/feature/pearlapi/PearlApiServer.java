@@ -14,10 +14,6 @@ import io.netty.handler.codec.http.HttpServerCodec;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE_LOG;
 
-/**
- * HTTP API used by the PearlPlus client mod: pearl status, pearl loads and self-service tokens.
- * Ported from PearlPlusWebAPI; reads AquariusProxy's built-in PearlPlus config directly.
- */
 public class PearlApiServer {
     private EventLoopGroup bossGroup;
     private EventLoopGroup workerGroup;

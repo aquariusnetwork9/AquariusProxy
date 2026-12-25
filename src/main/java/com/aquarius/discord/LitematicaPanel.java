@@ -21,12 +21,6 @@ import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
 
-/**
- * Discord interactive panel for the Litematica auto-builder: pick a schematic from the dropdown, set the build
- * origin (typed modal or "here"), toggle chest / shulker restock, and Start / Pause / Stop. All controls mutate
- * {@code CONFIG.client.extra.litematica.*} and drive {@link LitematicaBuilder}; shared plumbing lives in
- * {@link DiscordPanel}. Posted with {@code .litematica panel}.
- */
 public final class LitematicaPanel extends DiscordPanel {
 
     private static final String PREFIX = "lite:";
@@ -40,8 +34,6 @@ public final class LitematicaPanel extends DiscordPanel {
     private LitematicaBuilder module() {
         return MODULE.get(LitematicaBuilder.class);
     }
-
-    // ---------------------------------------------------------------- render
 
     @Override
     protected Embed embed() {
@@ -111,8 +103,6 @@ public final class LitematicaPanel extends DiscordPanel {
             .addComponents(Label.of("X", x), Label.of("Y", y), Label.of("Z", z))
             .build();
     }
-
-    // ---------------------------------------------------------------- interaction handlers
 
     @Override
     protected boolean onButton(ButtonInteractionEvent e) {

@@ -37,98 +37,63 @@ import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.INVENTORY;
 
-/**
- * Kit Maker — mass-produce filled kit shulkers from a template + a floor-level chest layout.
- *
- * <p>The kit template is either <b>built in the ABM control plane</b> ({@code client.extra.kitMaker.template}, a
- * slot→item/count/match map — the primary path) or, if that map is empty, read from a designated template chest /
- * an auto-detected placed example shulker (the legacy physical path). It then auto-discovers the surrounding
- * ground-level containers within a radius and classifies them by content (chest of empty shulkers = shulker source,
- * an empty container = finished-kit deposit, the rest = item sources), tallies how many kits the sources can supply,
- * then loops: pull an empty shulker, gather the template's exact items, place + fill a shulker to match, break +
- * collect it, deposit it.
- *
- * <p>Each template slot carries its own match criteria (see {@link SlotMatch}). The {@code ByEnchants} mode is the
- * independent, separately-enforced rule that keeps a Silk Touch pickaxe and a Fortune pickaxe as distinct needs:
- * a source item matches a slot iff it is the same item AND carries every enchant the slot requires.
- *
- * <p>This is a port of MelonKit's {@code KitFiller} onto the AquariusProxy API. Block-breaking is forbidden for the
- * whole run except the {@code BREAK_SHULKER} phase (via {@link #setBreakingAllowed}), so the bot never digs the floor
- * while pathing between chests. While a container is open the standalone inventory cache is stale (the bug the miner
- * hit on 2b2t), so gather/fill read the OPEN window's player slots, never container 0.
- */
 public class KitMaker extends AbstractFieldModule {
 
     private enum State {
         IDLE, SCAN_TEMPLATE, SCAN_LAYOUT, ENSURE_UNIT, GATHER, PLACE_SHULKER, FILL, BREAK_SHULKER, FILL_BUNDLE, DEPOSIT, DONE
     }
 
-    /**
-     * One slot of the resolved kit template: the container-half slot index, the wanted item id + count, the slot's
-     * effective match mode, the required enchant registry ids (for {@link SlotMatch#ByEnchants}), and — for the
-     * legacy physical path — a {@code sample} stack whose full components drive Smart/Exact/Auto matching.
-     */
     private record KitSlot(int index, int itemId, int count, SlotMatch match, List<Integer> reqEnch, @Nullable ItemStack sample, List<KitSlot> contents, boolean emptyBundle) {
         KitSlot(int index, int itemId, int count, SlotMatch match, List<Integer> reqEnch, @Nullable ItemStack sample) {
             this(index, itemId, count, match, reqEnch, sample, List.of(), false);
         }
         boolean bundleSlot() { return !contents.isEmpty(); }
     }
-    /** An aggregated material need: a representative slot (carries the matcher) and the total count the kit requires. */
     private record Need(KitSlot slot, int count) {}
 
     private State state = State.IDLE;
     private int step;
     private int timer;
-    /** Server inventory-update count when the current wait began (-1 = not waiting on the server). */
     private long awaitFrom = -1;
-    /** Fast pace: the fill plan for the open shulker was already sent. */
     private boolean fillPlanned;
     private long fillStartMs;
-    /** Inventory slot (9-44) of the bot's own pickaxe at start: it breaks the kit shulkers, so it is never used as kit
-     *  material even when the template holds the same pickaxe (-1 = none). */
     private int ownPickaxeInvSlot = -1;
     private int fillPlanClicks, fillSlowClicks;
     private int attempts;
     private @Nullable GoalNear pathGoal;
 
-    // setup
     private final List<KitSlot> template = new ArrayList<>();
     private @Nullable BlockPos shulkerSrc;
     private final List<BlockPos> itemSrcs = new ArrayList<>();
     private @Nullable BlockPos depositChest;
-    private final List<BlockPos> scanQueue = new ArrayList<>();   // candidates left to classify
-    private int srcIdx;                                           // which item source during GATHER
-    private int fillIdx;                                          // which template slot during FILL
+    private final List<BlockPos> scanQueue = new ArrayList<>();
+    private int srcIdx;
+    private int fillIdx;
 
-    // runtime
-    private @Nullable BlockPos templatePos;                       // resolved template block (explicit coords or auto-detected shulker)
+    private @Nullable BlockPos templatePos;
     private @Nullable BlockPos placedShulker;
     private @Nullable BlockPos pendingPlace;
     private @Nullable BlockPos lastPlaceSpot;
     private int cyclesDone;
     private String doneReason = "stopped";
 
-    // bundle mode: the "unit" the run packages is an empty bundle (not a shulker), filled in-inventory (no
-    // place/break). Set from the active kit's fillMode in onEnable; drives the unit predicates + the FILL_BUNDLE path.
     private boolean bundleMode;
-    private @Nullable List<Need> bNeeds;                          // needs to stuff into the bundle (aggregated, per item)
-    private int bNeedIdx;                                         // staging/vacuum cursor over bNeeds / bStaged
-    private int bBundleSlot = -1;                                 // inventory slot (9-44) holding the empty bundle
-    private final List<Integer> bStaged = new ArrayList<>();      // scratch slots each holding one need's exact-count stack
-    private int bStageSlot = -1;                                  // scratch slot currently being built to an exact count
-    private @Nullable KitSlot prepSlot;                           // shulker kit: the bundle slot being filled in-inventory
+    private @Nullable List<Need> bNeeds;
+    private int bNeedIdx;
+    private int bBundleSlot = -1;
+    private final List<Integer> bStaged = new ArrayList<>();
+    private int bStageSlot = -1;
+    private @Nullable KitSlot prepSlot;
     private int prepBefore, vacuumExpect;
     private final java.util.Set<Integer> skippedPrep = new java.util.HashSet<>();
 
-    // status (surfaced to the ABM control plane via statusJson())
     private String lastError = "";
-    private String lastErrorKind = "";                            // "" | shulkerEmpty | missingSupply | depositFull | setup | other
-    private int kitsBuildable = -1;                               // COMPLETE kits from the last layout scan; -1 = unknown
-    private double nextKitFillable = 0.0;                         // fraction of the NEXT kit's slots the leftovers could fill
-    private final List<Map<String, Object>> shortfalls = new ArrayList<>(); // next-kit shortfalls [{item,have,need,short,enchants}]
-    private @Nullable List<Need> needsCache;                      // needs for the current run (for supply tally)
-    private long @Nullable [] availPerNeed;                       // accumulated source counts per need (parallel to needsCache)
+    private String lastErrorKind = "";
+    private int kitsBuildable = -1;
+    private double nextKitFillable = 0.0;
+    private final List<Map<String, Object>> shortfalls = new ArrayList<>();
+    private @Nullable List<Need> needsCache;
+    private long @Nullable [] availPerNeed;
 
     private boolean paused;
     private boolean complete;
@@ -154,13 +119,12 @@ public class KitMaker extends AbstractFieldModule {
         lastError = ""; lastErrorKind = ""; kitsBuildable = -1; nextKitFillable = 0.0; shortfalls.clear(); needsCache = null; availPerNeed = null;
         bundleMode = activeBundleMode();
         bNeeds = null; bNeedIdx = 0; bBundleSlot = -1; bStaged.clear(); bStageSlot = -1;
-        setBreakingAllowed(false);                 // forbidden until a harvest phase (bundle mode never breaks)
+        setBreakingAllowed(false);
         ownPickaxeInvSlot = findOwnPickaxe();
         go(State.SCAN_TEMPLATE);
         info("Kit Maker: reading the {} template + scanning the chest layout.", bundleMode ? "bundle" : "shulker");
     }
 
-    /** True iff the active named kit's fillMode is "bundle". Legacy single-template + physical auto-detect are shulker-only. */
     private boolean activeBundleMode() {
         var cfg = CONFIG.client.extra.kitMaker;
         String ak = cfg.activeKit == null ? "" : cfg.activeKit.trim();
@@ -179,7 +143,6 @@ public class KitMaker extends AbstractFieldModule {
     }
 
     private void onStarting(ClientBotTick.Starting event) {
-        // (re)connected: re-scan the layout from a clean state if we were mid-run.
         if (state != State.IDLE && !complete) { onEnable(); }
     }
 
@@ -210,7 +173,6 @@ public class KitMaker extends AbstractFieldModule {
         inGameAlertActivePlayer("<red>Kit Maker paused: " + reason);
     }
 
-    /** Record a human reason + a coarse machine kind for the ABM Status panel. */
     private void setError(String reason) {
         lastError = reason == null ? "" : reason;
         lastErrorKind = classifyKind(lastError);
@@ -225,8 +187,6 @@ public class KitMaker extends AbstractFieldModule {
         if (r.contains("template")) return "setup";
         return "other";
     }
-
-    // ---------------------------------------------------------------- tick
 
     private void onTick(ClientBotTick event) {
         var cfg = CONFIG.client.extra.kitMaker;
@@ -244,8 +204,6 @@ public class KitMaker extends AbstractFieldModule {
         if (hazardPaused) { hazardPaused = false; info("Kit Maker: clear - resuming."); }
 
         if (timer > 0) {
-            // a wait ends one tick after the server answered (an inventory packet)
-            // (only with a window open: a placed shulker's item count changes before the block shows up)
             if (awaitFrom >= 0 && openContainerId() != 0
                 && CACHE.getPlayerCache().getInventoryCache().serverUpdates() > awaitFrom) {
                 awaitFrom = -1;
@@ -259,7 +217,6 @@ public class KitMaker extends AbstractFieldModule {
         awaitFrom = timer > 0 ? u0 : -1;
     }
 
-    /** Ticks to wait after clicks the client already predicted: about one round trip. */
     private static int predictedWait() {
         long ping;
         try { ping = com.aquarius.Proxy.getInstance().getClient().getPing(); } catch (Exception e) { ping = 100; }
@@ -287,11 +244,8 @@ public class KitMaker extends AbstractFieldModule {
         }
     }
 
-    // ---------------------------------------------------------------- setup: template + layout
-
     private void tickScanTemplate() {
         var cfg = CONFIG.client.extra.kitMaker;
-        // Primary path: a kit selected/built in the control plane (the active library kit, or legacy template).
         var slotMap = activeSlotMap();
         if (slotMap != null) {
             buildTemplateFromSlots(slotMap);
@@ -306,11 +260,9 @@ public class KitMaker extends AbstractFieldModule {
             go(State.SCAN_LAYOUT);
             return;
         }
-        if (bundleMode) { abort("bundle kit has no items - build one in the dashboard"); return; }   // bundles need a slot-map kit
+        if (bundleMode) { abort("bundle kit has no items - build one in the dashboard"); return; }
         switch (step) {
             case 0 -> {
-                // Legacy physical path: resolve the template block once (explicit coords if set, else the nearest
-                // PLACED shulker box near the bot, so you can just plonk one down).
                 if (templatePos == null) {
                     if (cfg.templateChestX == 0 && cfg.templateChestY == 0 && cfg.templateChestZ == 0) {
                         BlockPos pf = playerFeet();
@@ -334,8 +286,6 @@ public class KitMaker extends AbstractFieldModule {
                 }
                 Container c = openContainer();
                 if (c == null) { closeContainer(); abort("template container read failed"); return; }
-                // A PLACED shulker box is read in place (its 27 slots ARE the template). A chest/barrel must instead
-                // hold an example shulker ITEM, whose contents become the template.
                 boolean placedShulkerTemplate = com.aquarius.feature.player.World
                     .getBlock(templatePos.x(), templatePos.y(), templatePos.z()).name().endsWith("shulker_box");
                 if (placedShulkerTemplate) {
@@ -349,7 +299,7 @@ public class KitMaker extends AbstractFieldModule {
                 if (template.isEmpty()) { abort("the template is empty"); return; }
                 String heavyP = overweightBundleSlot();
                 if (heavyP != null) { abort(heavyP); return; }
-                captureCurrentTemplateToConfig();   // surface the auto-detected kit so the dashboard can import + edit it
+                captureCurrentTemplateToConfig();
                 info("Kit Maker: template = {} filled slots (from {}).", template.size(),
                     placedShulkerTemplate ? "placed shulker" : "chest example");
                 go(State.SCAN_LAYOUT);
@@ -357,15 +307,13 @@ public class KitMaker extends AbstractFieldModule {
         }
     }
 
-    /** Which slot map the module should build: the active library kit, else the legacy template, else null = physical. */
     private @Nullable Map<String, TemplateSlot> activeSlotMap() {
         var cfg = CONFIG.client.extra.kitMaker;
         String ak = cfg.activeKit == null ? "" : cfg.activeKit.trim();
-        if (ak.equals("__auto")) return null;                       // explicit physical auto-detect
+        if (ak.equals("__auto")) return null;
         if (!ak.isEmpty()) {
             var kd = cfg.kits.get(ak);
             if (kd != null && kd.slots != null && !kd.slots.isEmpty()) return kd.slots;
-            // active points at a missing/empty kit → fall through to legacy template / physical
         }
         if (!cfg.template.isEmpty()) return cfg.template;
         return null;
@@ -378,7 +326,6 @@ public class KitMaker extends AbstractFieldModule {
         return "the configured template";
     }
 
-    /** Build the runtime template from a control-plane slot map (slot index → item/count/match/enchants). */
     private void buildTemplateFromSlots(Map<String, TemplateSlot> slots) {
         template.clear();
         for (var e : slots.entrySet()) {
@@ -421,8 +368,6 @@ public class KitMaker extends AbstractFieldModule {
         template.sort(Comparator.comparingInt(KitSlot::index));
     }
 
-    /** Mirror the just-built physical template into {@code kitMaker.captured} (with detected enchants) so the
-     *  dashboard can import an auto-detected kit into the builder, edit it, and save it to the library. */
     private void captureCurrentTemplateToConfig() {
         var cfg = CONFIG.client.extra.kitMaker;
         LinkedHashMap<String, TemplateSlot> cap = new LinkedHashMap<>();
@@ -451,7 +396,6 @@ public class KitMaker extends AbstractFieldModule {
         info("Kit Maker: captured {} detected slots for the dashboard import.", cap.size());
     }
 
-    /** All enchant ids present on an item (held or stored), mapped back to their registry names. */
     private List<String> detectEnchants(ItemStack s) {
         List<String> out = new ArrayList<>();
         addEnchNames(out, s, DataComponentTypes.ENCHANTMENTS);
@@ -470,7 +414,6 @@ public class KitMaker extends AbstractFieldModule {
 
     private String stripNs(String s) { int i = s.indexOf(':'); return (i >= 0 ? s.substring(i + 1) : s).trim().toLowerCase(); }
 
-    /** Build the template directly from an OPEN container's chest slots (a placed shulker box read in place). */
     private void buildTemplateFromContainer(Container c) {
         template.clear();
         int chestSlots = Math.max(0, c.getSize() - 36);
@@ -480,7 +423,6 @@ public class KitMaker extends AbstractFieldModule {
         }
     }
 
-    /** Nearest placed shulker-box block to {@code from} within {@code radius} (±3 Y), or null. */
     private @Nullable BlockPos nearestPlacedShulker(BlockPos from, int radius) {
         BlockPos best = null;
         long bestD = Long.MAX_VALUE;
@@ -492,10 +434,6 @@ public class KitMaker extends AbstractFieldModule {
         return best;
     }
 
-    /** Build the per-slot template from a shulker item's positional CONTAINER component (index = slot).
-     *  Empty slots come through as air stacks (NOT the null EMPTY_STACK sentinel), so they must be filtered by
-     *  air-id / zero-count — otherwise a 16-item kit yields a 27-slot template with 11 phantom "air" needs that no
-     *  source can ever satisfy, and every run dies with "not enough items for a full kit". */
     private void buildTemplate(@Nullable ItemStack shulker) {
         template.clear();
         List<ItemStack> contents = containerContents(shulker);
@@ -505,7 +443,6 @@ public class KitMaker extends AbstractFieldModule {
         }
     }
 
-    /** A physical-path slot: matches by the global mode against the real captured sample (Auto + sample). */
     private KitSlot slotFromSample(int index, ItemStack s) {
         if (isFilledBundle(s)) {
             List<KitSlot> contents = new ArrayList<>();
@@ -515,7 +452,6 @@ public class KitMaker extends AbstractFieldModule {
         return new KitSlot(index, s.getId(), s.getAmount(), SlotMatch.Auto, List.of(), s);
     }
 
-    /** A genuine, non-empty item (not the null sentinel, not air, positive count). */
     private boolean isRealItem(@Nullable ItemStack s) {
         return s != Container.EMPTY_STACK && s.getAmount() > 0 && s.getId() != ItemRegistry.AIR.id();
     }
@@ -523,35 +459,31 @@ public class KitMaker extends AbstractFieldModule {
     private void tickScanLayout() {
         var cfg = CONFIG.client.extra.kitMaker;
         switch (step) {
-            case 0 -> {                                   // discover floor-level container blocks once
-                needsCache = aggregateNeeds();            // freeze the run's needs so the supply tally can use them
+            case 0 -> {
+                needsCache = aggregateNeeds();
                 availPerNeed = new long[needsCache.size()];
                 BlockPos pf = playerFeet();
                 List<BlockPos> raw = findBlocks(cfg.scanRadius, pf.y() - cfg.floorBandDown, pf.y() + cfg.floorBandUp, this::isContainerBlockName);
                 scanQueue.clear();
                 for (BlockPos b : raw) {
-                    if (b.equals(templatePos)) continue;  // never consume the template container
-                    // Deliberately NO double-chest dedup: visiting both halves of a double is harmless (they share
-                    // one inventory — the second open just finds it already drained / a second pickup chance), while
-                    // any adjacency dedup silently drops the MIDDLE container in a row of singles (or same-facing
-                    // doubles). With mixed singles/doubles + random rotation, "classify everything" is the only safe rule.
+                    if (b.equals(templatePos)) continue;
                     scanQueue.add(b);
                 }
                 if (scanQueue.isEmpty()) { abort("no floor-level containers found within " + cfg.scanRadius + " blocks"); return; }
                 info("Kit Maker: classifying {} containers.", scanQueue.size());
                 step = 1;
             }
-            case 1 -> {                                   // path to + open the next candidate
+            case 1 -> {
                 if (scanQueue.isEmpty()) { finishLayout(); return; }
                 BlockPos cand = scanQueue.get(0);
                 if (!arrivedAt(new GoalNear(cand, REACH_RANGE_SQ))) { pathGoal = pathToNear(cand); timer = cfg.actionDelayTicks; return; }
                 if (BARITONE.isActive()) BARITONE.stop();
                 open(cand); timer = cfg.settleTicks; step = 2; attempts = 0;
             }
-            default -> {                                  // classify, close, advance
+            default -> {
                 BlockPos cand = scanQueue.get(0);
                 if (openContainerId() == 0) {
-                    if (++attempts >= 6) { scanQueue.remove(0); step = 1; return; }   // skip unreachable
+                    if (++attempts >= 6) { scanQueue.remove(0); step = 1; return; }
                     open(cand); timer = cfg.settleTicks; return;
                 }
                 Container c = openContainer();
@@ -563,7 +495,6 @@ public class KitMaker extends AbstractFieldModule {
         }
     }
 
-    /** Classify a container by its contents: empty-unit store (shulker/bundle), finished-kit deposit, or item source. */
     private void classify(BlockPos pos, Container c) {
         boolean anyEmptyUnit = false, anyMaterial = false;
         int chestSlots = Math.max(0, c.getSize() - 36);
@@ -571,23 +502,15 @@ public class KitMaker extends AbstractFieldModule {
             ItemStack s = c.getItemStack(i);
             if (s == Container.EMPTY_STACK) continue;
             if (isEmptyUnit(s)) anyEmptyUnit = true;
-            else if (!isUnitItem(s)) anyMaterial = true;   // a real material (empty/filled kit units are neither)
+            else if (!isUnitItem(s)) anyMaterial = true;
         }
-        // A chest holding ONLY shulkers stuffed with real materials must not fall through to "the deposit" (that
-        // slot is claimed by the first container with no top-level items) - peek inside every shulker (read-only,
-        // via its CONTAINER component) even though gather/tally only reach top-level slots today. This only fixes
-        // the classification; it deliberately does NOT feed the numeric "kits buildable" tally, since gather can't
-        // actually reach nested items yet - promising supply it can't pull would be worse than not counting it.
         if (!anyMaterial && findShulkerSlotContaining(c, s -> isRealItem(s) && !isUnitItem(s)) != -1) anyMaterial = true;
-        // Priority: a chest with real materials is an item source; one with empty units is the shulker/bundle supply;
-        // anything else (empty, OR holding only FINISHED kit units) is the deposit — the deposit naturally fills
-        // with kits across runs, so it must NOT be required to be empty (that broke every re-run).
+        // The deposit fills with finished kits across runs, so it doesn't have to be empty.
         if (anyMaterial)                          { itemSrcs.add(pos); tallySupply(c); info("Kit Maker:  item source @ {}", pos); return; }
         if (anyEmptyUnit) { if (shulkerSrc == null) { shulkerSrc = pos; info("Kit Maker:  {} source @ {}", unitName(), pos); } return; }
         if (depositChest == null)                 { depositChest = pos; info("Kit Maker:  kit deposit @ {}", pos); }
     }
 
-    /** Accumulate how many of each need an item-source chest holds (drives the "kits buildable" estimate). */
     private void tallySupply(Container c) {
         if (needsCache == null || availPerNeed == null) return;
         int chestSlots = Math.max(0, c.getSize() - 36);
@@ -609,18 +532,11 @@ public class KitMaker extends AbstractFieldModule {
         go(State.ENSURE_UNIT);
     }
 
-    /**
-     * From the frozen needs + tallied supply, compute the number of COMPLETE kits buildable (the limiting material),
-     * then the shortfalls + slot-fill fraction for the NEXT kit. Partial kits never inflate the count: a kit only
-     * counts when every slot can be filled, so leftover scraps (a few armor + a tool, < the limiting material) don't
-     * show as another kit.
-     */
     private void computeEstimate() {
         shortfalls.clear();
         nextKitFillable = 0.0;
         if (needsCache == null || availPerNeed == null || needsCache.isEmpty()) { kitsBuildable = -1; return; }
 
-        // complete kits = limited by the scarcest material
         long full = Long.MAX_VALUE;
         for (int n = 0; n < needsCache.size(); n++) {
             int per = Math.max(1, needsCache.get(n).count());
@@ -631,7 +547,6 @@ public class KitMaker extends AbstractFieldModule {
         if (maxKits > 0) kits = Math.min(kits, Math.max(0, maxKits - cyclesDone));
         kitsBuildable = kits;
 
-        // what's left for the NEXT (kits+1) kit, and what it's short
         long[] rem = new long[needsCache.size()];
         for (int n = 0; n < needsCache.size(); n++) {
             rem[n] = availPerNeed[n] - (long) kits * Math.max(1, needsCache.get(n).count());
@@ -649,7 +564,6 @@ public class KitMaker extends AbstractFieldModule {
             }
         }
 
-        // fraction of the kit's SLOTS the leftovers could fill (greedy per need) — drives the 30% partial rule
         long[] r2 = rem.clone();
         int fill = 0, total = template.size();
         for (KitSlot ks : template) {
@@ -665,9 +579,6 @@ public class KitMaker extends AbstractFieldModule {
         return -1;
     }
 
-    // ---------------------------------------------------------------- per-kit loop
-
-    /** Ensure the inventory holds one empty kit unit (shulker box, or bundle in bundle mode), then gather. */
     private void tickEnsureUnit() {
         var cfg = CONFIG.client.extra.kitMaker;
         if (cfg.maxKits > 0 && cyclesDone >= cfg.maxKits) { doneReason = "reached max kits (" + cfg.maxKits + ")"; go(State.DONE); return; }
@@ -689,7 +600,7 @@ public class KitMaker extends AbstractFieldModule {
                 if (!inventoryBusy()) shiftClick(c, src);
                 timer = cfg.fillDelayTicks; step = 2;
             }
-            default -> {   // wait for the pulled unit to land in the OPEN window, then close + gather
+            default -> {
                 Container c = openContainer();
                 if (c != null && findPlayerWindowSlot(c, this::isEmptyUnit) != -1) { closeContainer(); srcIdx = 0; go(State.GATHER); }
                 else if (++attempts >= 12) { abort("pulled a " + unitName() + " but it didn't reach the inventory"); }
@@ -704,9 +615,6 @@ public class KitMaker extends AbstractFieldModule {
             case 0 -> {
                 if (allNeedsMet()) { proceedToFill(); return; }
                 if (srcIdx >= itemSrcs.size()) {
-                    // Sources exhausted without a full kit. Build a best-effort PARTIAL kit only if allowed AND we
-                    // gathered at least `partialMinSlotFraction` of the kit's slots — a few scraps don't get built
-                    // (or counted) as a near-empty kit. Below that threshold, stop instead of looping.
                     double frac = gatheredSlotFraction();
                     if (cfg.allowPartial && frac >= cfg.partialMinSlotFraction) {
                         info("Kit Maker: sources short - building a partial kit ({}% of slots filled).", (int) Math.round(frac * 100));
@@ -722,19 +630,18 @@ public class KitMaker extends AbstractFieldModule {
             }
             case 1 -> {
                 if (openContainerId() == 0) {
-                    if (++attempts >= 6) { srcIdx++; step = 0; return; }     // skip unreachable source
+                    if (++attempts >= 6) { srcIdx++; step = 0; return; }
                     open(itemSrcs.get(srcIdx)); timer = cfg.settleTicks; return;
                 }
                 step = 2;
             }
-            default -> {   // pull every still-needed item this chest holds, one stack per tick
+            default -> {
                 if (openContainerId() == 0) { step = 0; return; }
                 Container c = openContainer();
                 if (c == null) { timer = cfg.fillDelayTicks; return; }
                 List<Need> needs = aggregateNeeds();
                 int chestSlots = Math.max(0, c.getSize() - 36);
                 if (!inventoryBusy()) {
-                    // every needed stack in this chest in one burst (the click budget spaces them if needed)
                     int[] want = new int[needs.size()];
                     for (int n = 0; n < needs.size(); n++) want[n] = needs.get(n).count() - liveInvCount(needs.get(n).slot());
                     int free = 0;
@@ -759,15 +666,13 @@ public class KitMaker extends AbstractFieldModule {
                     if (cs != Container.EMPTY_STACK && windowHasRoomFor(c, cs) && satisfiesUnmetNeed(cs, needs)) { slot = i; break; }
                 }
                 if (slot != -1) { if (!inventoryBusy()) shiftClick(c, slot); timer = cfg.fillDelayTicks; }
-                else { closeContainer(); srcIdx++; step = 0; timer = 1; }   // nothing more needed here
+                else { closeContainer(); srcIdx++; step = 0; timer = 1; }
             }
         }
     }
 
-    /** Enter PLACE_SHULKER fresh. */
     private void goPlaceShulker() { lastPlaceSpot = null; go(State.PLACE_SHULKER); }
 
-    /** After gathering, hand off to the mode's fill phase: FILL_BUNDLE (in-inventory) or PLACE_SHULKER (place+fill+break). */
     private void proceedToFill() {
         if (openContainerId() != 0) closeContainer();
         skippedPrep.clear();
@@ -775,7 +680,6 @@ public class KitMaker extends AbstractFieldModule {
         else prepNextBundle();
     }
 
-    /** Shulker kits with bundle slots: fill each needed bundle in the inventory first, then place + fill the shulker. */
     private void prepNextBundle() {
         List<KitSlot> done = new ArrayList<>();
         for (KitSlot ks : template) {
@@ -802,7 +706,7 @@ public class KitMaker extends AbstractFieldModule {
         switch (step) {
             case 0 -> {
                 pendingPlace = selectSpotBeside(lastPlaceSpot);
-                if (pendingPlace == null) pendingPlace = selectSpotBeside(null);   // only the failed spot is open
+                if (pendingPlace == null) pendingPlace = selectSpotBeside(null);
                 if (pendingPlace == null) {
                     if (++attempts >= 8) { abort("no open block beside the bot to place a shulker"); return; }
                     timer = cfg.actionDelayTicks * 2; return;
@@ -814,7 +718,6 @@ public class KitMaker extends AbstractFieldModule {
                 timer = cfg.placeVerifyTicks; step = 1;
             }
             default -> {
-                // the spot was air before placing (selectSpotBeside requires it), so a non-air block there now is our shulker
                 if (placed(pendingPlace)) { placedShulker = pendingPlace; attempts = 0; lastPlaceSpot = null; go(State.FILL); return; }
                 if (++attempts >= 8) { abort("shulker placement kept failing (server rejected / spot blocked)"); return; }
                 step = 0; timer = cfg.actionDelayTicks;
@@ -822,12 +725,11 @@ public class KitMaker extends AbstractFieldModule {
         }
     }
 
-    /** FILL: deposit each template slot to its exact item + count. One click per tick, re-derived from live state. */
     private void tickFill() {
         var cfg = CONFIG.client.extra.kitMaker;
         switch (step) {
             case 0 -> {
-                if (!placed(placedShulker)) { placedShulker = null; goPlaceShulker(); return; }   // vanished -> re-place
+                if (!placed(placedShulker)) { placedShulker = null; goPlaceShulker(); return; }
                 open(placedShulker); timer = cfg.settleTicks; step = 1; attempts = 0;
             }
             case 1 -> {
@@ -846,8 +748,6 @@ public class KitMaker extends AbstractFieldModule {
         Container c = openContainer();
         if (c == null) { timer = cfg.fillDelayTicks; return; }
         if (!fillPlanned && cursorEmpty()) {
-            // the whole kit as one burst of predicted clicks; the one-click path below then checks every slot
-            // and fixes anything the server answered differently
             fillPlanned = true;
             fillStartMs = System.currentTimeMillis();
             fillSlowClicks = 0;
@@ -855,7 +755,6 @@ public class KitMaker extends AbstractFieldModule {
             fillPlanClicks = plan.size();
             if (!plan.isEmpty()) { burst(plan); timer = predictedWait(); return; }
         }
-        // check every finished slot in one go
         while (fillIdx < template.size() && cursorEmpty()) {
             KitSlot k = template.get(fillIdx);
             ItemStack at = c.getItemStack(k.index());
@@ -863,7 +762,7 @@ public class KitMaker extends AbstractFieldModule {
             fillIdx++;
         }
 
-        if (fillIdx >= template.size()) {                          // done: stash any leftover cursor, then break
+        if (fillIdx >= template.size()) {
             if (!cursorEmpty()) { stashCursor(c); timer = cfg.fillDelayTicks; return; }
             if (fillStartMs > 0)
                 info("Kit Maker: filled in {} ms ({} planned clicks, {} one-by-one).", System.currentTimeMillis() - fillStartMs, fillPlanClicks, fillSlowClicks);
@@ -881,38 +780,32 @@ public class KitMaker extends AbstractFieldModule {
         else if (matchesSlot(inSlot, ks)) current = inSlot.getAmount();
         else { abort("shulker slot " + idx + " already holds a different item"); return; }
 
-        if (current >= needed) {                                   // slot satisfied
+        if (current >= needed) {
             if (!cursorEmpty()) { stashCursor(c); timer = cfg.fillDelayTicks; return; }
             fillIdx++; timer = cfg.fillDelayTicks; return;
         }
 
         ItemStack cursor = mouseStack();
         if (cursor == Container.EMPTY_STACK || !matchesSlot(cursor, ks)) {
-            if (cursor != Container.EMPTY_STACK) { stashCursor(c); timer = cfg.fillDelayTicks; return; }  // wrong item held
+            if (cursor != Container.EMPTY_STACK) { stashCursor(c); timer = cfg.fillDelayTicks; return; }
             int ownPick = ownPickaxeWindowSlot(c);
             int src = -1;
             for (int i = Math.max(0, c.getSize() - 36); i < c.getSize(); i++) if (i != ownPick && matchesSlot(c.getItemStack(i), ks)) { src = i; break; }
             if (src == -1) {
-                if (cfg.allowPartial) { fillIdx++; timer = cfg.fillDelayTicks; return; }   // partial kit: leave slot empty, next
+                if (cfg.allowPartial) { fillIdx++; timer = cfg.fillDelayTicks; return; }
                 doneReason = "ran out of " + itemNameOf(ks) + " while filling"; closeContainer(); go(State.DONE); return;
             }
-            leftClick(c, src);                                     // grab the whole player stack onto the cursor
+            leftClick(c, src);
             fillSlowClicks++;
             timer = cfg.fillDelayTicks; return;
         }
 
-        // cursor holds the right item: deposit into idx
-        if (current == 0 && cursor.getAmount() == needed) leftClick(c, idx);   // whole cursor into empty slot (one action)
-        else rightClick(c, idx);                                                // one at a time (partial counts)
+        if (current == 0 && cursor.getAmount() == needed) leftClick(c, idx);
+        else rightClick(c, idx);
         fillSlowClicks++;
         timer = cfg.fillDelayTicks;
     }
 
-    /**
-     * Fast pace: every click that fills the open shulker from the inventory, simulated on a copy of the window.
-     * Whole stacks go in with a pick-up + put-down; partial counts with right clicks and the rest put back. Unknown or
-     * mismatched slots are left to the one-click path.
-     */
     private List<InventoryAction> planFill(Container c) {
         int size = c.getSize(), cid = c.getContainerId();
         ItemStack[] w = new ItemStack[size];
@@ -928,7 +821,7 @@ public class KitMaker extends AbstractFieldModule {
             int guard = 0;
             while (cur < ks.count() && guard++ < 8) {
                 int d = ks.count() - cur, src = -1;
-                for (int i = size - 36; i < size; i++) {           // prefer a stack of exactly the missing count
+                for (int i = size - 36; i < size; i++) {
                     ItemStack s = w[i];
                     if (i == ownPick || s == Container.EMPTY_STACK || !matchesSlot(s, ks)) continue;
                     if (src == -1 || s.getAmount() == d && w[src].getAmount() != d) src = i;
@@ -936,24 +829,24 @@ public class KitMaker extends AbstractFieldModule {
                 if (src == -1) break;
                 ItemStack s = w[src];
                 int m = s.getAmount();
-                if (m <= d) {                                      // the whole stack goes in
+                if (m <= d) {
                     out.add(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
                     out.add(new ClickItem(cid, idx, ClickItemAction.LEFT_CLICK));
                     w[idx] = new ItemStack(s.getId(), cur + m, s.getDataComponents());
                     w[src] = Container.EMPTY_STACK;
                     cur += m;
-                } else if (cur == 0 && d >= (m + 1) / 2) {         // most of the stack: put it all in, take half
-                    int half = (m + 1) / 2, back = d - (m - half);  // back again, return the rest
+                } else if (cur == 0 && d >= (m + 1) / 2) {
+                    int half = (m + 1) / 2, back = d - (m - half);
                     out.add(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
                     out.add(new ClickItem(cid, idx, ClickItemAction.LEFT_CLICK));
-                    out.add(new ClickItem(cid, idx, ClickItemAction.RIGHT_CLICK));   // empty cursor: picks up half
+                    out.add(new ClickItem(cid, idx, ClickItemAction.RIGHT_CLICK));
                     for (int k = 0; k < back; k++) out.add(new ClickItem(cid, idx, ClickItemAction.RIGHT_CLICK));
                     out.add(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
                     w[idx] = new ItemStack(s.getId(), d, s.getDataComponents());
                     w[src] = new ItemStack(s.getId(), m - d, s.getDataComponents());
                     cur = d;
-                } else {                                           // a few: one at a time, the rest goes back
-                    if (d > 32) break;                             // long right-click runs: leave to the slow path
+                } else {
+                    if (d > 32) break;
                     out.add(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
                     for (int k = 0; k < d; k++) out.add(new ClickItem(cid, idx, ClickItemAction.RIGHT_CLICK));
                     out.add(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
@@ -966,7 +859,6 @@ public class KitMaker extends AbstractFieldModule {
         return out;
     }
 
-    /** The best pickaxe the bot carries (hotbar first): netherite, diamond, iron, stone, golden, wooden. */
     private int findOwnPickaxe() {
         String[] tiers = {"netherite", "diamond", "iron", "stone", "golden", "wooden"};
         var inv = CACHE.getPlayerCache().getPlayerInventory();
@@ -977,7 +869,6 @@ public class KitMaker extends AbstractFieldModule {
         return -1;
     }
 
-    /** Window slot of the bot's own pickaxe while it still sits where it was at start, else -1. */
     private int ownPickaxeWindowSlot(Container c) {
         if (ownPickaxeInvSlot < 9) return -1;
         int w = c.getContainerId() == 0 ? ownPickaxeInvSlot : c.getSize() - 36 + (ownPickaxeInvSlot - 9);
@@ -986,28 +877,16 @@ public class KitMaker extends AbstractFieldModule {
         return n != null && n.endsWith("_pickaxe") ? w : -1;
     }
 
-    /** Drop the held cursor stack into the first empty player-window slot. */
     private void stashCursor(Container c) {
         int empty = findEmptyPlayerWindowSlot(c);
         if (empty != -1) leftClick(c, empty);
     }
 
-    // ---------------------------------------------------------------- bundle fill (no place/break)
-
-    /**
-     * FILL_BUNDLE — package the kit into an empty bundle held in the inventory. No chest is open: all clicks target
-     * the player-inventory window (container 0). Robust exact counts: because a bundle has no addressable slots and
-     * caps at one stack-equivalent by weight, inserting a whole source stack would starve later items — so we first
-     * STAGE each aggregated need into its own scratch slot holding EXACTLY the wanted count (built one item at a time
-     * from whatever source stacks were gathered, so a full source stack yields a partial-count staged stack), then
-     * pick the bundle up onto the cursor once and VACUUM each staged stack into it, then set the filled bundle down
-     * for DEPOSIT. Weight was pre-checked in SCAN_TEMPLATE, so every staged stack fits.
-     */
     private void tickFillBundle() {
         var cfg = CONFIG.client.extra.kitMaker;
-        Container c = openContainer();                 // container 0 (player inventory) while nothing is open
+        Container c = openContainer();
         switch (step) {
-            case 0 -> {                                // INIT: player-inv window, free cursor, locate the empty bundle
+            case 0 -> {
                 if (openContainerId() != 0) { closeContainer(); timer = cfg.settleTicks; return; }
                 if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
                 if (!cursorEmpty()) { stashCursorInv(c); timer = cfg.fillDelayTicks; return; }
@@ -1024,28 +903,28 @@ public class KitMaker extends AbstractFieldModule {
                 bNeedIdx = 0; bStaged.clear(); bStageSlot = -1;
                 step = 1;
             }
-            case 1 -> {                                // STAGE: build one exact-count scratch stack per need
+            case 1 -> {
                 if (bNeeds == null) { step = 0; return; }
                 if (bNeedIdx >= bNeeds.size()) {
                     if (!cursorEmpty()) { stashCursorInv(c); timer = cfg.fillDelayTicks; return; }
                     if (bStaged.isEmpty()) { doneReason = "no items available to fill the bundle"; go(State.DONE); return; }
-                    bNeedIdx = 0; step = 3; return;    // -> pick up the bundle
+                    bNeedIdx = 0; step = 3; return;
                 }
                 stageNextNeed(c, cfg);
             }
-            case 3 -> {                                // acquire the empty bundle onto the cursor
+            case 3 -> {
                 if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
                 ItemStack cur = mouseStack();
                 if (cur != Container.EMPTY_STACK && isBundle(cur)) { bNeedIdx = 0; vacuumExpect = 0; attempts = 0; step = 4; return; }
                 if (cur != Container.EMPTY_STACK) { stashCursorInv(c); timer = cfg.fillDelayTicks; return; }
-                bBundleSlot = findInInv(this::isPrepBundle);   // slot may have shuffled during staging
+                bBundleSlot = findInInv(this::isPrepBundle);
                 if (bBundleSlot == -1) { doneReason = "lost the empty bundle before filling"; go(State.DONE); return; }
                 leftClick(c, bBundleSlot); timer = cfg.fillDelayTicks;
             }
-            case 4 -> {                                // vacuum each staged stack into the bundle-on-cursor
+            case 4 -> {
                 if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
                 ItemStack cur = mouseStack();
-                if (cur == Container.EMPTY_STACK || !isBundle(cur)) { step = 3; return; }   // lost the bundle -> re-grab
+                if (cur == Container.EMPTY_STACK || !isBundle(cur)) { step = 3; return; }
                 if (bNeedIdx >= bStaged.size()) {
                     int in2 = 0;
                     for (ItemStack st : bundleContents(cur)) if (isRealItem(st)) in2 += st.getAmount();
@@ -1056,12 +935,12 @@ public class KitMaker extends AbstractFieldModule {
                 for (ItemStack st : bundleContents(cur)) if (isRealItem(st)) inside += st.getAmount();
                 if (inside < vacuumExpect && ++attempts < 20) { timer = 1; return; }
                 int slot = bStaged.get(bNeedIdx);
-                if (c.getItemStack(slot) == Container.EMPTY_STACK) { bNeedIdx++; return; }   // already consumed
+                if (c.getItemStack(slot) == Container.EMPTY_STACK) { bNeedIdx++; return; }
                 vacuumExpect = inside + c.getItemStack(slot).getAmount();
                 attempts = 0;
                 leftClick(c, slot); bNeedIdx++; timer = cfg.fillDelayTicks;
             }
-            default -> {                               // FINISH: set the filled bundle down, then deposit it
+            default -> {
                 if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
                 ItemStack cur = mouseStack();
                 if (cur != Container.EMPTY_STACK && isBundle(cur)) {
@@ -1069,7 +948,6 @@ public class KitMaker extends AbstractFieldModule {
                     if (dst == -1) { doneReason = "no inventory room to set down the filled bundle"; go(State.DONE); return; }
                     leftClick(c, dst); timer = cfg.settleTicks; attempts = 0; return;
                 }
-                // cursor free: wait for the server to confirm the filled bundle landed, then deposit
                 if (prepSlot != null) {
                     KitSlot ps = prepSlot;
                     if (countInInv(st -> matchesSlot(st, ps)) > prepBefore) { prepNextBundle(); return; }
@@ -1082,9 +960,6 @@ public class KitMaker extends AbstractFieldModule {
         }
     }
 
-    /** Stage the current need ({@code bNeeds.get(bNeedIdx)}) into one scratch slot holding exactly its wanted count,
-     *  one click per tick. Full source stacks are trimmed down by depositing single items; when the sources can't
-     *  reach the wanted count, the partial amount gathered is staged (partial kit) or the need is skipped. */
     private void stageNextNeed(Container c, com.aquarius.util.config.Config.Client.Extra.KitMaker cfg) {
         if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
         Need need = bNeeds.get(bNeedIdx);
@@ -1093,7 +968,6 @@ public class KitMaker extends AbstractFieldModule {
 
         if (bStageSlot == -1) {
             if (!cursorEmpty()) { stashCursorInv(c); timer = cfg.fillDelayTicks; return; }
-            // fast path: a slot already holds EXACTLY the wanted count of the matching item — vacuum it as-is
             int exact = findInvSlot(i -> i != bBundleSlot && !bStaged.contains(i)
                 && matchesSlot(c.getItemStack(i), ks) && c.getItemStack(i).getAmount() == want);
             if (exact != -1) { bStaged.add(exact); bNeedIdx++; return; }
@@ -1108,36 +982,31 @@ public class KitMaker extends AbstractFieldModule {
 
         ItemStack cur = mouseStack();
         if (cur != Container.EMPTY_STACK && matchesSlot(cur, ks)) { rightClick(c, bStageSlot); timer = cfg.fillDelayTicks; return; }
-        if (cur != Container.EMPTY_STACK) { stashCursorInv(c); timer = cfg.fillDelayTicks; return; }   // wrong item held
+        if (cur != Container.EMPTY_STACK) { stashCursorInv(c); timer = cfg.fillDelayTicks; return; }
 
         int src = findInvSlot(i -> i != bStageSlot && i != bBundleSlot && !bStaged.contains(i)
             && matchesSlot(c.getItemStack(i), ks) && c.getItemStack(i).getAmount() > 0);
-        if (src == -1) {                               // nothing more of this item available
-            if (have > 0) { bStaged.add(bStageSlot); bStageSlot = -1; bNeedIdx++; }        // stage the partial we built
-            else if (CONFIG.client.extra.kitMaker.allowPartial) { bStageSlot = -1; bNeedIdx++; }  // skip need entirely
+        if (src == -1) {
+            if (have > 0) { bStaged.add(bStageSlot); bStageSlot = -1; bNeedIdx++; }
+            else if (CONFIG.client.extra.kitMaker.allowPartial) { bStageSlot = -1; bNeedIdx++; }
             else { doneReason = "ran out of " + itemNameOf(ks) + " while filling the bundle"; go(State.DONE); }
             return;
         }
-        leftClick(c, src); timer = cfg.fillDelayTicks;  // whole source stack onto the cursor to trim from
+        leftClick(c, src); timer = cfg.fillDelayTicks;
     }
 
-    /** Drop the cursor stack into the first empty standalone-inventory slot (9-44). */
     private void stashCursorInv(Container c) {
         int e = findEmptyInvSlot(c, -1);
         if (e != -1) leftClick(c, e);
     }
-    /** First standalone-inventory slot (9-44) whose index satisfies {@code pred}, or -1. */
     private int findInvSlot(java.util.function.IntPredicate pred) {
         for (int i = 9; i <= 44; i++) if (pred.test(i)) return i;
         return -1;
     }
-    /** First empty standalone-inventory slot (9-44), excluding {@code except}, or -1. */
     private int findEmptyInvSlot(Container c, int except) {
         for (int i = 9; i <= 44; i++) if (i != except && c.getItemStack(i) == Container.EMPTY_STACK) return i;
         return -1;
     }
-
-    // ---------------------------------------------------------------- unit (shulker / bundle) helpers
 
     private boolean isPrepBundle(@Nullable ItemStack s) {
         return isEmptyBundle(s) && (prepSlot == null || s.getId() == prepSlot.itemId());
@@ -1148,7 +1017,6 @@ public class KitMaker extends AbstractFieldModule {
     private boolean isUnitItem(@Nullable ItemStack s) { return bundleMode ? isBundle(s) : isShulkerBox(s); }
     private String unitName() { return bundleMode ? "bundle" : "shulker"; }
 
-    /** Total bundle weight of the current template, where 1.0 == one full bundle (Σ count / maxStack per item). */
     private double bundleWeight() {
         double w = 0;
         for (Need n : aggregateNeeds()) {
@@ -1161,13 +1029,12 @@ public class KitMaker extends AbstractFieldModule {
 
     private void tickBreakShulker() {
         var cfg = CONFIG.client.extra.kitMaker;
-        if (step == 0) { setBreakingAllowed(true); step = 1; attempts = 0; }     // harvest phase: breaking ON
+        if (step == 0) { setBreakingAllowed(true); step = 1; attempts = 0; }
         if (placed(placedShulker)) {
             if (++attempts > 200) { setBreakingAllowed(false); abort("couldn't break the filled shulker"); return; }
-            breakAt(placedShulker, true);                                        // continuous, every tick
+            breakAt(placedShulker, true);
             return;
         }
-        // block gone -> collect the dropped filled shulker, then breaking OFF again
         if (!BARITONE.isActive()) BARITONE.pickup();
         boolean collected = countInInv(this::isFilledShulker) > 0;
         if (collected || ++step > 60) {
@@ -1197,7 +1064,7 @@ public class KitMaker extends AbstractFieldModule {
                 Container c = openContainer();
                 if (c == null) { step = 0; return; }
                 int src = findPlayerWindowSlot(c, this::isFilledUnit);
-                if (src == -1) {                                   // all finished kits deposited
+                if (src == -1) {
                     closeContainer();
                     cyclesDone++;
                     info("Kit Maker: kit #{} deposited.", cyclesDone);
@@ -1216,8 +1083,6 @@ public class KitMaker extends AbstractFieldModule {
         for (int i = 0; i < chestSlots; i++) if (c.getItemStack(i) == Container.EMPTY_STACK) return false;
         return true;
     }
-
-    // ---------------------------------------------------------------- needs / matching
 
     private List<Need> aggregateNeeds() {
         List<KitSlot> flat = new ArrayList<>();
@@ -1240,7 +1105,6 @@ public class KitMaker extends AbstractFieldModule {
         return needs;
     }
 
-    /** Two slots aggregate into one need iff a candidate that matches one matches the other identically. */
     private boolean sameNeed(KitSlot a, KitSlot b) {
         if (a.itemId() != b.itemId()) return false;
         if (a.emptyBundle() != b.emptyBundle() || a.bundleSlot() != b.bundleSlot()) return false;
@@ -1249,7 +1113,7 @@ public class KitMaker extends AbstractFieldModule {
         if (a.match() == SlotMatch.ByEnchants) return new HashSet<>(a.reqEnch()).equals(new HashSet<>(b.reqEnch()));
         if (a.sample() != null && b.sample() != null) return matchesGlobal(a.sample(), b.sample());
         if (a.sample() != null || b.sample() != null) return false;
-        return true;   // both config, same id + same (Auto/ByType/Exact-without-sample) mode
+        return true;
     }
 
     private boolean allNeedsMet() {
@@ -1257,13 +1121,11 @@ public class KitMaker extends AbstractFieldModule {
         return true;
     }
 
-    /** True if the inventory holds at least one item that any template slot wants (a partial kit is worth building). */
     private boolean gatheredAnyTemplateItem() {
         for (Need need : aggregateNeeds()) if (liveInvCount(need.slot()) > 0) return true;
         return false;
     }
 
-    /** Fraction of the kit's slots the currently-gathered inventory could fill (greedy per need) — the 30% partial gate. */
     private double gatheredSlotFraction() {
         if (template.isEmpty()) return 0.0;
         List<Need> needs = aggregateNeeds();
@@ -1284,9 +1146,6 @@ public class KitMaker extends AbstractFieldModule {
         return false;
     }
 
-    /** Count of items matching {@code slot} carried in the player inventory (all 36 slots — a shift-click pull
-     *  from a chest fills the hotbar first, so the hotbar must be counted). Reads the OPEN window's player slots
-     *  while a container is open (the standalone cache is stale then), else the standalone inventory (9-44). */
     private int liveInvCount(KitSlot slot) {
         int n = 0;
         if (openContainerId() != 0) {
@@ -1303,7 +1162,6 @@ public class KitMaker extends AbstractFieldModule {
         return n;
     }
 
-    /** Room to receive a gathered stack somewhere in the OPEN window's player inventory (all 36 slots). */
     private boolean windowHasRoomFor(Container c, ItemStack s) {
         int size = c.getSize();
         for (int i = size - 36; i < size; i++) {
@@ -1319,16 +1177,11 @@ public class KitMaker extends AbstractFieldModule {
         return d == null ? 64 : d.stackSize();
     }
 
-    /** Plain same-item check (id only) — used when stacking gathered items in the player window. */
     private boolean matches(@Nullable ItemStack a, @Nullable ItemStack b) {
         if (a == Container.EMPTY_STACK || b == Container.EMPTY_STACK || a == null || b == null) return false;
         return a.getId() == b.getId();
     }
 
-    /**
-     * Does a candidate item satisfy a template slot, per the slot's EFFECTIVE match criteria? Count is ignored here.
-     * This is the single matcher for gather/fill/count, so the silk-vs-fortune (ByEnchants) rule is enforced everywhere.
-     */
     private boolean matchesSlot(@Nullable ItemStack cand, KitSlot slot) {
         if (cand == Container.EMPTY_STACK || cand == null) return false;
         if (cand.getId() != slot.itemId()) return false;
@@ -1339,13 +1192,12 @@ public class KitMaker extends AbstractFieldModule {
             case ByType -> true;
             case ByEnchants -> hasAllEnchants(cand, slot.reqEnch());
             case Exact -> slot.sample() == null || Objects.equals(cand.getDataComponents(), slot.sample().getDataComponents());
-            case Auto -> slot.sample() == null || matchesGlobal(cand, slot.sample());  // config Auto = type-only; physical = global mode
+            case Auto -> slot.sample() == null || matchesGlobal(cand, slot.sample());
         };
     }
 
-    /** True iff the candidate carries every required enchant id (in ENCHANTMENTS or STORED_ENCHANTMENTS; level ignored). */
     private boolean hasAllEnchants(ItemStack cand, List<Integer> req) {
-        if (req == null || req.isEmpty()) return true;   // ByEnchants with no enchants == type match
+        if (req == null || req.isEmpty()) return true;
         Map<Integer, Integer> have = new HashMap<>();
         putEnch(have, cand, DataComponentTypes.ENCHANTMENTS);
         putEnch(have, cand, DataComponentTypes.STORED_ENCHANTMENTS);
@@ -1358,7 +1210,6 @@ public class KitMaker extends AbstractFieldModule {
         if (e != null) into.putAll(e.getEnchantments());
     }
 
-    /** The legacy global-mode match of a candidate against a captured physical sample. */
     private boolean matchesGlobal(@Nullable ItemStack a, @Nullable ItemStack b) {
         if (a == Container.EMPTY_STACK || b == Container.EMPTY_STACK || a == null || b == null) return false;
         if (a.getId() != b.getId()) return false;
@@ -1372,7 +1223,6 @@ public class KitMaker extends AbstractFieldModule {
         };
     }
 
-    /** Smart-match an enchantment component: same enchant TYPES (and levels, unless ignoreEnchantLevels). */
     private boolean enchMatch(ItemStack a, ItemStack b, DataComponentType<ItemEnchantments> type) {
         ItemEnchantments ea = a.getDataComponentsOrEmpty().get(type);
         ItemEnchantments eb = b.getDataComponentsOrEmpty().get(type);
@@ -1392,7 +1242,6 @@ public class KitMaker extends AbstractFieldModule {
         return true;
     }
 
-    /** A filled bundle holding exactly the slot's contents (each content need matched by count, nothing extra). */
     private boolean bundleHolds(ItemStack cand, KitSlot slot) {
         List<ItemStack> in = new ArrayList<>();
         for (ItemStack st : bundleContents(cand)) if (isRealItem(st)) in.add(st);
@@ -1408,7 +1257,6 @@ public class KitMaker extends AbstractFieldModule {
         return total == want;
     }
 
-    /** Null if every bundle slot's contents fit one bundle, else the reason to abort. */
     private @Nullable String overweightBundleSlot() {
         for (KitSlot ks : template) {
             if (!ks.bundleSlot()) continue;
@@ -1433,8 +1281,6 @@ public class KitMaker extends AbstractFieldModule {
         return out;
     }
 
-    // ---------------------------------------------------------------- status
-
     public String statusLine() {
         if (complete) return "done (" + cyclesDone + " kits)";
         if (paused) return "paused";
@@ -1447,7 +1293,6 @@ public class KitMaker extends AbstractFieldModule {
             + ", itemSrcs " + itemSrcs.size() + ", deposit " + (depositChest != null);
     }
 
-    /** Live status for the ABM control plane (kit grid + Setup cards + Status panel + the green estimate badge). */
     public Map<String, Object> statusJson() {
         var cfg = CONFIG.client.extra.kitMaker;
         Map<String, Object> m = new LinkedHashMap<>();

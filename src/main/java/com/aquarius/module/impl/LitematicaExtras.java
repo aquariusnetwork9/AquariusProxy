@@ -42,10 +42,6 @@ import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.INPUTS;
 
-/**
- * Everything after the blocks: sign text / colour / glow / wax, item frames (placed, filled, turned), waterlogged
- * blocks and water sources. Runs once the block build is complete, before scaffold cleanup.
- */
 final class LitematicaExtras {
     private enum Kind { SIGN, FRAME, WATERLOG, WATER }
     private enum Act { TEXT, DYE, GLOW, UNGLOW, WAX, FRAME, PUT, TURN, WATERLOG, WATER, CLEAR }
@@ -127,7 +123,6 @@ final class LitematicaExtras {
         return false;
     }
 
-    /** 0 working, 1 all done, 2 a supply job was started for a missing item. */
     int tick(BuildPlan p, LitematicaSupply supply) {
         if (cur == null) {
             cur = pick();
@@ -267,8 +262,6 @@ final class LitematicaExtras {
         return null;
     }
 
-    // ---------------------------------------------------------------- what's left to do on a target
-
     private @Nullable Act next(Target t) {
         return switch (t.kind()) {
             case SIGN -> nextSign(t, (SchematicExtras.Sign) t.data());
@@ -339,8 +332,6 @@ final class LitematicaExtras {
             default -> null;
         };
     }
-
-    // ---------------------------------------------------------------- aiming
 
     private @Nullable Aim aimFor(Target t, Act a) {
         return aimFor(t, a, CACHE.getPlayerCache().getX(), CACHE.getPlayerCache().getY(), CACHE.getPlayerCache().getZ());
@@ -528,8 +519,6 @@ final class LitematicaExtras {
         INPUTS.submit(InputRequest.builder().owner(b).priority(AbstractFieldModule.ACTION_PRIORITY).yaw(a.yaw()).pitch(a.pitch()).build());
     }
 
-    // ---------------------------------------------------------------- sign editor
-
     void onOpenSignEditor(int x, int y, int z, boolean front) {
         SchematicExtras.Sign s = signsAt.get(key(x, y, z));
         if (s == null) return;
@@ -578,8 +567,6 @@ final class LitematicaExtras {
         return Math.abs(wrap(signYaw - pa)) <= 89;
     }
 
-    // ---------------------------------------------------------------- frames
-
     private static Direction dir(SchematicExtras.Frame f) {
         return Direction.values()[Math.max(0, Math.min(5, f.facing()))];
     }
@@ -600,8 +587,6 @@ final class LitematicaExtras {
         ItemData d = ItemRegistry.REGISTRY.get(s.getId());
         return d != null ? d.name() : null;
     }
-
-    // ---------------------------------------------------------------- math
 
     private static long key(int x, int y, int z) {
         return ((long) (x & 0x3FFFFFF) << 38) | ((long) (z & 0x3FFFFFF) << 12) | (y & 0xFFF);

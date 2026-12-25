@@ -36,57 +36,34 @@ import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.INVENTORY;
 
-/**
- * Shared scaffolding for the field-automation modules ({@link Regear}, {@link KitMaker}) that drive a
- * place / open / shift-items / close / break / pickup container cycle on 2b2t. The primitives here are a
- * distilled, generic copy of the ones that {@link AquariusMiner} stabilised the hard way (drops fly up to
- * two blocks, close packets get dropped on lag, the server silently rejects a place under load, …). The
- * miner keeps its own private copies; this base is deliberately a separate, lighter implementation so the
- * miner's battle-tested code is never touched.
- *
- * <p>Subclasses own their own tick loop and state machine; this class only provides reusable building
- * blocks: container actions, a precise-count placer, placement-spot + open-ground finders, a world block
- * scan, coordinate pathing, item predicates, and the {@link #setBreakingAllowed(boolean)} gate that lets
- * KitMaker forbid block-breaking outside the shulker-harvest phase.
- */
 public abstract class AbstractFieldModule extends Module {
     protected static final int ACTION_PRIORITY = 3000;
-    /** GoalNear range² for "at" a container — within ~3 blocks, vanilla interaction reach (mirrors the miner). */
     protected static final int REACH_RANGE_SQ = 9;
 
-    // breaking gate (KitMaker forbids breaking outside BREAK_SHULKER) -------------------------------------
     private boolean breakOverridden = false;
     private boolean breakSaved;
 
-    /** Force pathfinder.allowBreak on/off, remembering the original so {@link #restoreBreaking()} can undo it. */
     protected void setBreakingAllowed(boolean allowed) {
         if (!breakOverridden) { breakSaved = CONFIG.client.extra.pathfinder.allowBreak; breakOverridden = true; }
         CONFIG.client.extra.pathfinder.allowBreak = allowed;
     }
 
-    /** Restore pathfinder.allowBreak to whatever it was before the first {@link #setBreakingAllowed}. */
     protected void restoreBreaking() {
         if (breakOverridden) { CONFIG.client.extra.pathfinder.allowBreak = breakSaved; breakOverridden = false; }
     }
 
-    // placing gate (the stash modules forbid placing entirely) -------------------------------------------
     private boolean placeOverridden = false;
     private boolean placeSaved;
 
-    /** Force pathfinder.allowPlace on/off, remembering the original so {@link #restorePlacing()} can undo it. */
     protected void setPlacingAllowed(boolean allowed) {
         if (!placeOverridden) { placeSaved = CONFIG.client.extra.pathfinder.allowPlace; placeOverridden = true; }
         CONFIG.client.extra.pathfinder.allowPlace = allowed;
     }
 
-    /** Restore pathfinder.allowPlace to whatever it was before the first {@link #setPlacingAllowed}. */
     protected void restorePlacing() {
         if (placeOverridden) { CONFIG.client.extra.pathfinder.allowPlace = placeSaved; placeOverridden = false; }
     }
 
-    // ---------------------------------------------------------------- tick gating helpers
-
-    /** True when the bot can't act yet this tick: dead, or its own chunk isn't loaded (just (re)connected). */
     protected boolean notReady() {
         if (!CACHE.getPlayerCache().isAlive()) return true;
         int cx = (int) Math.floor(CACHE.getPlayerCache().getX()) >> 4;
@@ -94,7 +71,6 @@ public abstract class AbstractFieldModule extends Module {
         return !World.isChunkLoadedChunkPos(cx, cz);
     }
 
-    /** True if a non-self player is within {@code range} blocks (used for the optional safety soft-pause). */
     protected boolean playerNearby(double range) {
         double rsq = range * range;
         double px = CACHE.getPlayerCache().getX(), py = CACHE.getPlayerCache().getY(), pz = CACHE.getPlayerCache().getZ();
@@ -108,30 +84,21 @@ public abstract class AbstractFieldModule extends Module {
         return false;
     }
 
-    // ---------------------------------------------------------------- container / world primitives
-
     protected void place(@Nullable BlockPos pos, @Nullable ItemData item) {
         if (pos != null && item != null) BARITONE.placeBlock(pos.x(), pos.y(), pos.z(), item);
     }
     protected void open(@Nullable BlockPos pos) {
         if (pos != null) BARITONE.rightClickBlock(pos.x(), pos.y(), pos.z());
     }
-    /**
-     * Ghost-hand open: send the use-on-block packet directly (no Baritone path/raytrace), clicking the face that
-     * points toward the bot. Lets the bot open a container it can't get a clean sightline to (walled in). The
-     * caller must already be within a sane reach ({@code regear.ghostReach}); the server bounds it at ~6 blocks.
-     */
     protected void openGhost(@Nullable BlockPos pos) {
         if (pos == null) return;
         BOT.getInteractions().ghostUseItemOn(pos.x(), pos.y(), pos.z(), faceTowardBot(pos), Hand.MAIN_HAND);
     }
-    /** 3D distance from the bot to a block's centre. */
     protected double distToBot(BlockPos p) {
         return MathHelper.distance3d(
             CACHE.getPlayerCache().getX(), CACHE.getPlayerCache().getY(), CACHE.getPlayerCache().getZ(),
             p.x() + 0.5, p.y() + 0.5, p.z() + 0.5);
     }
-    /** The block face pointing toward the bot (dominant axis) — a natural face to claim for a ghost click. */
     private Direction faceTowardBot(BlockPos p) {
         double dx = CACHE.getPlayerCache().getX() - (p.x() + 0.5);
         double dy = (CACHE.getPlayerCache().getY() + 1.0) - (p.y() + 0.5);
@@ -151,17 +118,14 @@ public abstract class AbstractFieldModule extends Module {
         INVENTORY.submit(InventoryActionRequest.builder().owner(this)
             .actions(new ShiftClick(c.getContainerId(), slot, ShiftClickItemAction.LEFT_CLICK)).priority(ACTION_PRIORITY).build());
     }
-    /** Left-click a slot in the open container window (pick up / drop the whole cursor). */
     protected void leftClick(Container c, int slot) {
         INVENTORY.submit(InventoryActionRequest.builder().owner(this)
             .actions(new ClickItem(c.getContainerId(), slot, ClickItemAction.LEFT_CLICK)).priority(ACTION_PRIORITY).build());
     }
-    /** Right-click a slot in the open container window (deposit one from the cursor). */
     protected void rightClick(Container c, int slot) {
         INVENTORY.submit(InventoryActionRequest.builder().owner(this)
             .actions(new ClickItem(c.getContainerId(), slot, ClickItemAction.RIGHT_CLICK)).priority(ACTION_PRIORITY).build());
     }
-    /** Select a player-inventory slot (9-44) as the held hotbar item (one swap if it's in the main inv). */
     protected void holdItemAt(int slot) {
         if (slot >= 36 && slot <= 44) {
             INVENTORY.submit(InventoryActionRequest.builder().owner(this)
@@ -171,7 +135,6 @@ public abstract class AbstractFieldModule extends Module {
                 .actions(new MoveToHotbarSlot(slot, MoveToHotbarAction.from(0)), new SetHeldItem(0)).priority(ACTION_PRIORITY).build());
         }
     }
-    /** Move the item at player-inventory slot {@code slot} (9-44) into the offhand. */
     protected void moveToOffhand(int slot) {
         INVENTORY.submit(InventoryActionRequest.builder().owner(this)
             .actions(new MoveToHotbarSlot(slot, MoveToHotbarAction.OFF_HAND)).priority(ACTION_PRIORITY).build());
@@ -186,28 +149,19 @@ public abstract class AbstractFieldModule extends Module {
     protected boolean cursorEmpty() { return mouseStack() == Container.EMPTY_STACK; }
     protected boolean inventoryBusy() { return INVENTORY.hasActiveRequest(); }
 
-    // ---------------------------------------------------------------- slot finders
-
-    /** First CONTAINER-half slot (0 .. size-37) matching {@code pred}, or -1. */
     protected int findContainerSlot(Container c, Predicate<ItemStack> pred) {
         int chestSlots = Math.max(0, c.getSize() - 36);
         for (int i = 0; i < chestSlots; i++) if (pred.test(c.getItemStack(i))) return i;
         return -1;
     }
-    /** First PLAYER-half slot (size-36 .. size-1) of the open window matching {@code pred}, or -1. */
     protected int findPlayerWindowSlot(Container c, Predicate<ItemStack> pred) {
         int size = c.getSize();
         for (int i = Math.max(0, size - 36); i < size; i++) if (pred.test(c.getItemStack(i))) return i;
         return -1;
     }
-    /** First empty PLAYER-half slot of the open window, or -1 (used to stash a leftover cursor stack). */
     protected int findEmptyPlayerWindowSlot(Container c) {
         return findPlayerWindowSlot(c, s -> s == Container.EMPTY_STACK);
     }
-    /** CONTAINER-half slot (0 .. size-37) of the first shulker box whose nested contents match {@code pred},
-     *  read via its CONTAINER component — the same passive, no-opening peek {@link StashScanner} uses for its
-     *  census. Lets a caller ask "is there a shulker in here holding X" without placing/opening anything. -1 if
-     *  no shulker in the window has a match. */
     protected int findShulkerSlotContaining(Container c, Predicate<ItemStack> pred) {
         int chestSlots = Math.max(0, c.getSize() - 36);
         for (int i = 0; i < chestSlots; i++) {
@@ -217,10 +171,6 @@ public abstract class AbstractFieldModule extends Module {
         }
         return -1;
     }
-    /** Like {@link #findShulkerSlotContaining}, but among shulkers with a match, picks the one where the total
-     *  quantity of matching items is highest — "the shulker with the MOST elytras/food/totems," not just the
-     *  first one with any. Fewer, richer pulls beat many thin ones (less time spent stopped mid-trip). Ties keep
-     *  whichever was found first. -1 if no shulker in the window has a match. */
     protected int findRichestShulkerSlot(Container c, Predicate<ItemStack> pred) {
         int chestSlots = Math.max(0, c.getSize() - 36);
         int best = -1, bestQty = 0;
@@ -233,20 +183,17 @@ public abstract class AbstractFieldModule extends Module {
         }
         return best;
     }
-    /** First standalone player-inventory slot (9-44) matching {@code pred}, or -1. */
     protected int findInInv(Predicate<ItemStack> pred) {
         List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
         for (int i = 9; i <= 44; i++) if (pred.test(inv.get(i))) return i;
         return -1;
     }
-    /** Count standalone player-inventory slots (9-44) matching {@code pred}. */
     protected int countInInv(Predicate<ItemStack> pred) {
         List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
         int n = 0;
         for (int i = 9; i <= 44; i++) if (pred.test(inv.get(i))) n++;
         return n;
     }
-    /** Empty standalone main-inventory slots (9-35) — the room gathered kit material may land in. */
     protected int emptyMainSlots() {
         List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
         int n = 0;
@@ -258,8 +205,6 @@ public abstract class AbstractFieldModule extends Module {
         return s == Container.EMPTY_STACK ? null : ItemRegistry.REGISTRY.get(s.getId());
     }
 
-    // ---------------------------------------------------------------- item predicates
-
     protected @Nullable String itemName(@Nullable ItemStack s) {
         if (s == null || s == Container.EMPTY_STACK) return null;
         ItemData d = ItemRegistry.REGISTRY.get(s.getId());
@@ -269,14 +214,11 @@ public abstract class AbstractFieldModule extends Module {
         String n = itemName(s);
         return n != null && n.equals(name);
     }
-    /** Items inside a container item (shulker) via its CONTAINER component — positional: list index = slot,
-     *  null for an empty slot, trailing empties trimmed. Empty list if the item carries no container. */
     protected List<ItemStack> containerContents(@Nullable ItemStack s) {
         if (s == null || s == Container.EMPTY_STACK) return List.of();
         List<ItemStack> c = s.getDataComponentsOrEmpty().get(DataComponentTypes.CONTAINER);
         return c == null ? List.of() : c;
     }
-    /** The custom display name (plain text) of an item, or null if it has none. */
     protected @Nullable String customName(@Nullable ItemStack s) {
         if (s == null || s == Container.EMPTY_STACK) return null;
         var comp = s.getDataComponentsOrEmpty().get(DataComponentTypes.CUSTOM_NAME);
@@ -292,13 +234,11 @@ public abstract class AbstractFieldModule extends Module {
         for (ItemStack i : c) if (i != Container.EMPTY_STACK) return false;
         return true;
     }
-    /** Any bundle item (default + all 16 dyed variants) — identified by the {@code BUNDLES} item tag. */
     protected boolean isBundle(@Nullable ItemStack s) {
         if (s == null || s == Container.EMPTY_STACK) return false;
         ItemData d = ItemRegistry.REGISTRY.get(s.getId());
         return d != null && d.itemTags().contains(ItemTags.BUNDLES);
     }
-    /** Items packed inside a bundle item via its BUNDLE_CONTENTS component (flat list, empty if none). */
     protected List<ItemStack> bundleContents(@Nullable ItemStack s) {
         if (s == null || s == Container.EMPTY_STACK) return List.of();
         List<ItemStack> c = s.getDataComponentsOrEmpty().get(DataComponentTypes.BUNDLE_CONTENTS);
@@ -306,37 +246,22 @@ public abstract class AbstractFieldModule extends Module {
     }
     protected boolean isEmptyBundle(@Nullable ItemStack s) { return isBundle(s) && contentsAllEmpty(bundleContents(s)); }
     protected boolean isFilledBundle(@Nullable ItemStack s) { return isBundle(s) && !contentsAllEmpty(bundleContents(s)); }
-    /** The configured ender-chest item that the miner / regear places as a buffer. */
     protected boolean isEnderChestItem(@Nullable ItemStack s) { return matchesName(s, "ender_chest"); }
     protected boolean hasEnderChest() { return InventoryUtil.searchPlayerInventory(this::isEnderChestItem) != -1; }
 
-    // ---------------------------------------------------------------- placement-spot finders
-
-    /** A clear air cell beside the bot, on solid non-fluid floor, that neither the bot's own body nor a
-     *  cached entity occupies (those make a place fail with "entity blocking the place position"). Null if
-     *  none. {@code avoid} skips a cell a place just failed at. Mirrors AquariusMiner.selectStorageSpot. */
-    /**
-     * Pick an empty cell beside the bot to place a shulker/echest. A shulker attaches to ANY face of a
-     * neighbouring block (Baritone's {@code placeBlock} picks a reachable face), so don't demand a flat floor —
-     * that was failing on uneven spawn terrain (walls but no floor-neighbour). Two passes: (1) prefer a clean
-     * flat spot — solid floor with air above, so the lid opens upward; (2) fall back to ANY reachable air cell
-     * that has at least one solid neighbour to attach to (wall, ceiling, or floor), scanning a block lower too.
-     */
     protected @Nullable BlockPos selectSpotBeside(@Nullable BlockPos avoid) {
         BlockPos pf = BARITONE.getPlayerContext().playerFeet();
         int[][] dirs = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
-        // Pass 1 — preferred: flat floor + air above (shulker sits on the ground and opens cleanly upward).
         for (int dy = 0; dy <= 1; dy++) {
             for (int[] d : dirs) {
                 BlockPos cand = pf.add(d[0], dy, d[1]);
                 if (!placeCellOpen(cand, pf, avoid)) continue;
                 Block floor = World.getBlock(cand.x(), cand.y() - 1, cand.z());
                 if (floor.isAir() || World.isFluid(floor)) continue;
-                if (!World.getBlock(cand.x(), cand.y() + 1, cand.z()).isAir()) continue; // lid clearance
+                if (!World.getBlock(cand.x(), cand.y() + 1, cand.z()).isAir()) continue;
                 return cand;
             }
         }
-        // Pass 2 — fallback: any open cell with a face to attach to (wall/ceiling/floor); also one block lower.
         for (int dy = -1; dy <= 1; dy++) {
             for (int[] d : dirs) {
                 BlockPos cand = pf.add(d[0], dy, d[1]);
@@ -347,7 +272,6 @@ public abstract class AbstractFieldModule extends Module {
         return null;
     }
 
-    /** The cell is empty air, not the bot's own footprint, not the avoid spot, and not occupied by an entity. */
     private boolean placeCellOpen(BlockPos cand, BlockPos pf, @Nullable BlockPos avoid) {
         if (cand.equals(pf) || cand.equals(pf.above())) return false;
         if (avoid != null && cand.equals(avoid)) return false;
@@ -356,7 +280,6 @@ public abstract class AbstractFieldModule extends Module {
         return !entityOccupies(cand);
     }
 
-    /** Any of the 6 neighbouring blocks is solid (non-air, non-fluid) — a face the shulker can attach to. */
     private boolean hasSolidNeighbor(BlockPos c) {
         int[][] faces = {{0, -1, 0}, {0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}};
         for (int[] f : faces) {
@@ -385,9 +308,6 @@ public abstract class AbstractFieldModule extends Module {
         return xo && yo && zo;
     }
 
-    // ---------------------------------------------------------------- coordinate pathing
-
-    /** Begin pathing to within interaction reach of a block. Returns the goal; poll {@link #arrivedAt}. */
     protected GoalNear pathToNear(BlockPos pos) {
         GoalNear goal = new GoalNear(pos.x(), pos.y(), pos.z(), REACH_RANGE_SQ);
         BARITONE.pathTo(goal);
@@ -400,10 +320,6 @@ public abstract class AbstractFieldModule extends Module {
     }
     protected BlockPos playerFeet() { return BARITONE.getPlayerContext().playerFeet(); }
 
-    // ---------------------------------------------------------------- world block scan
-
-    /** Nearest loaded block within a horizontal {@code radius} and Y in [yLo, yHi] whose name passes
-     *  {@code nameTest}, by squared distance from the bot's feet. Null if none. */
     protected @Nullable BlockPos nearestBlock(int radius, int yLo, int yHi, Predicate<String> nameTest) {
         BlockPos pf = playerFeet();
         BlockPos best = null;
@@ -424,8 +340,6 @@ public abstract class AbstractFieldModule extends Module {
         return best;
     }
 
-    /** Every loaded block within a horizontal {@code radius} and Y in [yLo, yHi] whose name passes
-     *  {@code nameTest}. Used for the KitMaker floor-level container discovery. */
     protected List<BlockPos> findBlocks(int radius, int yLo, int yHi, Predicate<String> nameTest) {
         BlockPos pf = playerFeet();
         List<BlockPos> out = new ArrayList<>();
@@ -443,21 +357,11 @@ public abstract class AbstractFieldModule extends Module {
         return out;
     }
 
-    /** A container block name we treat as a kit chest/barrel (NOT an ender chest). */
     protected boolean isContainerBlockName(String n) {
         return n.equals("chest") || n.equals("trapped_chest") || n.equals("barrel");
     }
 
-    // ---------------------------------------------------------------- unpack a shulker kept in a chest
-
-    /**
-     * Unpacks one shulker box kept (as an item) in a chest: takes it out, holds it in hotbar slot 1 so the place uses
-     * this shulker and not one of the bot's own of the same colour, places it beside the bot, takes what the
-     * {@link Taker} asks for (whole stacks by shift-click, or an exact count by cursor clicks), breaks it, picks it
-     * up and puts it back in its chest. Driven by {@link #tick()}; wait {@link #waitTicks()} between calls.
-     */
     protected final class ShulkerUnpack {
-        /** The next take from the open shulker window: {container slot, count} (count 0 = the whole stack), or null when done. */
         public interface Taker { int @Nullable [] next(Container shulker); }
         public enum Status { RUNNING, DONE, FAILED }
 
@@ -475,8 +379,6 @@ public abstract class AbstractFieldModule extends Module {
         public @Nullable BlockPos chest() { return chest; }
         public @Nullable BlockPos placedAt() { return placedAt; }
 
-        /** Take the shulker at container slot {@code chestSlot} out of {@code chest} (open as {@code c}). {@code onChest}
-         *  sees the chest window once the shulker is back in it. False (see {@link #reason()}) if there's no room. */
         public boolean start(Container c, int chestSlot, BlockPos chest, Taker taker,
                              java.util.function.@Nullable Consumer<Container> onChest, int settle, int fill, int action) {
             int free = 0;
@@ -502,7 +404,7 @@ public abstract class AbstractFieldModule extends Module {
             wait = 0;
             var inv = CACHE.getPlayerCache().getPlayerInventory();
             switch (step) {
-                case 0 -> {     // the shulker reaches the inventory
+                case 0 -> {
                     if (inventoryBusy()) return Status.RUNNING;
                     int s = newShulkerSlot();
                     if (s == -1) {
@@ -513,11 +415,11 @@ public abstract class AbstractFieldModule extends Module {
                     closeContainer();
                     step = 1; attempts = 0; wait = Math.max(action, 5);
                 }
-                case 1 -> {     // hold it in hotbar slot 1
+                case 1 -> {
                     if (openContainerId() != 0) { closeContainer(); wait = action; return Status.RUNNING; }
                     if (inventoryBusy()) return Status.RUNNING;
                     ItemStack mine = inv.get(slot);
-                    if (!isShulkerBox(mine)) {      // the inventory cache catches up a moment after the window closes
+                    if (!isShulkerBox(mine)) {
                         if (++attempts < 40) { wait = 1; return Status.RUNNING; }
                         return fail("lost track of the shulker taken from " + chest);
                     }
@@ -531,7 +433,7 @@ public abstract class AbstractFieldModule extends Module {
                     slot = 36;
                     step = 2; attempts = 0; wait = fill;
                 }
-                case 2 -> {     // place it beside the bot
+                case 2 -> {
                     if (inventoryBusy()) return Status.RUNNING;
                     if (!isShulkerBox(inv.get(36))) {
                         if (++attempts < 40) { wait = 1; return Status.RUNNING; }
@@ -547,7 +449,7 @@ public abstract class AbstractFieldModule extends Module {
                     placedAt = spot;
                     step = 3; attempts = 0; wait = settle;
                 }
-                case 3 -> {     // wait for it to appear
+                case 3 -> {
                     if (isShulkerBlockAt(placedAt)) {
                         if (BARITONE.isActive()) BARITONE.stop();
                         step = 4; attempts = 0; return Status.RUNNING;
@@ -559,7 +461,7 @@ public abstract class AbstractFieldModule extends Module {
                     }
                     wait = 2;
                 }
-                case 4 -> {     // open it
+                case 4 -> {
                     if (BARITONE.isActive()) BARITONE.stop();
                     open(placedAt); wait = settle; step = 5; attempts = 0;
                 }
@@ -572,7 +474,7 @@ public abstract class AbstractFieldModule extends Module {
                     }
                     step = 6; attempts = 0; lastTake = -1;
                 }
-                case 6 -> {     // take what's asked for
+                case 6 -> {
                     if (inventoryBusy()) return Status.RUNNING;
                     Container c = openContainer();
                     if (c == null || openContainerId() == 0) { step = 4; return Status.RUNNING; }
@@ -587,7 +489,7 @@ public abstract class AbstractFieldModule extends Module {
                     closeContainer();
                     step = 7; attempts = 0; wait = action;
                 }
-                case 7 -> {     // break it (it always drops itself, contents kept)
+                case 7 -> {
                     if (openContainerId() != 0) { closeContainer(); wait = action; return Status.RUNNING; }
                     if (inventoryBusy()) return Status.RUNNING;
                     before = shulkerSlots();
@@ -602,7 +504,7 @@ public abstract class AbstractFieldModule extends Module {
                     }
                     step = 9; attempts = 0;
                 }
-                case 9 -> {     // pick it up
+                case 9 -> {
                     int s = newShulkerSlot();
                     if (s != -1) {
                         if (BARITONE.isActive()) BARITONE.stop();
@@ -616,7 +518,7 @@ public abstract class AbstractFieldModule extends Module {
                     if (++attempts > 80) return fail("the shulker from " + chest + " wasn't picked up (it dropped near " + placedAt + ")");
                     wait = 2;
                 }
-                case 10 -> {    // back to its chest
+                case 10 -> {
                     if (chest == null) return fail("lost the chest the shulker came from");
                     if (!arrivedAt(new GoalNear(chest, REACH_RANGE_SQ))) { pathToNear(chest); wait = action; return Status.RUNNING; }
                     if (BARITONE.isActive()) BARITONE.stop();
@@ -629,12 +531,12 @@ public abstract class AbstractFieldModule extends Module {
                     }
                     step = 12; attempts = 0;
                 }
-                default -> {    // put it back
+                default -> {
                     if (inventoryBusy()) return Status.RUNNING;
                     Container c = openContainer();
                     if (c == null || openContainerId() == 0) { step = 10; return Status.RUNNING; }
                     int w = c.getSize() - 36 + (slot - 9);
-                    if (!isShulkerBox(c.getItemStack(w))) {      // gone from the inventory = back in the chest
+                    if (!isShulkerBox(c.getItemStack(w))) {
                         if (onChest != null) onChest.accept(c);
                         closeContainer();
                         wait = action;
@@ -649,8 +551,6 @@ public abstract class AbstractFieldModule extends Module {
             return Status.RUNNING;
         }
 
-        /** Take {@code count} from container slot {@code from} ({@code count} 0 or the whole stack: shift-click; up to 16
-         *  of a bigger stack: pick it up, drop them one by one in a player slot, put the rest back). */
         private void take(Container c, int from, int count) {
             ItemStack s = c.getItemStack(from);
             int amount = realItem(s) ? s.getAmount() : 0;
@@ -677,7 +577,6 @@ public abstract class AbstractFieldModule extends Module {
             taken += count;
         }
 
-        /** Player-inventory slots (9-44) holding a shulker box, read from the open window when one is open. */
         private java.util.Set<Integer> shulkerSlots() {
             java.util.Set<Integer> out = new java.util.HashSet<>();
             Container c = openContainerId() != 0 ? openContainer() : null;
@@ -697,12 +596,10 @@ public abstract class AbstractFieldModule extends Module {
         }
     }
 
-    /** A placed shulker box at {@code p}. */
     protected boolean isShulkerBlockAt(@Nullable BlockPos p) {
         return p != null && World.getBlock(p.x(), p.y(), p.z()).name().endsWith("shulker_box");
     }
 
-    /** A genuine, non-empty item (empty slots can arrive as air stacks with count 0). */
     protected boolean realItem(@Nullable ItemStack s) {
         return s != null && s != Container.EMPTY_STACK && s.getAmount() > 0 && s.getId() != ItemRegistry.AIR.id();
     }

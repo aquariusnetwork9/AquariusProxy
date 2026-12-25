@@ -52,13 +52,7 @@ import java.util.function.Consumer;
 
 import static com.github.rfresh2.EventConsumer.of;
 
-/**
- * Hooks the bot's connection to the server. Every handler runs before the proxy updates its own cache
- * (high codec priority), so "what was there before" is still readable; handlers only capture data and
- * pass the work to the sentry worker thread. Handlers never change or drop packets.
- */
 public class SentryModule extends Module {
-    /** Inbound codecs with a higher priority run first; the proxy's own cache handlers use 0. */
     private static final int PRIORITY = 1000;
 
     private Hub hub;
@@ -101,13 +95,13 @@ public class SentryModule extends Module {
         Hub h = hub;
         if (h == null) return;
         try {
-            chunks.flushSnapshots(); // reads the cache here, queues the file writes on the worker
+            chunks.flushSnapshots();
             h.run(() -> {
                 world.saveMaps();
                 chunks.catalog.close();
             });
         } finally {
-            h.shutdown(); // queued work still runs before the worker stops
+            h.shutdown();
         }
     }
 
@@ -130,7 +124,6 @@ public class SentryModule extends Module {
     @Override
     public List<EventConsumer<?>> registerEvents() {
         return List.of(
-            // priority 10: run before the proxy resets its cache, so zone chunks can still be saved
             of(ClientDisconnectEvent.class, 10, e -> resetSession()),
             of(DeathMessageChatEvent.class, e -> {
                 if (world != null) world.onDeathMessage(e);
@@ -146,7 +139,6 @@ public class SentryModule extends Module {
         chunks.reset();
     }
 
-    /** Wraps a handler so it can never throw into the proxy and always passes the packet on unchanged. */
     private <P extends Packet> PacketHandler<P, ClientSession> watch(Consumer<P> c) {
         return (packet, session) -> {
             try {
@@ -164,19 +156,16 @@ public class SentryModule extends Module {
             .setId("aquarius-sentry")
             .setPriority(PRIORITY)
             .state(ProtocolState.GAME, PacketHandlerStateCodec.clientBuilder()
-                // blocks
                 .inbound(ClientboundBlockUpdatePacket.class, watch(p -> blocks.onBlockChanges(new BlockChangeEntry[]{p.getEntry()})))
                 .inbound(ClientboundSectionBlocksUpdatePacket.class, watch(p -> blocks.onBlockChanges(p.getEntries())))
                 .inbound(ClientboundBlockDestructionPacket.class, watch(p -> blocks.onDestruction(p)))
                 .inbound(ClientboundBlockEventPacket.class, watch(p -> blocks.onBlockEvent(p)))
                 .inbound(ClientboundLevelEventPacket.class, watch(p -> blocks.onLevelEvent(p)))
                 .inbound(ClientboundExplodePacket.class, watch(p -> explosions.onExplode(p)))
-                // chunks
                 .inbound(ClientboundLevelChunkWithLightPacket.class, watch(p -> chunks.onChunk(p)))
                 .inbound(ClientboundForgetLevelChunkPacket.class, watch(p -> chunks.onForget(p.getX(), p.getZ())))
                 .inbound(ClientboundBlockEntityDataPacket.class, watch(p -> chunks.onBlockEntity(p)))
                 .inbound(ClientboundRespawnPacket.class, watch(p -> resetSession()))
-                // entities
                 .inbound(ClientboundAnimatePacket.class, watch(p -> entities.onAnimate(p)))
                 .inbound(ClientboundAddEntityPacket.class, watch(p -> entities.onAddEntity(p)))
                 .inbound(ClientboundRemoveEntitiesPacket.class, watch(p -> entities.onRemove(p)))
@@ -187,12 +176,10 @@ public class SentryModule extends Module {
                 .inbound(ClientboundTakeItemEntityPacket.class, watch(p -> entities.onTakeItem(p)))
                 .inbound(ClientboundSetPassengersPacket.class, watch(p -> entities.onPassengers(p)))
                 .inbound(ClientboundSoundEntityPacket.class, watch(p -> entities.onSoundEntity(p)))
-                // world
                 .inbound(ClientboundSoundPacket.class, watch(p -> world.onSound(p)))
                 .inbound(ClientboundPlayerInfoUpdatePacket.class, watch(p -> world.onPlayerInfoUpdate(p)))
                 .inbound(ClientboundPlayerInfoRemovePacket.class, watch(p -> world.onPlayerInfoRemove(p)))
                 .inbound(ClientboundMapItemDataPacket.class, watch(p -> world.onMapData(p)))
-                // the bot's own actions (also those of a player controlling it), so they are not blamed on others
                 .outbound(ServerboundSwingPacket.class, (p, s) -> {
                     if (hub != null) hub.tracker.selfSwing = System.currentTimeMillis();
                     return p;

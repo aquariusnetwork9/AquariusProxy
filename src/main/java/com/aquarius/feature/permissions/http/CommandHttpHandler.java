@@ -32,14 +32,8 @@ import static com.aquarius.Globals.EXECUTOR;
 import static com.aquarius.Globals.PERMISSIONS;
 import static com.aquarius.Globals.SERVER_LOG;
 
-/**
- * Handles {@code POST /command} for the RBAC HTTP API. Requires an {@code Authorization} token that resolves to a
- * subject; runs the command as that subject (so all RBAC gating applies); returns the command output as JSON.
- * Per-token rate limited; every call is audit-logged. New instance per connection (not shareable).
- */
 public class CommandHttpHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
     private static final Gson GSON = new Gson();
-    /** token-hash -> [windowStartMs, count] */
     private static final Map<String, long[]> RATE = new ConcurrentHashMap<>();
 
     @Override
@@ -60,9 +54,6 @@ public class CommandHttpHandler extends SimpleChannelInboundHandler<FullHttpRequ
         final String body = req.content().toString(StandardCharsets.UTF_8);
 
         if (isPosition) {
-            // Position telemetry: own (higher) rate budget so it never starves the command budget; attributed to the
-            // caller's UUID; not audit-logged (high frequency). The mod reporting this is what lets come/follow target
-            // a commander on a separate session the bot can't see.
             if (!allowRate(PermissionManager.sha256Hex(token) + ":pos",
                     Math.max(120, CONFIG.server.permissions.api.requestsPerMinutePerToken))) {
                 respond(nettyCtx, HttpResponseStatus.TOO_MANY_REQUESTS, "{}");
@@ -80,7 +71,6 @@ public class CommandHttpHandler extends SimpleChannelInboundHandler<FullHttpRequ
             return;
         }
 
-        // /command
         if (!allowRate(PermissionManager.sha256Hex(token), CONFIG.server.permissions.api.requestsPerMinutePerToken)) {
             respond(nettyCtx, HttpResponseStatus.TOO_MANY_REQUESTS, "{}");
             return;

@@ -7,23 +7,9 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * The bundled 2b2t nether-highway map, loaded once from {@code highways/nether_highways.json} on the classpath.
- *
- * <p>This is reference geometry only (the same role as {@link com.aquarius.mc.block.BlockDataManager}'s bundled
- * block data): it tells navigation code where the roads are so it can pick an on-ramp and follow a known flat line
- * at constant Y, rather than solving a free 3D nether route. It performs no I/O beyond the one resource read and is
- * fully thread-safe.
- *
- * <p>Typical use: {@code HighwayNetwork.get().nearestUsable(x, z)} to snap a position onto the nearest built road,
- * then steer along {@link HighwayNetwork.Snap#segment()} at {@link #yLevelFor(Highway)}.
- */
 public final class HighwayNetwork {
-
-    /** Classpath location of the bundled map. */
     public static final String RESOURCE = "highways/nether_highways.json";
 
-    // Self-contained mapper so loading the map never triggers Globals' app-wide static init.
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private static volatile HighwayNetwork instance;
@@ -38,7 +24,6 @@ public final class HighwayNetwork {
         this.roads = roads;
     }
 
-    /** Lazily loads and caches the bundled map. Thread-safe (double-checked). */
     public static HighwayNetwork get() {
         HighwayNetwork local = instance;
         if (local == null) {
@@ -82,36 +67,27 @@ public final class HighwayNetwork {
         }
     }
 
-    /** Nether world-border coordinate the cardinals/diagonals reach (same in every dimension; not 8:1-scaled). */
     public int netherWorldBorder() {
         return netherWorldBorder;
     }
 
-    /** Y to ride a road at when it didn't pin its own (the standard highway level). */
     public int defaultYLevel() {
         return defaultYLevel;
     }
 
-    /** All roads in the map, in map order. */
     public List<Highway> roads() {
         return roads;
     }
 
-    /** The Y a road should be ridden at: its own {@code yLevel} if the map pinned one, else {@link #defaultYLevel()}. */
     public int yLevelFor(Highway road) {
         Integer y = road.yLevel();
         return y != null ? y : defaultYLevel;
     }
 
-    /** Nearest road segment to a nether {@code (x, z)} over every road, or {@code null} if the map is empty. */
     public Snap nearest(double x, double z) {
         return nearest(x, z, false);
     }
 
-    /**
-     * Like {@link #nearest(double, double)} but skips {@code planned} (not-yet-built) roads. Use this for routing,
-     * since you can't ride a road that doesn't exist yet.
-     */
     public Snap nearestUsable(double x, double z) {
         return nearest(x, z, true);
     }
@@ -133,14 +109,5 @@ public final class HighwayNetwork {
         return best;
     }
 
-    /**
-     * Result of snapping a point onto the network.
-     *
-     * @param road     the road the nearest segment belongs to
-     * @param segment  the nearest segment
-     * @param x        on-road point X (the place to aim for to get on this road)
-     * @param z        on-road point Z
-     * @param distance straight-line XZ distance from the queried point to {@code (x, z)}
-     */
     public record Snap(Highway road, Highway.Segment segment, double x, double z, double distance) {}
 }

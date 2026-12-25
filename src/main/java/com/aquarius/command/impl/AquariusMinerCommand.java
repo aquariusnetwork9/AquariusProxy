@@ -119,9 +119,6 @@ public class AquariusMinerCommand extends Command {
                 c.getSource().getEmbed().title("Max Y Set");
                 return OK;
             })))
-            // Set the mining box from the bot's CURRENT position + facing: <length> chunks forward (the way
-            // the bot looks, snapped to a cardinal) x <width> chunks to its right. Snapshots pos+yaw NOW into an
-            // absolute Corners box, so it stays put even if the bot turns/walks later. Re-anchors live if running.
             .then(literal("here")
                 .then(argument("length", integer(1))
                     .then(argument("width", integer(1)).executes(c -> {
@@ -137,11 +134,11 @@ public class AquariusMinerCommand extends Command {
                         int pz = (int) Math.floor(pc.getZ());
                         double yaw = Math.toRadians(pc.getYaw());
                         double lx = -Math.sin(yaw), lz = Math.cos(yaw);
-                        int fdx, fdz;                                  // forward unit vector, snapped to a cardinal
+                        int fdx, fdz;
                         if (Math.abs(lx) >= Math.abs(lz)) { fdx = lx >= 0 ? 1 : -1; fdz = 0; }
                         else { fdx = 0; fdz = lz >= 0 ? 1 : -1; }
-                        int rdx = -fdz, rdz = fdx;                     // right = forward rotated 90 deg clockwise
-                        int cx0 = px >> 4, cz0 = pz >> 4;              // bot's chunk = the near corner
+                        int rdx = -fdz, rdz = fdx;
+                        int cx0 = px >> 4, cz0 = pz >> 4;
                         int cxB = cx0 + fdx * (len - 1) + rdx * (wid - 1);
                         int czB = cz0 + fdz * (len - 1) + rdz * (wid - 1);
                         int cxLo = Math.min(cx0, cxB), cxHi = Math.max(cx0, cxB);
@@ -571,7 +568,6 @@ public class AquariusMinerCommand extends Command {
             }));
     }
 
-    /** Cardinal name for a unit chunk-direction (one axis zero): -Z north, +Z south, +X east, -X west. */
     private static String cardinal(int dx, int dz) {
         if (dz < 0) return "north";
         if (dz > 0) return "south";

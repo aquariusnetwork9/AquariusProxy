@@ -713,7 +713,6 @@ public class VillagerTraderCommand extends Command {
                     }
                     inEventLoop(() -> {
                         CONFIG.client.extra.villagerTrader.groups.remove(id);
-                        // detach members so they fall back to their own per-trade resupply
                         for (var t : CONFIG.client.extra.villagerTrader.trades.values()) {
                             if (id.equals(t.group)) t.group = "";
                         }
@@ -954,7 +953,6 @@ public class VillagerTraderCommand extends Command {
         return l.match().enchantment().name() + (l.match().enchantment().maxLevel() > 1 ? " " + l.match().level() : "");
     }
 
-    // Like printGroup: no coordinates, only how far away the row is.
     private static String printSignRows(List<BookSigns.Row> rows) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < rows.size(); i++) {
@@ -966,7 +964,6 @@ public class VillagerTraderCommand extends Command {
         return sb.toString();
     }
 
-    /** @param rowNumber 1-based row from the list, 0 = every row (only if no book is named in two of them) */
     private int applySigns(CommandContext ctx, int rowNumber) {
         ctx.getData().put("list", true);
         var rows = BookSigns.scan(BookSigns.RADIUS);
@@ -1003,7 +1000,6 @@ public class VillagerTraderCommand extends Command {
         return OK;
     }
 
-    /** Look up the group named by the {@code id} argument, mutate it, and print it; ERROR if it doesn't exist. */
     private int withGroup(com.mojang.brigadier.context.CommandContext<CommandContext> c,
                           java.util.function.BiConsumer<String, TradeGroup> mutator, String title) {
         var id = CustomStringArgumentType.getString(c, "id");
@@ -1027,7 +1023,6 @@ public class VillagerTraderCommand extends Command {
         c.getSource().getData().put("list", true);
     }
 
-    // NOTE: deliberately does NOT echo chest coordinates (see project rule on never logging real coords).
     public String printGroup(String id, TradeGroup g) {
         int members = 0;
         for (var t : CONFIG.client.extra.villagerTrader.trades.values()) {
@@ -1042,7 +1037,6 @@ public class VillagerTraderCommand extends Command {
             + ", cooldown " + (g.cycleCooldownSeconds == 0 ? "off" : g.cycleCooldownSeconds + "s");
     }
 
-    /** One line per trade: what its villagers ask now. */
     public String printPriceStatus(List<VillagerTrader.PriceStatusEntry> entries) {
         if (entries.isEmpty()) return "No offers seen yet (the trader has to open a villager first).";
         var byTrade = new java.util.LinkedHashMap<String, List<VillagerTrader.PriceStatusEntry>>();

@@ -211,7 +211,6 @@ public class VillagerRollerCommand extends Command {
 
     private static VillagerRoller module() { return MODULE.get(VillagerRoller.class); }
 
-    /** A running roller starts its search over with the new settings. */
     private static void changed() { if (module().isEnabled()) module().restart(); }
 
     private static String key(String s) {
@@ -245,7 +244,6 @@ public class VillagerRollerCommand extends Command {
         }
     }
 
-    /** Changes one field of something on the wanted list and leaves the rest, also whether it is on. */
     private static void change(com.mojang.brigadier.context.CommandContext<CommandContext> c, java.util.function.Consumer<Want> edit) {
         String key = key(getString(c, "what"));
         Want w = CONFIG.client.extra.villagerRoller.wants.get(key);

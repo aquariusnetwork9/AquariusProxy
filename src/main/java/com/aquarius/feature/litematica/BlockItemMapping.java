@@ -7,11 +7,6 @@ import org.jspecify.annotations.Nullable;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Maps a schematic block name to the {@link ItemData} the builder must hold to place it. Mostly the item shares the
- * block's name; wall-mounted variants, crops and a few others use a differently named item. Blocks with no placeable
- * item (fluids, fire, portals, technical blocks) map to {@code null} so the builder skips them.
- */
 public final class BlockItemMapping {
     private BlockItemMapping() {}
 
@@ -23,7 +18,6 @@ public final class BlockItemMapping {
         "moving_piston", "piston_head",
         "frosted_ice", "barrier", "light", "structure_void");
 
-    /** Blocks whose item has another name. */
     private static final Map<String, String> ITEM_OF = Map.ofEntries(
         Map.entry("redstone_wire", "redstone"),
         Map.entry("tripwire", "string"),
@@ -53,19 +47,16 @@ public final class BlockItemMapping {
         return RENAMED.getOrDefault(n, n);
     }
 
-    /** Strip a {@code minecraft:} (or any) namespace prefix from a resource id. */
     public static String strip(String name) {
         int i = name.indexOf(':');
         return i < 0 ? name : name.substring(i + 1);
     }
 
-    /** The item to place for {@code blockName}, or {@code null} if the block is not placeable. */
     public static @Nullable ItemData itemFor(String blockName) {
         String n = canonical(blockName);
         if (UNPLACEABLE.contains(n) || n.startsWith("potted_") || n.endsWith("_candle_cake") || n.startsWith("attached_")) return null;
         String item = ITEM_OF.get(n);
         if (item == null) {
-            // wall variants share the floor item: oak_wall_sign -> oak_sign, wall_torch -> torch, skeleton_wall_skull ...
             if (n.contains("_wall_")) item = n.replace("_wall_", "_");
             else if (n.startsWith("wall_")) item = n.substring(5);
             else item = n;

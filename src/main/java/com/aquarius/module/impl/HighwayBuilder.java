@@ -40,12 +40,6 @@ import static com.aquarius.Globals.INPUTS;
 import static com.aquarius.Globals.INVENTORY;
 import static com.github.rfresh2.EventConsumer.of;
 
-/**
- * Nether highway builder: digs a tunnel along a cardinal direction and paves an obsidian floor, sealing lava the dig
- * exposes. Obsidian comes from the inventory, then from mining ender chests (8 obsidian each), then from carried
- * shulkers, then from shulkers kept in the bot's ender chest. Design follows Meteor's and Musheor's highway builders
- * (GPL-3.0); digging and placing use the Grim-safe click rules learned on the Litematica builder.
- */
 public class HighwayBuilder extends AbstractFieldModule {
 
     public enum Phase { IDLE, BUILD, SUPPLY, PAUSED, COMPLETE }
@@ -149,8 +143,6 @@ public class HighwayBuilder extends AbstractFieldModule {
         walkTicks = 0;
     }
 
-    // ---------------------------------------------------------------- control
-
     public synchronized @Nullable String start(@Nullable String dir) {
         var cfg = CONFIG.client.extra.highwayBuilder;
         if (notReady()) return "Not in-game / chunk not loaded yet.";
@@ -235,8 +227,6 @@ public class HighwayBuilder extends AbstractFieldModule {
     public long sealedCount() { return sealed; }
     public long farmedCount() { return farmed; }
     public double distanceBuilt() { return frontier; }
-
-    // ---------------------------------------------------------------- tick
 
     private void onTick(ClientBotTick event) {
         var cfg = CONFIG.client.extra.highwayBuilder;
@@ -345,8 +335,6 @@ public class HighwayBuilder extends AbstractFieldModule {
         else if (walkTicks < 5) stuck += 3;
         if (digWalk && within(frontier - (diag ? 2 : 1))) { digWalk = false; setBreakingAllowed(false); stuck = 0; }
     }
-
-    // ---------------------------------------------------------------- work selection
 
     private List<BlockPos> floorCells(long i) {
         List<BlockPos> out = new ArrayList<>();
@@ -524,8 +512,6 @@ public class HighwayBuilder extends AbstractFieldModule {
         return new ArrayList<>(out);
     }
 
-    // ---------------------------------------------------------------- doing a job
-
     private void jobTick(Config.Client.Extra.HighwayBuilder cfg) {
         Job j = job;
         if (j == null) return;
@@ -632,7 +618,6 @@ public class HighwayBuilder extends AbstractFieldModule {
         return null;
     }
 
-    /** One tick of mining with the best tool; false when it can't be reached from here. */
     private boolean dig(BlockPos p, boolean noSilk) {
         double ex = CACHE.getPlayerCache().getX(), ey = CACHE.getPlayerCache().getY() + EYE, ez = CACHE.getPlayerCache().getZ();
         Aim a = digAim(p.x(), p.y(), p.z(), ex, ey, ez, CONFIG.client.extra.highwayBuilder.reach);
@@ -653,8 +638,6 @@ public class HighwayBuilder extends AbstractFieldModule {
     private static boolean aligned(float yaw, float pitch) {
         return Math.abs(wrap(BOT.getLastYaw() - yaw)) < 1.5f && Math.abs(BOT.getLastPitch() - pitch) < 1.5f;
     }
-
-    // ---------------------------------------------------------------- items
 
     private int count(String name) {
         int n = 0;
@@ -778,8 +761,6 @@ public class HighwayBuilder extends AbstractFieldModule {
             || n.contains("golden_apple") || n.equals("firework_rocket") || n.equals("experience_bottle")
             || n.startsWith("cooked_") || n.equals("bread") || n.equals("golden_carrot") || n.equals("baked_potato");
     }
-
-    // ---------------------------------------------------------------- obsidian supply
 
     private boolean beginSupply(Config.Client.Extra.HighwayBuilder cfg) {
         BlockPos spot = supplySpot();
@@ -1068,8 +1049,6 @@ public class HighwayBuilder extends AbstractFieldModule {
         for (int i = 9; i <= 44; i++) if (inv.get(i) == Container.EMPTY_STACK) n++;
         return n;
     }
-
-    // ---------------------------------------------------------------- geometry helpers
 
     private int along(int x, int z) {
         if (!diag) return 0;

@@ -25,7 +25,6 @@ public class AnvilQuickMoveMenuTest {
         return m;
     }
 
-    // snapshot the current slots as the window's real contents (what QuickMoveMenu.load does), then quick-move
     private static it.unimi.dsi.fastutil.ints.Int2ObjectMap<ItemStack> move(final AnvilQuickMoveMenu m, final int slot) {
         try {
             var f = QuickMoveMenu.class.getDeclaredField("original");

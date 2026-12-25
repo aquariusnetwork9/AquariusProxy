@@ -66,10 +66,9 @@ public class ClickItem implements InventoryAction {
                 } else if (!isStackEmpty(mouseStack) && !isStackEmpty(clickStack)
                     && mouseStack.getId() == clickStack.getId()
                     && java.util.Objects.equals(mouseStack.getDataComponents(), clickStack.getDataComponents())) {
-                    // same item: vanilla merges as much of the cursor as the slot takes, the rest stays on the cursor
                     int max = ItemRegistry.REGISTRY.get(clickStack.getId()).stackSize();
                     int move = Math.max(0, Math.min(mouseStack.getAmount(), max - clickStack.getAmount()));
-                    if (move == 0) return null;                    // full slot: nothing changes
+                    if (move == 0) return null;
                     int left = mouseStack.getAmount() - move;
                     predictedMouseStack = left <= 0 ? Container.EMPTY_STACK
                         : new ItemStack(mouseStack.getId(), left, mouseStack.getDataComponents());

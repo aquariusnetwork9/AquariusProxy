@@ -118,7 +118,6 @@ public class AutoLoadModule extends Module {
 
         if (!msg.startsWith(loadCommand)) return;
 
-        // Chat-specific arg-count guard (reject extra words after the pearl id); the shared core handles the rest.
         if (!CONFIG.client.extra.pearlPlus.autoLoad.allowNoiseAfterPearl) {
             if (lowerParts.length > 2) { info("Extra arguments not allowed for " + name); return; }
         } else if (lowerParts.length > 3) {
@@ -132,17 +131,8 @@ public class AutoLoadModule extends Module {
         }
     }
 
-    /** Outcome of a pearl-pull request. {@code message} is a human-readable line for the requester; {@code notifyChat}
-     *  is false for outcomes the in-game whisper path intentionally keeps silent (so an unauthorized stranger learns
-     *  nothing) — other transports (the ProxyBridge channel / HTTP API) relay {@code message} unconditionally. */
     public record PullResult(boolean started, boolean notifyChat, String message) {}
 
-    /**
-     * Core pearl-pull logic shared by the in-game whisper path, the {@code pearlpull} command (HTTP API / terminal /
-     * in-game) and the ProxyBridge plugin channel. Always <b>self-scoped</b>: it only ever loads a pearl stored under
-     * {@code uuid} (the requester's own). Permission is gated by RBAC ({@code pearl.pull}) when RBAC is enabled
-     * (default-deny), otherwise by the legacy PearlPlus whitelist. {@code pearlArg} null/blank loads the default pearl.
-     */
     public PullResult requestPull(UUID uuid, String name, String pearlArg) {
         if (!CONFIG.client.extra.pearlPlus.autoLoad.enabled)
             return new PullResult(false, false, "Pearl loading is disabled.");

@@ -230,7 +230,6 @@ public class EnchanterCommand extends Command {
         return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
-    /** One-line summary of which per-family curses are toggled on (curses are never on by default). */
     private static String cursesSummary(Map<String, Boolean> curseChoices) {
         List<String> on = new ArrayList<>();
         curseChoices.forEach((key, val) -> {
@@ -242,7 +241,6 @@ public class EnchanterCommand extends Command {
         return on.isEmpty() ? "(none — off by default)" : String.join(" ", on);
     }
 
-    /** Estimated total anvil levels + XP bottles to build a family's template (the "saved" per-template cost). */
     private String costEstimate(String family) {
         var cfg = CONFIG.client.extra.enchanter;
         Map<String, Integer> target = EnchantTemplates.resolveFamily(family, cfg.variantChoices, cfg.curseChoices);
@@ -253,7 +251,7 @@ public class EnchanterCommand extends Command {
         if (!plan.feasible) return "INFEASIBLE under the 40 cap";
         int points = 0;
         for (EnchantOptimizer.Step s : plan.steps) points += EnchantCost.xpForLevel(s.cost + cfg.xpBufferLevels);
-        int bottles = (int) Math.ceil(points / 7.0);   // ~7 XP per bottle average
+        int bottles = (int) Math.ceil(points / 7.0);
         return "~" + plan.totalCost + " lvls, ~" + bottles + " bottles";
     }
 }

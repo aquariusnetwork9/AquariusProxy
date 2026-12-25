@@ -155,7 +155,6 @@ public class CommandManager {
         new WhitelistCommand()
     );
     private final CommandDispatcher<CommandContext> dispatcher;
-    /** root literal/alias (lowercased) -> Command, for the RBAC permission gate. */
     private final Map<String, Command> commandByLiteral = new HashMap<>();
     private @NonNull CommandNode[] mcplCommandNodes = new CommandNode[0];
     private AtomicBoolean mcplCommandNodesStale = new AtomicBoolean(true);
@@ -262,9 +261,6 @@ public class CommandManager {
         if (commandNodeOptional.isEmpty()) return;
         var commandNode = commandNodeOptional.get();
 
-        // RBAC: gate MODULE commands on the specific module permission (or command.module for operators+).
-        // Other categories keep their existing behavior (MANAGE via validateAccountOwner; INFO/CORE open).
-        // Inert while permissions.enabled == false; trusted sources (console/Discord/internal) resolve to admin.
         if (PERMISSIONS.isEnabled()) {
             final Command gated = commandByLiteral.get(commandNode.getLiteral().toLowerCase(Locale.ROOT));
             if (gated != null && gated.commandUsage().getCategory() == CommandCategory.MODULE) {

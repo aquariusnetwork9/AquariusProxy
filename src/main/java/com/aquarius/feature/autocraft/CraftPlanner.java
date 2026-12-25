@@ -46,9 +46,6 @@ public final class CraftPlanner {
             return out;
         }
 
-        /** How much of each starting item the steps need on hand: the deepest the running count dips below its start
-         *  while the steps run in order. For most plans that is just start - end, but a recipe that uses its own
-         *  output (1 trim template in, 2 out) needs its first template up front even though it ends with more. */
         public Map<String, Integer> consumed() {
             Map<String, Integer> cur = new HashMap<>(start), low = new HashMap<>(start);
             for (Step s : steps) {
@@ -136,8 +133,6 @@ public final class CraftPlanner {
                 if (r.id().equals("firework_rocket_simple") && flight != 1) continue;
                 if (r.station() != null && !stations) continue;
                 if (usesStacked(r, stack)) continue;
-                // a recipe that uses its own output (trim / upgrade template copies: 1 template in, 2 out) only
-                // gains its net amount per craft
                 int net = r.count() - selfUse(r);
                 if (net <= 0) continue;
                 int guard = 0;
@@ -187,7 +182,6 @@ public final class CraftPlanner {
         return produced;
     }
 
-    /** How many of the recipe's own output each craft uses (cells whose only option is the output item). */
     private static int selfUse(CraftRecipe r) {
         int n = 0;
         for (int c : r.cells()) {

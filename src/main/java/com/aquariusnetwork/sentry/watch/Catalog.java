@@ -13,10 +13,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Things reported once ever (per server): signs, heads, banners, spawners, portals, chunk eras.
- * Stored as one key per line in plugins/AquariusSentry/catalog/&lt;server&gt;.txt. Worker thread only.
- */
 public final class Catalog {
     private final Set<String> keys = new HashSet<>();
     private Path file;
@@ -38,7 +34,6 @@ public final class Catalog {
         }
     }
 
-    /** True the first time a key is seen (and records it). */
     public boolean add(String key) {
         if (!keys.add(key)) return false;
         try {

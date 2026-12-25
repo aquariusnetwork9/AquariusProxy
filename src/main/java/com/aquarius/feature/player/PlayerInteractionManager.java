@@ -482,16 +482,6 @@ public class PlayerInteractionManager {
         return InteractionResult.PASS;
     }
 
-    /**
-     * Ghost-hand: send a use-item-on-block for an arbitrary block + face with NO line-of-sight raytrace or
-     * adjacency check (unlike {@link InteractWithProcess}, which raytraces and paths to a clean sightline first).
-     * 2b2t does not enforce strict reach/LOS on interactions, so this opens containers through walls / from a few
-     * blocks away. The CALLER is responsible for staying within a sane reach (the server still bounds it ~6 blocks).
-     */
-    /**
-     * Place the held block the way a normal client does: click face {@code face} of the existing block at (x,y,z) at
-     * an exact cursor point (main hand, not inside the block), then swing. The block lands at (x,y,z) + face.
-     */
     public void placeAgainst(int x, int y, int z, Direction face, float cx, float cy, float cz) {
         startPrediction(seqId -> new ServerboundUseItemOnPacket(
             x, y, z, face.mcpl(), Hand.MAIN_HAND, cx, cy, cz, false, false, seqId));
@@ -522,39 +512,15 @@ public class PlayerInteractionManager {
             seqId));
     }
 
-    /**
-     * AirPlace: place a block at an arbitrary position with NO line-of-sight / adjacency check, using the
-     * "offhand-swap" technique decoded from a working client capture. The
-     * block to place must be held in the MAIN hand. This swaps it to the offhand, places from {@code OFF_HAND}
-     * with {@code insideBlock=true} and a randomized cursor hit-vec (the signals that make Grim/2b2t skip the
-     * reach/LOS check), then swaps back — net-zero hand state.
-     *
-     * <p>AutoTotem coexistence: a totem pops from EITHER hand, and all three packets are emitted ATOMICALLY
-     * within one tick, so {@link com.aquarius.module.impl.AutoTotem} (which runs on tick boundaries and owns the
-     * offhand) never observes the half-swapped state and the offhand totem is always restored before the next
-     * tick. As belt-and-suspenders we also YIELD the placement on any tick AutoTotem would act (low HP), so
-     * totem restoration wins the offhand during combat building.
-     *
-     * @return true if the placement was emitted; false if suppressed (disabled, or yielded to AutoTotem).
-     */
     public boolean airPlaceOn(int x, int y, int z, Direction face) {
         if (!CONFIG.client.extra.airPlace.enabled) return false;
         return emitAirPlace(x, y, z, face);
     }
 
-    /**
-     * Emit one offhand-swap airplace, BYPASSING the {@code airPlace.enabled} master switch — for authorized internal
-     * consumers (e.g. {@link com.aquarius.module.impl.AutoPortal}) that own their own enable gate. Still honors the
-     * AutoTotem yield and {@code randomizeCursor}. Prefer {@link #airPlaceOn} for anything user-facing.
-     *
-     * @return true if emitted; false if yielded to AutoTotem this tick.
-     */
     public boolean emitAirPlace(int x, int y, int z, Direction face) {
         if (yieldToAutoTotemThisTick()) return false;
         var client = Proxy.getInstance().getClient();
-        // swap the held block into the offhand
         client.send(swapOffhandPacket());
-        // place from the offhand with the airplace signals; the prediction handler supplies the sequence id
         final float cx, cy, cz;
         if (CONFIG.client.extra.airPlace.randomizeCursor) {
             var r = java.util.concurrent.ThreadLocalRandom.current();
@@ -567,21 +533,13 @@ public class PlayerInteractionManager {
             face.mcpl(),
             Hand.OFF_HAND,
             cx, cy, cz,
-            true,   // insideBlock — claims head-inside-block so the server skips reach/LOS (Grim-accepted)
-            false,  // hitWorldBorder
+            true,
+            false,
             seqId));
-        // swap back — net-zero hand state; the totem (if any) returns to the offhand
         client.send(swapOffhandPacket());
         return true;
     }
 
-    /**
-     * Offhand-swap airplace with an EXACT cursor on the clicked face, for callers whose result depends on it (stair /
-     * slab / trapdoor halves read the cursor height). Same signals as {@link #emitAirPlace(int, int, int, Direction)}
-     * otherwise; bypasses the {@code airPlace.enabled} switch (the Litematica builder owns its own gate).
-     *
-     * @return true if emitted; false if yielded to AutoTotem this tick.
-     */
     public boolean emitAirPlace(int x, int y, int z, Direction face, float cx, float cy, float cz) {
         if (yieldToAutoTotemThisTick()) return false;
         var client = Proxy.getInstance().getClient();
@@ -600,14 +558,11 @@ public class PlayerInteractionManager {
             0);
     }
 
-    /** True if AirPlace should defer this tick because AutoTotem is (or is about to be) restoring the offhand totem. */
     private boolean yieldToAutoTotemThisTick() {
         if (!CONFIG.client.extra.airPlace.yieldToAutoTotem) return false;
         if (!CONFIG.client.extra.autoTotem.enabled) return false;
         var player = CACHE.getPlayerCache().getThePlayer();
         if (player == null || !player.isAlive() || player.getHealth() > CONFIG.client.extra.autoTotem.healthThreshold) return false;
-        // AutoTotem only acts when the offhand lacks a totem and the inventory has one; otherwise there's nothing to
-        // yield to (a threshold at full health would otherwise block every airplace forever)
         var inv = CACHE.getPlayerCache().getPlayerInventory();
         if (isTotem(inv.get(45))) return false;
         for (int i = 9; i <= 44; i++) if (isTotem(inv.get(i))) return true;

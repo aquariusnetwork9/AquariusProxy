@@ -7,89 +7,44 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Works out HOW to place a block so it lands in the schematic's exact state, from vanilla 1.21.4's
- * {@code getStateForPlacement} rules (read from the game's own bytecode). Every placement is an airplace into the
- * target cell, which vanilla treats as "replacing the clicked block": the state then depends on the clicked face, the
- * cursor height on it, and where the player looks.
- *
- * <p>Anticheats: Grim's PositionPlace needs the clicked face on the player's side of the block. Grim's RotationPlace
- * (checked against GrimAC 2.3.75's bytecode) ray-traces the clicked block after the NEXT movement packet and passes if
- * either the rotation before the place (the one the server orients the block by) or the one after it hits the block
- * (no wall check, 4.5 reach). So any orientation can be placed from any side, like a full client does: the bot turns
- * to the orientation rotation, places, and in the same tick's movement packet looks at the block. A recipe states a
- * {@link FaceMode} (which faces give the same state; limited by where the bot stands) and a {@link LookRule} (which
- * rotation gives the right orientation; free). When looking at the block already satisfies the rule, one rotation
- * does both.
- *
- * <ul>
- *   <li>pillars: axis = clicked face's axis · slabs/stairs half: DOWN face or upper half of a side = top</li>
- *   <li>stairs, doors, gates, beds, campfires: look quadrant = facing · trapdoors, furnace-likes: look = opposite</li>
- *   <li>anvils: look quadrant = facing counter-clockwise</li>
- *   <li>pistons, dispensers, droppers, barrels: dominant look axis = opposite of facing · observers: = facing</li>
- *   <li>shulker boxes, rods, amethyst: facing = clicked face · hoppers: clicked face opposite (down if vertical)</li>
- *   <li>wall torches/signs/heads/banners, ladders: look quadrant = toward the wall (opposite of facing)</li>
- *   <li>16-way rotation: signs + banners from yaw+180, heads from yaw</li>
- * </ul>
- * Each target yields candidates (best guess first); the builder checks each result and moves on to the next
- * candidate (and remembers the one that worked) if the state came out wrong.
- */
+// Based on vanilla 1.21.4 getStateForPlacement. Grim's RotationPlace accepts the rotation before or after the place,
+// so the bot places with the orientation rotation, then looks at the block in the same tick.
 public final class PlacementSolver {
     private PlacementSolver() {}
 
-    /** Constraint on the look direction (from the eyes to the aim point) for the placed state to come out right. */
     public enum LookRule { NONE, HORIZONTAL, NEAREST, ROTATION16, DOWNWARD, UPWARD }
 
-    /**
-     * One way to place. {@code clicks} = total clicks into the cell (2 for a double slab, N for N layers / pickles).
-     * {@code dir} is the {@link LookRule}'s direction; {@code seg}/{@code segOffset} the 16-way rotation target.
-     */
     public record Recipe(Direction face, FaceMode mode, LookRule rule, @Nullable Direction dir, int seg, float segOffset,
                          int clicks) {
         Recipe withClicks(int n) { return new Recipe(face, mode, rule, dir, seg, segOffset, n); }
 
-        /** True when the look from the eyes along (dx,dy,dz) satisfies this recipe's look rule. */
         public boolean lookOk(double dx, double dy, double dz) {
             return switch (rule) {
                 case NONE -> true;
                 case HORIZONTAL -> horizontalOf(dx, dz) == dir;
                 case NEAREST -> nearestOf(dx, dy, dz) == dir;
-                case ROTATION16 -> {             // standing sign/banner/head: looking mostly down, or it goes on a wall
+                case ROTATION16 -> {
                     float yaw = yawOf(dx, dz) + segOffset;
                     int s = Math.floorMod(Math.round(yaw * 16f / 360f), 16);
                     yield s == seg && nearestOf(dx, dy, dz) == Direction.DOWN;
                 }
-                // floor / ceiling variants (vanilla walks the nearest-looking directions: the first one decides)
                 case DOWNWARD -> nearestOf(dx, dy, dz) == Direction.DOWN && (dir == null || horizontalOf(dx, dz) == dir);
                 case UPWARD -> nearestOf(dx, dy, dz) == Direction.UP && (dir == null || horizontalOf(dx, dz) == dir);
             };
         }
 
-        /**
-         * Faces where clicking the block behind gives the same state as airplacing. Vanilla treats a normal click
-         * differently in a few blocks: standing/wall variants (torches, signs, heads, banners, floor/ceiling buttons,
-         * lanterns) attach to the clicked block — so the floor version must be clicked on the block below and the
-         * hanging one on the block above; trapdoors take the clicked side as their facing, so only top/bottom clicks.
-         */
         boolean neighbourOk(Direction d) {
             if (rule == LookRule.DOWNWARD || rule == LookRule.ROTATION16) return d == Direction.UP;
             if (rule == LookRule.UPWARD) return d == Direction.DOWN;
-            if (mode == FaceMode.NOT_UP) return d == Direction.DOWN;     // trapdoor top half
+            if (mode == FaceMode.NOT_UP) return d == Direction.DOWN;
             return true;
         }
 
-        /** True when a rotation (yaw/pitch, degrees) satisfies this recipe's look rule. */
         public boolean rotationOk(float yaw, float pitch) {
             double y = Math.toRadians(yaw), p = Math.toRadians(pitch);
             return lookOk(-Math.sin(y) * Math.cos(p), -Math.sin(p), Math.cos(y) * Math.cos(p));
         }
 
-        /**
-         * Where to click from eyes (ex,ey,ez) for target cell (bx,by,bz): a face that gives this recipe's state and is
-         * on the bot's side (the only constraint on where the bot stands), a point on it, the look at that point, and
-         * the orientation rotation. Prefers a point whose look already satisfies the rule (one rotation); otherwise the
-         * orientation rotation is separate ({@link Click#split()}). {@code null} only if no allowed face faces the bot.
-         */
         public @Nullable Click clickFrom(double ex, double ey, double ez, int bx, int by, int bz) {
             return clickFrom(ex, ey, ez, bx, by, bz, false, null);
         }
@@ -98,13 +53,6 @@ public final class PlacementSolver {
             return clickFrom(ex, ey, ez, bx, by, bz, singleOnly, null);
         }
 
-        /**
-         * As above. {@code singleOnly} = only a point whose look itself gives the orientation (no separate facing turn)
-         * — the fallback after a wrong-facing result. {@code neighbours} (may be null) says which existing blocks can be
-         * clicked: clicking face d of the block behind the cell (cell - d) places into the cell exactly like clicking the
-         * cell's own face d in the air, but it's what a normal client does (no Grim AirLiquidPlace) and the side it
-         * must be clicked from is a block further back. Preferred over airplace whenever there is one.
-         */
         public @Nullable Click clickFrom(double ex, double ey, double ez, int bx, int by, int bz, boolean singleOnly,
                                          @Nullable NeighbourProbe neighbours) {
             Click best = null;
@@ -126,7 +74,6 @@ public final class PlacementSolver {
                 double g = nb ? gap + 1 : gap;
                 if (g <= 0.05) continue;
                 int qx = nb ? nx : bx, qy = nb ? ny : by, qz = nb ? nz : bz;
-                // rank: neighbour+single 3, neighbour+split 2, air+single 1, air+split 0; larger gap breaks ties
                 Click c = aimOn(d, cys, ex, ey, ez, qx, qy, qz, true, singleOnly, nb);
                 int rank = (nb ? 2 : 0) + 1;
                 if (c == null && !singleOnly) { c = aimOn(d, cys, ex, ey, ez, qx, qy, qz, false, false, nb); rank--; }
@@ -156,7 +103,6 @@ public final class PlacementSolver {
                         float yaw = yawOf(dx, dz);
                         float pitch = (float) Math.toDegrees(-Math.atan2(dy, h));
                         float[] o = orientation(yaw, pitch);
-                        // one rotation does both only if the look is well inside the rule (not near a quadrant edge)
                         if (o != null && o[0] == wrap(yaw) && o[1] == pitch) return new Click(d, cx, cyy, cz, yaw, pitch, yaw, pitch, neighbour);
                         if (anyLookInRule && lookOk(dx, dy, dz)) return new Click(d, cx, cyy, cz, yaw, pitch, yaw, pitch, neighbour);
                         if (needLook) continue;
@@ -167,10 +113,6 @@ public final class PlacementSolver {
             return null;
         }
 
-        /**
-         * A rotation that satisfies the look rule, as close to the current look (yaw/pitch) as the rule allows, so the
-         * turn is small; {@code null} if none could be built (shouldn't happen).
-         */
         float @Nullable [] orientation(float lookYaw, float lookPitch) {
             float[] o = switch (rule) {
                 case NONE -> new float[] {lookYaw, lookPitch};
@@ -187,21 +129,15 @@ public final class PlacementSolver {
         }
     }
 
-    /**
-     * A face to click and the cursor point on it; {@code yaw/pitch} look at that point, {@code oyaw/opitch} is the
-     * rotation the server must have when the place packet arrives (it orients the block by it). Equal unless split.
-     */
     public record Click(Direction face, float cx, float cy, float cz, float yaw, float pitch, float oyaw, float opitch,
                         boolean neighbour) {
         public boolean split() { return yaw != oyaw || pitch != opitch; }
     }
 
-    /** Whether face {@code face} of the existing block at (x,y,z) can be clicked to place against it. */
     public interface NeighbourProbe {
         boolean clickable(int x, int y, int z, Direction face);
     }
 
-    /** Minecraft yaw facing a horizontal direction. */
     static float yawOfDir(@Nullable Direction d) {
         if (d == null) return 0f;
         return switch (d) {
@@ -212,7 +148,6 @@ public final class PlacementSolver {
         };
     }
 
-    /** The yaw within {@code half} degrees of {@code center} that is nearest to {@code yaw}. */
     static float clampYaw(float yaw, float center, float half) {
         float delta = wrap(yaw - center);
         return center + Math.max(-half, Math.min(half, delta));
@@ -225,24 +160,15 @@ public final class PlacementSolver {
         return a;
     }
 
-    /** Which faces give the same placed state as the recipe's face. */
     public enum FaceMode {
-        /** Only the recipe's face (the block faces the clicked face: shulker boxes, rods, hoppers, wall mounts...). */
         EXACT,
-        /** Any face on the same axis (pillars: axis = clicked face's axis). */
         AXIS,
-        /** Any face. */
         ANY,
-        /** Stairs / slabs top half: the DOWN face, or a side face clicked in its upper half. */
         TOP,
-        /** Stairs / slabs bottom half: the UP face, or a side face clicked in its lower half. */
         BOTTOM,
-        /** Only the UP face (trapdoor bottom half; second click of a double slab). */
         UP_ONLY,
-        /** Any face but UP (trapdoor top half). */
         NOT_UP;
 
-        /** Allowed cursor heights on face {@code d} (0.5 = anywhere), or {@code null} if clicking {@code d} gives another state. */
         float @Nullable [] cursorYs(Direction d, Direction recipeFace) {
             boolean side = d.getAxis().isHorizontal();
             return switch (this) {
@@ -270,7 +196,6 @@ public final class PlacementSolver {
     private static final Set<String> STANDING_OR_WALL = Set.of("torch", "soul_torch", "redstone_torch");
     private static final Set<String> COUNTS = Set.of("layers", "pickles", "candles", "eggs", "flower_amount", "segment_amount");
 
-    /** Ordered candidate recipes for a target state. Never empty. */
     public static List<Recipe> recipes(TargetState t) {
         String n = t.blockName();
         List<Recipe> out = new ArrayList<>(4);
@@ -290,14 +215,11 @@ public final class PlacementSolver {
             out.add(rec(top ? Direction.DOWN : Direction.UP, top ? FaceMode.NOT_UP : FaceMode.UP_ONLY, LookRule.HORIZONTAL, f.invert()));
         } else if ((n.endsWith("_door") || n.endsWith("_fence_gate") || n.endsWith("_bed") || FACE_PLAYER.contains(n)) && f != null) {
             out.add(rec(Direction.UP, FaceMode.ANY, LookRule.HORIZONTAL, f));
-        } else if (n.endsWith("anvil") && f != null) {                // facing = player direction clockwise
+        } else if (n.endsWith("anvil") && f != null) {
             out.add(rec(Direction.UP, FaceMode.ANY, LookRule.HORIZONTAL, counterClockwise(f)));
         } else if ((n.equals("chest") || n.equals("trapped_chest")) && f != null) {
-            // top/bottom face only: a side face clicked while sneaking would join whatever chest is behind it
             out.add(rec(Direction.UP, FaceMode.AXIS, LookRule.HORIZONTAL, f.invert()));
         } else if (n.equals("crafter") && t.prop("orientation") != null) {
-            // orientation = <front>_<top>: front = nearest look direction, opposite; top = up for a sideways front,
-            // else from the horizontal look (front down: top = look opposite; front up: top = look)
             String[] ft = t.prop("orientation").split("_");
             Direction front = dir(ft[0]), top = dir(ft.length > 1 ? ft[1] : "up");
             if (front.getAxis().isHorizontal()) out.add(rec(Direction.UP, FaceMode.ANY, LookRule.NEAREST, front.invert()));
@@ -305,26 +227,25 @@ public final class PlacementSolver {
             else out.add(rec(Direction.UP, FaceMode.ANY, LookRule.DOWNWARD, top));
         } else if ((FACE_OPPOSITE_PLAYER.contains(n) || n.endsWith("_glazed_terracotta")) && f != null) {
             out.add(rec(Direction.UP, FaceMode.ANY, LookRule.HORIZONTAL, f.invert()));
-        } else if (n.equals("observer") && f != null) {               // faces where the player looks
+        } else if (n.equals("observer") && f != null) {
             out.add(rec(Direction.UP, FaceMode.ANY, LookRule.NEAREST, f));
         } else if (SIX_WAY_OPPOSITE_LOOK.contains(n) && f != null) {
             out.add(rec(Direction.UP, FaceMode.ANY, LookRule.NEAREST, f.invert()));
         } else if ((CLICKED_FACE.contains(n) || n.endsWith("_shulker_box")) && f != null) {
             out.add(rec(f, FaceMode.EXACT, LookRule.NONE, null));
         } else if (n.equals("hopper") && f != null) {
-            // facing = clicked face opposite, and a vertical result is always down: top OR bottom face gives "down"
             out.add(f == Direction.DOWN ? rec(Direction.UP, FaceMode.AXIS, LookRule.NONE, null)
                 : rec(f.invert(), FaceMode.EXACT, LookRule.NONE, null));
         } else if ((n.endsWith("_button") || FACE_ATTACHED.contains(n)) && face != null && f != null) {
             switch (face) {
                 case "floor" -> out.add(rec(Direction.UP, FaceMode.ANY, LookRule.DOWNWARD, f));
                 case "ceiling" -> out.add(rec(Direction.DOWN, FaceMode.ANY, LookRule.UPWARD, f));
-                default -> out.add(rec(f, FaceMode.EXACT, LookRule.HORIZONTAL, f.invert()));   // wall: look at the wall
+                default -> out.add(rec(f, FaceMode.EXACT, LookRule.HORIZONTAL, f.invert()));
             }
         } else if ((n.contains("wall_") || n.equals("ladder") || n.equals("cocoa") || n.equals("tripwire_hook"))
                    && f != null && f.getAxis().isHorizontal()) {
-            out.add(rec(f, FaceMode.EXACT, LookRule.HORIZONTAL, f.invert()));   // look toward the supporting wall
-        } else if (STANDING_OR_WALL.contains(n) || n.endsWith("_coral_fan")) {   // floor variant: look down at it
+            out.add(rec(f, FaceMode.EXACT, LookRule.HORIZONTAL, f.invert()));
+        } else if (STANDING_OR_WALL.contains(n) || n.endsWith("_coral_fan")) {
             out.add(rec(Direction.UP, FaceMode.ANY, LookRule.DOWNWARD, null));
         } else if (rotation != null) {
             boolean head = n.endsWith("_head") || n.endsWith("_skull");
@@ -336,7 +257,7 @@ public final class PlacementSolver {
             out.add("true".equals(t.prop("hanging"))
                 ? rec(Direction.DOWN, FaceMode.ANY, LookRule.UPWARD, null)
                 : rec(Direction.UP, FaceMode.ANY, LookRule.DOWNWARD, null));
-        } else if (f != null) {                                        // unknown directional block: best generic guess
+        } else if (f != null) {
             out.add(f.getAxis().isHorizontal()
                 ? rec(Direction.UP, FaceMode.ANY, LookRule.HORIZONTAL, f.invert())
                 : rec(Direction.UP, FaceMode.ANY, LookRule.NEAREST, f.invert()));
@@ -344,12 +265,11 @@ public final class PlacementSolver {
             out.add(rec(Direction.UP, FaceMode.ANY, LookRule.NONE, null));
         }
 
-        for (String c : COUNTS) {                                     // multi-count blocks: N clicks into the cell
+        for (String c : COUNTS) {
             String v = t.prop(c);
             if (v != null) out.set(0, out.get(0).withClicks(Math.max(1, parse(v))));
         }
 
-        // fallbacks for directional rules, so the check-and-retry loop converges if a rule above is wrong
         Recipe first = out.get(0);
         if (first.rule() == LookRule.HORIZONTAL || first.rule() == LookRule.NEAREST) {
             for (Direction d : Direction.values()) {
@@ -361,11 +281,6 @@ public final class PlacementSolver {
         return out;
     }
 
-    /**
-     * Second half of a double chest whose partner is already down (a single chest, same facing) in direction
-     * {@code partnerDir}: sneak-click the face pointing away from the partner — vanilla then joins exactly that chest
-     * (and takes its facing), and the partner turns into the other half on its own.
-     */
     public static Recipe chestPair(Direction partnerDir) {
         return rec(partnerDir.invert(), FaceMode.EXACT, LookRule.NONE, null);
     }
@@ -374,7 +289,6 @@ public final class PlacementSolver {
         return new Recipe(face, mode, rule, dir, 0, 0f, 1);
     }
 
-    /** Player-facing direction for a horizontal look (vanilla Direction.fromYRot). */
     static Direction horizontalOf(double dx, double dz) {
         float yaw = yawOf(dx, dz);
         int q = Math.floorMod(Math.round(yaw / 90f), 4);
@@ -386,7 +300,6 @@ public final class PlacementSolver {
         };
     }
 
-    /** Vanilla "nearest looking direction": the dominant axis of the look vector. */
     static Direction nearestOf(double dx, double dy, double dz) {
         double ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
         if (ay >= ax && ay >= az) return dy > 0 ? Direction.UP : Direction.DOWN;
@@ -394,7 +307,6 @@ public final class PlacementSolver {
         return dz > 0 ? Direction.SOUTH : Direction.NORTH;
     }
 
-    /** Minecraft yaw of a horizontal direction vector: south 0, west 90, north 180, east -90. */
     static float yawOf(double dx, double dz) {
         return (float) Math.toDegrees(Math.atan2(-dx, dz));
     }

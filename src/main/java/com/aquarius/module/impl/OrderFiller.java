@@ -22,14 +22,6 @@ import static com.aquarius.Globals.BARITONE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.DATABASE;
 
-/**
- * OrderFiller — payment-gated order picker. Pops one paid job at a time from {@code orders:queue}, routes to
- * the order's reserved shulkers (grouped by chest, nearest-first), withdraws them with the ShiftClick fix,
- * deposits each batch into the order's assigned outgoing chest, then writes a manifest and decrements stock.
- * Movement runs with allowBreak=false / allowPlace=false; an unreachable chest or a missing shulker is logged
- * as a discrepancy and surfaced on the manifest as a shortfall — the bot never breaks, places, or carries a
- * shulker it can't deposit. Withdraw mirrors {@link Regear}; deposit mirrors {@link KitMaker}. See {@code .of}.
- */
 public class OrderFiller extends AbstractFieldModule {
 
     private enum State { IDLE, ROUTE, REACH_CHEST, WITHDRAW, REACH_OUTGOING, DEPOSIT, FINISH }
@@ -41,10 +33,9 @@ public class OrderFiller extends AbstractFieldModule {
     private int orderId = -1;
     private @Nullable ChestRow outgoing;
     private final List<ReservedShulker> remaining = new ArrayList<>();
-    private final Map<Integer, Integer> filled = new HashMap<>();   // kitTypeId -> delivered count
+    private final Map<Integer, Integer> filled = new HashMap<>();
     private int unreachableChests;
 
-    // per-trip / per-chest runtime
     private int currentChestId = -1;
     private @Nullable BlockPos currentChestPos;
     private int carrying;
@@ -86,7 +77,6 @@ public class OrderFiller extends AbstractFieldModule {
     }
 
     private void onStarting(ClientBotTick.Starting event) {
-        // (re)connected: if we were mid-fill, fail the in-flight order safely (its reservations are released).
         if (orderId != -1) failOrder("disconnected mid-fill");
     }
 
@@ -106,8 +96,6 @@ public class OrderFiller extends AbstractFieldModule {
 
     public void pause() { paused = true; if (BARITONE.isActive()) BARITONE.stop(); }
     public void resume() { paused = false; }
-
-    // ---------------------------------------------------------------- tick
 
     private void onTick(ClientBotTick event) {
         var cfg = CONFIG.client.extra.orderFiller;
@@ -134,16 +122,15 @@ public class OrderFiller extends AbstractFieldModule {
         }
     }
 
-    /** Poll the queue for the next paid order. */
     private void tickIdle() {
         StashQueue q = queue();
         if (q == null) { timer = 20; return; }
         Integer id = q.pollOrder();
-        if (id == null) { timer = 20; return; }   // ~1s between polls
+        if (id == null) { timer = 20; return; }
         beginOrder(id);
     }
 
-    public void test(int id) { if (!paused) beginOrder(id); }   // manual dispatch (.of test <id>)
+    public void test(int id) { if (!paused) beginOrder(id); }
 
     private void beginOrder(int id) {
         StashDatabase db = db();
@@ -168,7 +155,6 @@ public class OrderFiller extends AbstractFieldModule {
             if (carrying > 0) { go(State.REACH_OUTGOING); return; }
             go(State.FINISH); return;
         }
-        // pick the next chest group (correctness over optimality: first remaining shulker's chest)
         ReservedShulker r = remaining.get(0);
         currentChestId = r.chestId();
         currentChestPos = new BlockPos(r.x(), r.y(), r.z());
@@ -200,7 +186,6 @@ public class OrderFiller extends AbstractFieldModule {
         Container c = openContainer();
         if (c == null) { timer = cfg.fillDelayTicks; return; }
 
-        // confirm a previous pull landed in the inventory
         if (pendingPull != null) {
             int now = countWindowShulkers(c);
             if (now > prevWindowShulkers) {
@@ -217,10 +202,10 @@ public class OrderFiller extends AbstractFieldModule {
         if (carrying >= cfg.maxShulkersPerTrip) { closeContainer(); go(State.REACH_OUTGOING); return; }
 
         ReservedShulker r = nextInChest(currentChestId);
-        if (r == null) { closeContainer(); go(State.ROUTE); return; }   // this chest done
+        if (r == null) { closeContainer(); go(State.ROUTE); return; }
 
         int slot = locateSource(c, r);
-        if (slot == -1) {                                              // stock drifted: this shulker is gone
+        if (slot == -1) {
             db.logFulfillment(orderId, "discrepancy", currentChestId, r.kitTypeId(), null, null);
             remaining.remove(r); return;
         }
@@ -254,12 +239,12 @@ public class OrderFiller extends AbstractFieldModule {
         Container c = openContainer();
         if (c == null) { timer = cfg.fillDelayTicks; return; }
         int src = findPlayerWindowSlot(c, this::isShulkerBox);
-        if (src == -1) {                                              // everything deposited this trip
+        if (src == -1) {
             closeContainer(); carrying = 0;
             go(remaining.isEmpty() ? State.FINISH : State.ROUTE);
             return;
         }
-        if (containerFull(c)) {                                       // outgoing can't accept more
+        if (containerFull(c)) {
             closeContainer();
             if (db() != null) db().logFulfillment(orderId, "deposit", outgoing != null ? outgoing.id() : null, null, carrying, "outgoing full");
             warn("OrderFiller: outgoing chest full — {} shulkers undelivered.", carrying);
@@ -274,18 +259,17 @@ public class OrderFiller extends AbstractFieldModule {
         StashDatabase db = db();
         if (db == null) { abort("stash database not enabled"); return; }
         if (BARITONE.isActive()) BARITONE.stop();
-        // commit delivered counts and finalise
         filled.forEach((kit, n) -> db.addFilled(orderId, kit, n));
         db.releaseRemaining(orderId);
         var rows = db.manifestRows(orderId);
         int shortTotal = rows.stream().mapToInt(r -> r.shortQty()).sum();
-        String status = shortTotal == 0 ? "delivered" : "ready";   // partial still completes (manifest shows the gap)
+        String status = shortTotal == 0 ? "delivered" : "ready";
         db.setOrderStatus(orderId, status);
         db.logFulfillment(orderId, "manifest", outgoing != null ? outgoing.id() : null, null, shortTotal, null);
         db.markManifestPosted(orderId);
         info("OrderFiller: order {} {} ({} short).", orderId, status, shortTotal);
         publishStatus(status, "short=" + shortTotal);
-        publishStatus("manifest", null);   // OrderService posts the manifest embed on this terminal signal
+        publishStatus("manifest", null);
         resetJob();
         state = State.IDLE;
     }
@@ -304,7 +288,6 @@ public class OrderFiller extends AbstractFieldModule {
         state = State.IDLE;
     }
 
-    /** Drop the current chest's reserved shulkers as discrepancies (e.g. unreachable) and surface as shortfall. */
     private void dropChestGroup(String why) {
         if (BARITONE.isActive()) BARITONE.stop();
         StashDatabase db = db();
@@ -318,14 +301,11 @@ public class OrderFiller extends AbstractFieldModule {
         warn("OrderFiller: chest {} {} — {} shulkers skipped.", currentChestId, why, group.size());
     }
 
-    // ---------------------------------------------------------------- helpers
-
     private @Nullable ReservedShulker nextInChest(int chestId) {
         for (ReservedShulker r : remaining) if (r.chestId() == chestId) return r;
         return null;
     }
 
-    /** Find the source slot for a reserved shulker: its recorded slot if it still holds a shulker, else any shulker. */
     private int locateSource(Container c, ReservedShulker r) {
         int chestSlots = Math.max(0, c.getSize() - 36);
         if (r.slot() >= 0 && r.slot() < chestSlots && isShulkerBox(c.getItemStack(r.slot()))) return r.slot();

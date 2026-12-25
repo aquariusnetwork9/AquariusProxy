@@ -20,14 +20,6 @@ import java.util.List;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
 
-/**
- * Discord interactive panel for {@link AquariusMiner}: the day-to-day quarry controls — a mode+tool dropdown
- * (strip-mine / OreSearch-Fortune / OreSearch-Silk), an area-mode dropdown, toggle buttons for the common
- * behaviour/safety options, a "Bounds" modal (Y band + chunk dimensions), Scan, and Run / Stop. All controls
- * mutate {@code CONFIG.client.extra.aquariusMiner.*} directly. The deep config (ore-target list, keep list,
- * deposit/supply chest coords, packet sniffer, fine numerics) stays on the {@code .aqm} commands. Posted with
- * {@code .aqm panel}; shared plumbing lives in {@link DiscordPanel}.
- */
 public final class AquariusMinerPanel extends DiscordPanel {
 
     private static final String PREFIX = "aqm:";
@@ -38,8 +30,6 @@ public final class AquariusMinerPanel extends DiscordPanel {
         BOUNDSMODAL = "aqm:boundsmodal";
 
     @Override protected String prefix() { return PREFIX; }
-
-    // ---------------------------------------------------------------- panel render
 
     private static String onOff(boolean b) { return b ? "ON" : "off"; }
 
@@ -138,8 +128,6 @@ public final class AquariusMinerPanel extends DiscordPanel {
             .build();
     }
 
-    // ---------------------------------------------------------------- interaction handlers
-
     @Override
     protected boolean onButton(ButtonInteractionEvent e) {
         var m = CONFIG.client.extra.aquariusMiner;
@@ -196,7 +184,7 @@ public final class AquariusMinerPanel extends DiscordPanel {
                 case "corners" -> m.areaMode = AreaMode.Corners;
                 default -> { return false; }
             }
-            if (m.enabled) MODULE.get(AquariusMiner.class).requestReanchor();   // re-anchor live to the new area
+            if (m.enabled) MODULE.get(AquariusMiner.class).requestReanchor();
             return true;
         }
         return false;

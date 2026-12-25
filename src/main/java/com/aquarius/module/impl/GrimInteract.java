@@ -52,10 +52,6 @@ final class GrimInteract {
         return ray.hit() && ray.x() == x && ray.y() == y && ray.z() == z;
     }
 
-    /**
-     * Sends UseItemOn for the target block only if the current look ray hits it.
-     * Never sends UseItem, so a held ender pearl cannot be thrown.
-     */
     static boolean useItemOnIfLookingAt(int x, int y, int z) {
         var ray = RaycastHelper.playerEyeRaycastThroughToBlockTarget(x, y, z);
         if (!ray.hit() || ray.x() != x || ray.y() != y || ray.z() != z) {

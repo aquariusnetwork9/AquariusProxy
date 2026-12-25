@@ -24,7 +24,6 @@ import java.util.regex.Pattern;
 
 import static com.aquarius.Globals.*;
 
-/** Routes for the PearlPlus web API. Same paths, bodies and status codes as PearlPlusWebAPI 1.3.0. */
 public class PearlApiHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
     private static final Gson GSON = new Gson();
     private static final Pattern PEARL_ID = Pattern.compile("^[^\\s\"'\\\\]{1,64}$");
@@ -229,7 +228,6 @@ public class PearlApiHandler extends SimpleChannelInboundHandler<FullHttpRequest
         return n >= perMinute;
     }
 
-    /** Behind cloudflared every request comes from loopback, so CF-Connecting-IP is trusted only then. */
     private static String clientIp(final ChannelHandlerContext ctx, final FullHttpRequest req) {
         String ip = ctx.channel().remoteAddress() instanceof InetSocketAddress a ? a.getAddress().getHostAddress() : "?";
         if (ip.equals("127.0.0.1") || ip.equals("0:0:0:0:0:0:0:1") || ip.equals("::1")) {

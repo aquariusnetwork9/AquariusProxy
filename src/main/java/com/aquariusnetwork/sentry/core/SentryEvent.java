@@ -7,9 +7,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/**
- * One logged event. Written as one JSON line; {@link #msg} is the human sentence used in alerts and commands.
- */
 public final class SentryEvent {
     public final long time;
     public final Category category;

@@ -21,22 +21,15 @@ import java.util.Set;
 
 import static com.aquarius.Globals.CACHE;
 
-/**
- * Finds storage labelled with enchantment signs. A sign labels the container it stands on (standing sign) or hangs on
- * (wall sign). Signs next to each other form a row, because a base often has more than one labelled wall with the same
- * enchantments on it and only one of them is meant.
- */
 @NullMarked
 public final class BookSigns {
     private BookSigns() {}
 
     public static final int RADIUS = 48;
-    /** Signs at most this far apart (on every axis) belong to the same row. */
     private static final int ROW_GAP = 2;
 
     public record Label(EnchantSignText.Match match, BlockPos sign, BlockPos container, String containerName) {}
 
-    /** {@code distance} = from the bot to the nearest sign of the row. */
     public record Row(List<Label> labels, double distance) {
         public boolean overlaps(Row other) {
             for (Label a : labels) for (Label b : other.labels) if (a.match.enchantment() == b.match.enchantment()) return true;
@@ -44,7 +37,6 @@ public final class BookSigns {
         }
     }
 
-    /** All rows around the bot, longest first. The order does not depend on where the bot stands. */
     public static List<Row> scan(int radius) {
         double px = CACHE.getPlayerCache().getX(), py = CACHE.getPlayerCache().getY(), pz = CACHE.getPlayerCache().getZ();
         int bx = (int) Math.floor(px), by = (int) Math.floor(py), bz = (int) Math.floor(pz);
@@ -73,7 +65,7 @@ public final class BookSigns {
             for (Label l : r) d = Math.min(d, Math.sqrt(Math.pow(l.sign.x() + 0.5 - px, 2) + Math.pow(l.sign.y() - py, 2) + Math.pow(l.sign.z() + 0.5 - pz, 2)));
             rows.add(new Row(List.copyOf(r), d));
         }
-        rows.sort(Comparator.comparingInt((Row r) -> -r.labels.size()));   // stable, so ties keep position order
+        rows.sort(Comparator.comparingInt((Row r) -> -r.labels.size()));
         return rows;
     }
 
@@ -115,7 +107,6 @@ public final class BookSigns {
         return isStorage(name) ? new Label(m, at, c, name) : null;
     }
 
-    /** The block a sign is attached to: behind a wall sign, below any other. */
     private static BlockPos labelledBlock(BlockPos sign) {
         var block = World.getBlock(sign);
         if (block.name().endsWith("_wall_sign")) {

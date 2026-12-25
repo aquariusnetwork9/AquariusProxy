@@ -15,7 +15,6 @@ import java.util.UUID;
 
 import static com.aquarius.Globals.CACHE;
 
-/** An entity as it was when a packet about it arrived (captured on the network thread). */
 public record Who(int id, String type, String name, UUID uuid, boolean player, boolean self,
                   double x, double y, double z, Map<EquipmentSlot, ItemStack> equipment) {
 
@@ -49,7 +48,6 @@ public record Who(int id, String type, String name, UUID uuid, boolean player, b
         }
     }
 
-    /** "a zombie", or its name tag in quotes */
     private static String customName(Entity e, String type) {
         Object v = meta(e, 2);
         if (v instanceof java.util.Optional<?> o && o.isPresent() && o.get() instanceof net.kyori.adventure.text.Component c) {

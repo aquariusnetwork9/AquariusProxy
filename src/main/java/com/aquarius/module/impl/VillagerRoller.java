@@ -60,20 +60,10 @@ import static com.aquarius.Globals.INVENTORY;
 import static com.aquarius.Globals.saveConfigAsync;
 import static com.github.rfresh2.EventConsumer.of;
 
-/**
- * Rolls villager trades: breaks a first-level villager's workstation, puts it back and reads the new offers, until one
- * is on the wanted list. A villager that has traded, or that already sells something wanted, is never touched.
- *
- * <p>2b2t now and then doesn't answer the click that opens a villager. The click is repeated every
- * {@code retryTicks}, and after {@code maxRetries} the villager is rolled again instead of waiting forever.
- */
 public class VillagerRoller extends AbstractFieldModule {
-    /** How far a villager may be from its workstation. */
     private static final double PAIR_RANGE = 4.5;
-    /** Around a workstation, other villagers this close may be the ones that really use it. */
     private static final double NEIGHBOUR_RANGE = 10;
     private static final int RECENT = 14;
-    /** Above the pathfinder and AntiAFK. */
     private static final int STEP_PRIORITY = 6000;
     private static final String KEPT = "kept, it sells ";
 
@@ -85,9 +75,7 @@ public class VillagerRoller extends AbstractFieldModule {
         @Nullable UUID villager;
         String status = "waiting", note = "";
         int rolls = 0, jobFails = 0, silent = 0;
-        /** The villager's offers from before the first break were read, so there is nothing left to protect. */
         boolean looked = false;
-        /** Found in an earlier run but not bought: only opened to buy it. */
         boolean recheck = false;
 
         Station(BlockPos pos, boolean byHand) { this.pos = pos; this.byHand = byHand; }
@@ -99,25 +87,18 @@ public class VillagerRoller extends AbstractFieldModule {
     private State state = State.SCAN;
     private List<Station> stations = new ArrayList<>();
     private int index = -1;
-    /** Ticks in the current state (paused ticks don't count) and until the next action. */
     private int ticks = 0, wait = 0;
-    /** The villager this run was in the middle of rolling: after a reconnect it goes on without protecting its offers. */
     private @Nullable BlockPos resume = null;
-    /** Where the bot stood when it broke the workstation: it goes back there after fetching a dropped one. */
     private @Nullable BlockPos stand = null;
-    /** The workstation block this run looks for. */
     private String rollingWith = "";
     private int scanTries = 0, openTries = 0, sinceClick = 0, placeFails = 0;
-    /** How long it has been looking for a dropped workstation. */
     private int fetchTicks = 0, outTicks = 0;
     private boolean swept = false;
-    /** Just joined, the area may still be loading. */
     private boolean joined = false;
     private int settled = 0;
     private String lastLook = "";
     private PathingRequestFuture action = PathingRequestFuture.rejected;
     private Map<UUID, VillagerProfession> jobsBefore = new HashMap<>();
-    /** Set when a workstation is only put back, not rolled on: why the villager is left alone. */
     private @Nullable String giveUpAfterPlace = null;
     private @Nullable Found lockFound = null;
     private int lockCountBefore = 0;
@@ -126,7 +107,6 @@ public class VillagerRoller extends AbstractFieldModule {
     private int rolls = 0, retries = 0, unanswered = 0, foundThisRun = 0;
     private long activeTicks = 0;
     private final Deque<Roll> recent = new ArrayDeque<>();
-    /** Villagers to roll although they sell a good book, by workstation (until the bot restarts). */
     private final Set<BlockPos> forced = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     @Override
@@ -172,7 +152,6 @@ public class VillagerRoller extends AbstractFieldModule {
         pauseReason = "";
     }
 
-    /** Look for villagers again from scratch (settings changed, or the bot reconnected). Counters stay. */
     public void restart() {
         stations = new ArrayList<>();
         index = -1;
@@ -184,7 +163,6 @@ public class VillagerRoller extends AbstractFieldModule {
         setState(State.SCAN);
     }
 
-    /** Roll the villager at this workstation even if it sells a good book. */
     public void force(BlockPos pos) {
         forced.add(pos);
         for (Station s : stations) if (s.pos.equals(pos) && s.status.equals("skipped")) mark(s, "waiting", "");
@@ -199,11 +177,8 @@ public class VillagerRoller extends AbstractFieldModule {
         swept = false;
     }
 
-    // ---------------------------------------------------------------- tick
-
     private void onTick() {
         if (state == State.DONE || Proxy.getInstance().isInQueue() || notReady()) return;
-        // digging or bridging its way to a villager would take the hall apart; the roller's own clicks don't need these
         setBreakingAllowed(false);
         setPlacingAllowed(false);
         String pause = pauseWanted();
@@ -219,13 +194,13 @@ public class VillagerRoller extends AbstractFieldModule {
         }
         if (!pauseReason.isEmpty() && state != State.PLACE) pauseReason = "";
         if (state != State.SCAN && state != State.LOCK && !rollingWith.equals(CONFIG.client.extra.villagerRoller.workstation)) {
-            restart();      // another workstation was picked
+            restart();
             return;
         }
         activeTicks++;
         ticks++;
         if (wait > 0) { wait--; return; }
-        if (state != State.OPEN && state != State.LOCK && merchantOpen()) {   // also a late answer to a repeated click
+        if (state != State.OPEN && state != State.LOCK && merchantOpen()) {
             closeContainer();
             wait = 2;
             return;
@@ -261,14 +236,14 @@ public class VillagerRoller extends AbstractFieldModule {
         rollingWith = cfg.workstation;
         List<Station> found = findStations();
         for (Station s : found) if (s.pos.equals(resume)) s.looked = true;
-        if (joined) {       // chunks and villagers come in bit by bit after joining: wait until nothing new shows up for 3 s
+        if (joined) {
             String now = found.stream().map(s -> s.pos + "=" + s.villager).sorted().toList().toString();
             settled = now.equals(lastLook) ? settled + 1 : 0;
             lastLook = now;
             if (settled < 3) { wait = 20; return; }
             joined = false;
         }
-        if (found.stream().noneMatch(s -> s.villager != null)) {     // entities arrive a moment after joining
+        if (found.stream().noneMatch(s -> s.villager != null)) {
             if (++scanTries < 8) { wait = 20; return; }
             finish(found.isEmpty()
                 ? "no " + pretty(cfg.workstation) + " within " + cfg.scanRadius + " blocks"
@@ -281,16 +256,15 @@ public class VillagerRoller extends AbstractFieldModule {
         setState(State.NEXT);
     }
 
-    /** Workstations with the villager standing closest to each. Every villager belongs to one of them. */
     private List<Station> findStations() {
         var cfg = CONFIG.client.extra.villagerRoller;
         List<Station> out = new ArrayList<>();
         if (!cfg.stations.isEmpty()) {
             for (BlockPos p : new ArrayList<>(cfg.stations)) if (World.isChunkLoadedBlockPos(p.x(), p.z())) out.add(new Station(p, true));
-        } else if (!cfg.workstation.equals("barrel")) {     // a barrel is far more often storage: those only by hand
+        } else if (!cfg.workstation.equals("barrel")) {
             int y = playerFeet().y();
             for (BlockPos p : findBlocks(Math.clamp(cfg.scanRadius, 1, 32), y - 3, y + 3, cfg.workstation::equals)) out.add(new Station(p, false));
-            BlockPos c = cfg.current;       // broken when the bot stopped
+            BlockPos c = cfg.current;
             if (!isZero(c) && isAir(c) && distToBot(c) <= cfg.scanRadius + 1) {
                 var s = new Station(c, false);
                 s.looked = true;
@@ -335,7 +309,6 @@ public class VillagerRoller extends AbstractFieldModule {
         Found earlier = CONFIG.client.extra.villagerRoller.found.get(String.valueOf(s.villager));
         EntityLiving v = villager(s);
         if (earlier != null) {
-            // not bought then (no emeralds, or the connection dropped while buying): look again, never roll
             if (earlier.locked || !CONFIG.client.extra.villagerRoller.lockTrade || v == null) { mark(s, "found", "found earlier"); return; }
             s.status = "found";
             s.recheck = true;
@@ -363,8 +336,6 @@ public class VillagerRoller extends AbstractFieldModule {
         }
     }
 
-    // ---------------------------------------------------------------- reading the offers
-
     private void startOpen() {
         setState(State.OPEN);
         openTries = 0;
@@ -383,14 +354,12 @@ public class VillagerRoller extends AbstractFieldModule {
         EntityLiving v = villager(s);
         if (v == null) { giveUp(s, "the villager is gone"); return; }
         if (openTries > 0) {
-            // the walk there is not part of the wait for an answer
             if (!action.isCompleted() && ++sinceClick < 300) return;
             if (action.isCompleted() && ++sinceClick < Math.max(5, cfg.retryTicks)) return;
             if (openTries > Math.max(0, cfg.maxRetries)) {
                 unanswered++;
                 if (s.recheck) { mark(s, "found", "found earlier"); setState(State.NEXT); return; }
                 if (!s.looked && !s.byHand && !forced.contains(s.pos) && cfg.keepGoodBooks) {
-                    // its offers from before the first roll are unknown and may be good ones: try again after the others
                     if (++s.silent < 3) {
                         info("The villager at {} {} {} doesn't answer, coming back to it later", s.pos.x(), s.pos.y(), s.pos.z());
                         mark(s, "waiting", "didn't answer yet");
@@ -427,7 +396,6 @@ public class VillagerRoller extends AbstractFieldModule {
 
         Hit hit = null;
         String near = null;
-        // before anything is broken every listed trade counts, even one that is switched off or found often enough
         for (var w : (first ? new LinkedHashMap<>(cfg.wants) : activeWants()).entrySet()) {
             for (int i = 0; i < trades.length && hit == null; i++) {
                 int price = trades[i].getFirstInput().getAmount();
@@ -487,7 +455,7 @@ public class VillagerRoller extends AbstractFieldModule {
         if (!f.locked && cfg.lockTrade && buyOnce(o, h)) {
             lockFound = f;
             setState(State.LOCK);
-            wait = 12;       // the closed window hands the change back a moment later
+            wait = 12;
             return;
         }
         if (!f.locked && cfg.lockTrade) s.note += ", not bought (needs the price in the inventory)";
@@ -496,7 +464,6 @@ public class VillagerRoller extends AbstractFieldModule {
         wait = 5;
     }
 
-    /** A find from an earlier run that wasn't bought back then. */
     private void lockEarlier(Station s, ClientboundMerchantOffersPacket o) {
         Found f = CONFIG.client.extra.villagerRoller.found.get(String.valueOf(s.villager));
         mark(s, "found", "found earlier");
@@ -523,7 +490,6 @@ public class VillagerRoller extends AbstractFieldModule {
         wait = 5;
     }
 
-    /** Buys the found offer exactly once. False if the bot can't pay or has no room. */
     private boolean buyOnce(ClientboundMerchantOffersPacket o, Hit h) {
         Container c = openContainer();
         VillagerTrade t = o.getTrades()[h.offer];
@@ -537,7 +503,7 @@ public class VillagerRoller extends AbstractFieldModule {
             if (slot == -1) slot = i;
             free++;
         }
-        if (free < 3) return false;      // the bought item and both inputs coming back
+        if (free < 3) return false;
         lockCountBefore = count(t.getOutput().getId());
         lockOutput = t.getOutput().getId();
         INVENTORY.submit(InventoryActionRequest.builder().owner(this).priority(ACTION_PRIORITY).actions(
@@ -564,8 +530,6 @@ public class VillagerRoller extends AbstractFieldModule {
         setState(State.NEXT);
     }
 
-    // ---------------------------------------------------------------- the roll
-
     private void startBreak(Station s) {
         closeContainer();
         snapshotJobs(s);
@@ -590,11 +554,10 @@ public class VillagerRoller extends AbstractFieldModule {
 
     private void waitClear() {
         Station s = stations.get(index);
-        if (isWorkstation(s.pos)) { setState(State.BREAK); return; }     // the server took the break back
+        if (isWorkstation(s.pos)) { setState(State.BREAK); return; }
         EntityLiving v = villager(s);
         if (v != null && profession(v) == VillagerProfession.NONE) { setState(State.PLACE); return; }
         if (ticks < jobTimeout()) return;
-        // someone else lost the job: that one worked here
         EntityLiving other = neighbour(s, u -> jobsBefore.get(u.getUuid()) == wantedProfession() && profession(u) == VillagerProfession.NONE);
         if (other != null) {
             info("The {} belonged to another villager, rolling that one", pretty(CONFIG.client.extra.villagerRoller.workstation));
@@ -624,7 +587,6 @@ public class VillagerRoller extends AbstractFieldModule {
         ItemData item = ItemRegistry.REGISTRY.get(cfg.workstation);
         if (item == null) { finish("unknown workstation: " + cfg.workstation); return; }
         if (count(item.id()) == 0 && !holdsInOffhand(item.id())) {
-            // the broken one lies around here somewhere
             if (ticks > 300 && pauseReason.isEmpty()) {
                 pauseReason = "out of " + pretty(cfg.workstation) + "s, put one in the bot's inventory";
                 warn("Paused: {}", pauseReason);
@@ -632,18 +594,18 @@ public class VillagerRoller extends AbstractFieldModule {
             fetchDrop(s, item, 40);
             return;
         }
-        if (fetchTicks > 0) {      // got it, stop looking for more
+        if (fetchTicks > 0) {
             fetchTicks = 0;
             if (BARITONE.isActive()) BARITONE.stop();
         }
         if (!pauseReason.isEmpty()) pauseReason = "";
         if (!action.isCompleted() && BARITONE.isActive()) return;
-        if (placeFails > 120) {      // about a minute
+        if (placeFails > 120) {
             giveUp(s, "can't put the " + pretty(cfg.workstation) + " back (is something standing there?)");
             return;
         }
         if (inventoryBusy()) return;
-        if (playerBoxIntersects(s.pos) && stand != null && !stand.equals(s.pos)) {     // it walked in there to fetch the dropped one
+        if (playerBoxIntersects(s.pos) && stand != null && !stand.equals(s.pos)) {
             stepOut();
             return;
         }
@@ -652,10 +614,6 @@ public class VillagerRoller extends AbstractFieldModule {
         wait = placeFails < 10 ? 1 : 10;
     }
 
-    /**
-     * Back to where it broke the workstation from. The pathfinder is done as soon as the feet are in that block, which
-     * can leave the body half in the workstation's spot, so the last bit is walked straight to the middle of the block.
-     */
     private void stepOut() {
         if (!playerFeet().equals(stand)) {
             placeFails++;
@@ -667,14 +625,9 @@ public class VillagerRoller extends AbstractFieldModule {
         walk(stand.x() + 0.5, stand.z() + 0.5, false);
     }
 
-    /**
-     * Goes for a dropped workstation. One that fell in with the villager can't be walked to, but it is within reach from
-     * the empty workstation spot, or pressed up against the corner next to it, so all three are tried in turn. The
-     * pickup itself never gives up on its own.
-     */
     private void fetchDrop(Station s, ItemData item, int turn) {
         Entity drop = dropNear(s.pos, item.id());
-        if (drop == null) { fetchTicks = 0; return; }      // not there yet, or gone
+        if (drop == null) { fetchTicks = 0; return; }
         boolean start = fetchTicks % turn == 0;
         int way = fetchTicks / turn % 3;
         fetchTicks++;
@@ -690,7 +643,6 @@ public class VillagerRoller extends AbstractFieldModule {
         }
     }
 
-    /** Straight ahead, without the pathfinder. Sneaking keeps it from walking off an edge. */
     private void walk(double x, double z, boolean sneak) {
         INPUTS.submit(InputRequest.builder()
             .owner(this)
@@ -700,7 +652,6 @@ public class VillagerRoller extends AbstractFieldModule {
             .build());
     }
 
-    /** Before the next villager: collects the workstations that were left lying around, for up to 3 seconds. */
     private boolean sweep() {
         if (rolls == 0 || swept || ticks > 60) { stopSweep(); return false; }
         ItemData item = ItemRegistry.REGISTRY.get(CONFIG.client.extra.villagerRoller.workstation);
@@ -715,7 +666,6 @@ public class VillagerRoller extends AbstractFieldModule {
         swept = true;
     }
 
-    /** The nearest dropped item of that kind within 8 blocks. */
     private static @Nullable Entity dropNear(BlockPos pos, int itemId) {
         Entity best = null;
         double range = 64;
@@ -732,7 +682,7 @@ public class VillagerRoller extends AbstractFieldModule {
 
     private void waitJob() {
         Station s = stations.get(index);
-        if (isAir(s.pos)) { setState(State.PLACE); return; }              // the server took the place back
+        if (isAir(s.pos)) { setState(State.PLACE); return; }
         EntityLiving v = villager(s);
         if (v != null && profession(v) == wantedProfession()) {
             s.jobFails = 0;
@@ -754,8 +704,6 @@ public class VillagerRoller extends AbstractFieldModule {
     }
 
     private int jobTimeout() { return Math.max(3, CONFIG.client.extra.villagerRoller.jobTimeoutSeconds) * 20; }
-
-    // ---------------------------------------------------------------- moving on
 
     private void giveUp(Station s, String why) {
         info("Leaving the villager at {} {} {} alone: {}", s.pos.x(), s.pos.y(), s.pos.z(), why);
@@ -794,14 +742,11 @@ public class VillagerRoller extends AbstractFieldModule {
         if (leave) executeCommand("disconnect", true);
     }
 
-    // ---------------------------------------------------------------- villagers
-
     private static VillagerProfession wantedProfession() {
         var job = RollerCatalog.job(CONFIG.client.extra.villagerRoller.workstation);
         return job == null ? VillagerProfession.LIBRARIAN : VillagerProfession.valueOf(job.profession());
     }
 
-    /** Grown-up villagers in view. */
     private static List<EntityLiving> villagers() {
         List<EntityLiving> out = new ArrayList<>();
         for (var e : CACHE.getEntityCache().getEntities().values()) {
@@ -849,9 +794,6 @@ public class VillagerRoller extends AbstractFieldModule {
     private static boolean isWorkstation(BlockPos p) { return World.getBlock(p).name().equals(CONFIG.client.extra.villagerRoller.workstation); }
     private static boolean isZero(@Nullable BlockPos p) { return p == null || p.x() == 0 && p.y() == 0 && p.z() == 0; }
 
-    // ---------------------------------------------------------------- offers and wants
-
-    /** Wants that are on, fit the workstation and are not found often enough yet. */
     public static Map<String, Want> activeWants() {
         var cfg = CONFIG.client.extra.villagerRoller;
         Map<String, Want> out = new LinkedHashMap<>();
@@ -867,7 +809,6 @@ public class VillagerRoller extends AbstractFieldModule {
         return n;
     }
 
-    /** Whether a first-level villager of this workstation can offer it at all. */
     public static boolean fits(String key, String workstation) {
         if (RollerCatalog.LECTERN.equals(workstation) && RollerCatalog.book(key) != null) return true;
         var job = RollerCatalog.job(workstation);
@@ -881,7 +822,6 @@ public class VillagerRoller extends AbstractFieldModule {
         return e == null ? 0 : w.level <= 0 ? e.maxLevel() : Math.min(w.level, e.maxLevel());
     }
 
-    /** The level this offer has of the wanted thing (0 for an item), or -1 if it is something else. */
     private static int offeredLevel(VillagerTrade t, String key) {
         var ench = RollerCatalog.book(key);
         if (ench != null) return bookEnchants(t).getOrDefault(ench.id(), -1);
@@ -956,9 +896,6 @@ public class VillagerRoller extends AbstractFieldModule {
             && c.getType() == org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerType.MERCHANT;
     }
 
-    // ---------------------------------------------------------------- status
-
-    /** Chance that one roll gives any of the active wants. */
     public static double odds() {
         double miss = 1;
         for (var w : activeWants().entrySet()) miss *= 1 - oddsOf(w.getKey(), w.getValue());
@@ -977,7 +914,6 @@ public class VillagerRoller extends AbstractFieldModule {
         return state.name().toLowerCase().replace('_', ' ') + ", " + rolls + " roll(s), " + foundThisRun + " found";
     }
 
-    /** Which villagers a run would roll, without touching them. */
     public List<String> previewStations() {
         List<String> out = new ArrayList<>();
         for (Station s : isEnabled() && !stations.isEmpty() ? stations : findStations()) {
@@ -988,7 +924,6 @@ public class VillagerRoller extends AbstractFieldModule {
         return out;
     }
 
-    /** Live status for the dashboard (GET /control/state, modules[].status). Called off the tick thread. */
     public Map<String, Object> statusJson() {
         var cfg = CONFIG.client.extra.villagerRoller;
         Map<String, Object> m = new LinkedHashMap<>();
@@ -1066,7 +1001,6 @@ public class VillagerRoller extends AbstractFieldModule {
             carry.put("axe", countInInv(i -> String.valueOf(itemName(i)).endsWith("_axe")) > 0);
             m.put("carry", carry);
 
-            // what can be asked for: books with their price range per level, and the items per workstation
             List<Object> books = new ArrayList<>();
             for (var e : RollerCatalog.books()) books.add(List.of(e.name(), e.maxLevel(), RollerCatalog.minPrice(e.name(), 1) > RollerCatalog.minPrice("sharpness", 1) ? 2 : 1));
             m.put("books", books);

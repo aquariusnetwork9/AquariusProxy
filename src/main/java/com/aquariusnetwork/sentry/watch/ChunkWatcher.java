@@ -43,12 +43,8 @@ import java.util.zip.GZIPOutputStream;
 
 import static com.aquarius.Globals.BLOCK_DATA;
 
-/**
- * Per-chunk work: generation era (old/new), the liquid-flow new-chunk hint, portals, signs/heads/banners/
- * spawners, and zone snapshots for "what changed while the bot was away".
- */
 public final class ChunkWatcher {
-    private static final int SNAPSHOT_MAGIC = 0x41534E31; // "ASN1"
+    private static final int SNAPSHOT_MAGIC = 0x41534E31;
 
     private static final Set<String> OVERWORLD_NEW = Set.of(
         "copper_ore", "deepslate_copper_ore", "amethyst_block", "budding_amethyst", "calcite", "smooth_basalt",
@@ -68,14 +64,11 @@ public final class ChunkWatcher {
     private final Hub hub;
     public final Catalog catalog = new Catalog();
 
-    // state id lookups, built on first use (worker thread)
     private boolean[] owNew, netherNew, flowing, portal;
     private int[] stateBlock;
 
-    // worker thread only
-    private final Map<String, Byte> chunkFlags = new HashMap<>();   // 1 = flowing liquid at load, 2 = hint reported
-    private final Map<Long, String> knownSigns = new HashMap<>();   // pos -> sign text, for edit detection
-    /** zone chunks currently loaded: "dim|cx|cz" (network + worker) */
+    private final Map<String, Byte> chunkFlags = new HashMap<>();
+    private final Map<Long, String> knownSigns = new HashMap<>();
     private final Set<String> loadedZoneChunks = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     public ChunkWatcher(Hub hub) {
@@ -115,8 +108,6 @@ public final class ChunkWatcher {
         }
     }
 
-    // ---------------------------------------------------------------- network thread
-
     public void onChunk(ClientboundLevelChunkWithLightPacket p) {
         String dim = Names.dimension();
         int minY;
@@ -154,8 +145,6 @@ public final class ChunkWatcher {
         List<Cand> cands = Tracker.near(x + 0.5, y + 0.5, z + 0.5, hub.cfg().reach + 2);
         hub.later(150, () -> blockEntity(dim, type, x, y, z, nbt, true, cands, now));
     }
-
-    // ---------------------------------------------------------------- worker thread
 
     record Snapshot(int minY, int height, char[] states) {}
 
@@ -218,7 +207,6 @@ public final class ChunkWatcher {
         if (zone && sections != null) awayDiff(dim, cx, cz, new Snapshot(minY, sections.length * 16, statesOf(sections)));
     }
 
-    /** A flowing-liquid update arrived (worker thread). */
     public void liveFlow(String dim, int cx, int cz) {
         String ck = dim + "|" + cx + "|" + cz;
         Byte f = chunkFlags.get(ck);
@@ -296,8 +284,6 @@ public final class ChunkWatcher {
         }
     }
 
-    // ---------------------------------------------------------------- zone snapshots
-
     private List<SentryConfig.Zone> zonesFor(String dim, int cx, int cz) {
         List<SentryConfig.Zone> out = new ArrayList<>(1);
         for (SentryConfig.Zone z : hub.cfg().zones) if (z.awayDiff && z.intersectsChunk(dim, cx, cz)) out.add(z);
@@ -329,7 +315,6 @@ public final class ChunkWatcher {
         }
     }
 
-    /** Save the zone chunks that are loaded now (every few minutes, and on dimension change or disconnect). Any thread. */
     public void flushSnapshots() {
         for (String key : new ArrayList<>(loadedZoneChunks)) {
             String[] k = key.split("\\|");
@@ -402,7 +387,7 @@ public final class ChunkWatcher {
             for (int i = 0; i < a.length; i++) {
                 if (a[i] == b[i]) continue;
                 int sa = a[i], sb = b[i];
-                if (sa < stateBlock.length && sb < stateBlock.length && stateBlock[sa] == stateBlock[sb]) continue; // same block, other state
+                if (sa < stateBlock.length && sb < stateBlock.length && stateBlock[sa] == stateBlock[sb]) continue;
                 int x = (cx << 4) + (i & 15), z = (cz << 4) + ((i >> 4) & 15), y = now.minY() + (i >> 8);
                 SentryConfig.Zone zone = null;
                 for (SentryConfig.Zone zn : zones) if (zn.contains(dim, x, y, z)) zone = zn;

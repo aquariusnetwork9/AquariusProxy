@@ -30,29 +30,6 @@ import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
 
-/**
- * Bridge — a generic, bidirectional link between AquariusProxy and the ProxyBridge client mod (a Meteor addon,
- * MC 1.21.4). It is the proxy half of the bridge: it pushes data the mod can display (live waypoints from
- * feature modules) and routes commands the mod sends back up.
- *
- * <h2>Display side (proxy -&gt; client)</h2>
- * Feature modules register a <i>waypoint source</i> via {@link #registerWaypointSource(String, Supplier)} keyed by
- * a group name. Each tick (throttled) the supplier is polled; when a group's contents change they are pushed to
- * every mod-present connection as a {@code wp/sync} (atomic full-group replace). PearlDrop's empty chambers are
- * wired up as the built-in {@code pearldrop.empties} source — because occupancy is recomputed live from the entity
- * cache, chambers that fill up simply drop out of the next sync and vanish on the client. No PearlDrop edits, no
- * diffing on the client.
- *
- * <h2>Control side (client -&gt; proxy)</h2>
- * The mod sends messages on {@code proxybridge:main}; {@link ServerboundBridgePayloadHandler} terminates that
- * channel and calls {@link #handleInbound}. Topic handlers are registered with
- * {@link #registerInboundHandler(String, BiConsumer)}. The built-in {@code cmd/invoke} handler runs a proxy command
- * — but only if its name is on {@code CONFIG.client.extra.bridge.invokeAllowList}.
- *
- * <p>The mod is detected either from its {@code minecraft:register} announcement (sniffed in the payload handler)
- * or from its {@code hello} handshake — either path marks the connection present and triggers a {@code hello} reply
- * plus an immediate re-publish of all groups.
- */
 public class Bridge extends Module {
 
     public static final String SIDE = "proxy";
@@ -64,11 +41,8 @@ public class Bridge extends Module {
 
     private final Map<String, BiConsumer<ServerSession, BridgeProtocol.Reader>> inboundHandlers = new ConcurrentHashMap<>();
     private final Map<String, Supplier<List<BridgeWaypoint>>> waypointSources = new ConcurrentHashMap<>();
-    /** UUIDs of connections known to have the mod. */
     private final java.util.Set<UUID> modPresent = ConcurrentHashMap.newKeySet();
-    /** UUIDs we've already announced the channel to (clientbound minecraft:register), once per connection. */
     private final java.util.Set<UUID> channelRegistered = ConcurrentHashMap.newKeySet();
-    /** Last-published contents per group, for change detection (broadcast only on change). */
     private final Map<String, List<BridgeWaypoint>> lastPublished = new ConcurrentHashMap<>();
 
     private int tickCounter = 0;
@@ -105,8 +79,6 @@ public class Bridge extends Module {
 
     @Override
     public void onEnable() {
-        // built-in feature source: PearlDrop empty chambers. Gated inside the supplier so a config toggle takes
-        // effect live (the next sync will carry an empty list, which clears the group on the client).
         registerWaypointSource(GROUP_PEARLDROP_EMPTIES, this::pearlDropEmpties);
     }
 
@@ -118,14 +90,10 @@ public class Bridge extends Module {
         tickCounter = 0;
     }
 
-    // ---- public service API --------------------------------------------------------------------
-
-    /** Register a handler for an inbound (client -&gt; proxy) topic. The reader is positioned after the topic. */
     public void registerInboundHandler(String topic, BiConsumer<ServerSession, BridgeProtocol.Reader> handler) {
         inboundHandlers.put(topic, handler);
     }
 
-    /** Register a live source of waypoints for {@code group}; polled each throttled tick and synced on change. */
     public void registerWaypointSource(String group, Supplier<List<BridgeWaypoint>> supplier) {
         waypointSources.put(group, supplier);
     }
@@ -136,7 +104,6 @@ public class Bridge extends Module {
         broadcast(BridgeProtocol.encodeWaypointClear(group));
     }
 
-    /** Push a full-group replace to all mod-present connections immediately. */
     public void publishGroup(String group, List<BridgeWaypoint> waypoints) {
         lastPublished.put(group, List.copyOf(waypoints));
         broadcast(BridgeProtocol.encodeWaypointSync(group, waypoints));
@@ -154,13 +121,10 @@ public class Bridge extends Module {
         return new ArrayList<>(waypointSources.keySet());
     }
 
-    // ---- inbound -------------------------------------------------------------------------------
-
-    /** Entry point from {@link ServerboundBridgePayloadHandler}; decodes the envelope and dispatches by topic. */
     public void handleInbound(ServerSession session, byte[] data) {
         try {
             BridgeProtocol.Reader r = new BridgeProtocol.Reader(data);
-            r.readVarInt(); // protocol version (reserved for future negotiation)
+            r.readVarInt();
             String topic = r.readString();
             var handler = inboundHandlers.get(topic);
             if (handler != null) handler.accept(session, r);
@@ -179,13 +143,6 @@ public class Bridge extends Module {
         }
     }
 
-    /**
-     * Announce {@code proxybridge:main} to the client via a clientbound {@code minecraft:register}. Without this the
-     * mod's {@code ClientPlayNetworking.canSend(...)} stays false — so it reports "channel not ready" and its send
-     * path (swap / pull / cmd) silently no-ops. The mod only ever announces the channel <i>to</i> us; the proxy has
-     * to announce it back. Sent once on mod detection, when the connection is already in PLAY. Vanilla clients
-     * ignore an unknown channel here, so it's harmless to non-modded connections.
-     */
     private void sendChannelRegister(ServerSession session) {
         session.sendAsync(new ClientboundCustomPayloadPacket(
             Key.key("minecraft", "register"),
@@ -199,7 +156,7 @@ public class Bridge extends Module {
         List<String> features = new ArrayList<>(featureCount);
         for (int i = 0; i < featureCount; i++) features.add(r.readString());
         info("Bridge hello from {} (side={}, version={}, features={})", session.getName(), side, version, features);
-        markModPresent(session); // covers clients that don't announce via minecraft:register
+        markModPresent(session);
     }
 
     private void onCmdInvoke(ServerSession session, BridgeProtocol.Reader r) {
@@ -215,12 +172,6 @@ public class Bridge extends Module {
         executeCommand(full, true);
     }
 
-    /**
-     * Instant pearl pull over the bridge. Self-scoped and RBAC-gated inside {@link AutoLoadModule#requestPull}: the
-     * requester is the connected session, so it resolves THEIR own pearl (gated by {@code pearl.pull} when RBAC is on,
-     * else the PearlPlus whitelist). No token needed — the session is already authenticated. Feedback goes back as a
-     * toast. This is the connected-through-the-proxy counterpart to the HTTP-API {@code pearlpull} command.
-     */
     private void onPearlPull(ServerSession session, BridgeProtocol.Reader r) {
         String pearlId = r.hasRemaining() ? r.readString() : "";
         AutoLoadModule autoLoad = MODULE.get(AutoLoadModule.class);
@@ -242,11 +193,7 @@ public class Bridge extends Module {
         return false;
     }
 
-    // ---- publishing ----------------------------------------------------------------------------
-
     private void onTick(ClientBotTick event) {
-        // Proactively announce our channel to every active connection (once each) so the mod's canSend flips true
-        // even if we never catch its minecraft:register. Vanilla clients ignore an unknown register channel.
         for (ServerSession con : Proxy.getInstance().getActiveConnections().getArray()) {
             if (channelRegistered.add(con.getUUID())) sendChannelRegister(con);
         }
@@ -264,7 +211,7 @@ public class Bridge extends Module {
                 continue;
             }
             if (current == null) current = List.of();
-            if (current.equals(lastPublished.get(group))) continue; // unchanged
+            if (current.equals(lastPublished.get(group))) continue;
             lastPublished.put(group, List.copyOf(current));
             broadcast(BridgeProtocol.encodeWaypointSync(group, current));
         }
@@ -311,8 +258,6 @@ public class Bridge extends Module {
     private void send(ServerSession session, byte[] payload) {
         session.sendAsync(new ClientboundCustomPayloadPacket(BRIDGE_CHANNEL, payload));
     }
-
-    // ---- built-in PearlDrop source -------------------------------------------------------------
 
     private List<BridgeWaypoint> pearlDropEmpties() {
         if (!CONFIG.client.extra.bridge.autoPublishPearlDrop) return List.of();

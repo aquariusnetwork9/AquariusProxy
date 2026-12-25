@@ -20,15 +20,6 @@ import static com.aquarius.Globals.EXECUTOR;
 import static com.aquarius.Globals.OBJECT_MAPPER;
 import static com.aquarius.Globals.STASH_LOG;
 
-/**
- * The non-in-world glue of the order pipeline (stashBot CONTEXT.md section 7.4) — runs natively in the proxy
- * instead of a separate discord.js bot. Owns: order intake + soft-hold ({@link #placeOrder}), the reaper that
- * releases expired unpaid holds, the inbound {@code orders:paid} adapter (the external shop / TicketTool bot
- * publishes; we mark paid + enqueue), and posting the final manifest embed to Discord. Order/stock/catalog
- * commands ({@link com.aquarius.command.impl.OrderCommand}) call into this.
- *
- * <p>Lifecycle is driven by {@code DatabaseManager.startStashDatabase()} so it shares the live DB + queue.
- */
 public final class OrderService {
     private static final OrderService INSTANCE = new OrderService();
     public static OrderService get() { return INSTANCE; }
@@ -57,19 +48,11 @@ public final class OrderService {
 
     public boolean isReady() { return db != null && queue != null; }
 
-    // ---------------------------------------------------------------- intake
-
-    /** Result of {@link #placeOrder}: ok + order id + a human summary + whether any kit was short. */
     public record PlaceResult(boolean ok, int orderId, String message, boolean partial) {}
 
-    /**
-     * Create an order, soft-hold stock per kit, and set the unpaid TTL. Does NOT enqueue — the order waits
-     * for an {@code orders:paid} signal. {@code kits} maps kit name -> quantity (insertion order preserved).
-     */
     public synchronized PlaceResult placeOrder(final String discordUserId, final @Nullable String channelId,
                                                final Map<String, Integer> kits) {
         if (db == null) return new PlaceResult(false, -1, "Stash database is not enabled.", false);
-        // validate kit names first
         for (String name : kits.keySet()) {
             if (db.findKitByName(name) == null) {
                 return new PlaceResult(false, -1, "Unknown kit: " + name + ". Try .catalog for valid kits.", false);
@@ -95,7 +78,6 @@ public final class OrderService {
         return new PlaceResult(true, orderId, sb.toString(), partial);
     }
 
-    /** Mark paid + enqueue (used by the command's manual paid trigger). */
     public synchronized boolean markPaidAndEnqueue(final int orderId, final @Nullable String paymentRef) {
         if (db == null || queue == null) return false;
         OrderSummary s = db.orderSummary(orderId);
@@ -104,9 +86,6 @@ public final class OrderService {
         return true;
     }
 
-    // ---------------------------------------------------------------- redis adapters
-
-    /** Inbound paid signal: mark the order paid, clear its TTL, and push the fill job. */
     private void onPaid(final int orderId, final @Nullable String paymentRef) {
         StashDatabase d = db;
         StashQueue q = queue;
@@ -123,7 +102,6 @@ public final class OrderService {
         STASH_LOG.info("Order {} paid (ref {}) -> enqueued for fill.", orderId, paymentRef);
     }
 
-    /** OrderFiller status updates: relay terminal states, and post the manifest on the {@code manifest} signal. */
     private void onStatus(final String json) {
         if (db == null) return;
         try {
@@ -148,9 +126,6 @@ public final class OrderService {
         if (n > 0) STASH_LOG.info("Reaper released holds for {} expired order(s).", n);
     }
 
-    // ---------------------------------------------------------------- manifest
-
-    /** Build + post the order manifest embed (coords never included — only the outgoing chest label). */
     public void postManifest(final int orderId) {
         StashDatabase d = db;
         if (d == null) return;

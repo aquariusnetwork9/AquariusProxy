@@ -24,12 +24,6 @@ import static com.mojang.brigadier.arguments.StringArgumentType.word;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.DATABASE;
 
-/**
- * Native (no Node bot) order intake + admin surface. Works in-game, in the terminal, and in the proxy's
- * Discord relay channel (same Brigadier command framework as every other command). Customer-facing:
- * {@code .order catalog/stock}, {@code .order <kit:qty ...>}. Admin/test: {@code .order status/cancel/paid},
- * {@code .order outgoing} to register a pickup chest. Delivery stays gated on the {@code orders:paid} signal.
- */
 public class OrderCommand extends Command {
     @Override
     public CommandUsage commandUsage() {

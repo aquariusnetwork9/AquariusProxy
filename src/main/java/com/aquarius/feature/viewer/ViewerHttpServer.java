@@ -13,7 +13,6 @@ import io.netty.handler.codec.http.HttpServerCodec;
 
 import static com.aquarius.Globals.SERVER_LOG;
 
-/** Minimal netty HTTP server hosting the read-only viewer feed. Loopback-bound by default (see {@link ViewerConfig}). */
 public final class ViewerHttpServer {
     private EventLoopGroup bossGroup;
     private EventLoopGroup workerGroup;
@@ -31,7 +30,7 @@ public final class ViewerHttpServer {
                     @Override
                     protected void initChannel(final SocketChannel ch) {
                         ch.pipeline().addLast(new HttpServerCodec());
-                        ch.pipeline().addLast(new HttpObjectAggregator(1 << 16)); // 64 KiB max request
+                        ch.pipeline().addLast(new HttpObjectAggregator(1 << 16));
                         ch.pipeline().addLast(new ViewerHttpHandler());
                     }
                 });

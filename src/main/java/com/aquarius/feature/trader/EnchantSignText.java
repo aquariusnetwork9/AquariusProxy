@@ -11,19 +11,10 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/**
- * Reads an enchantment and level out of what a player wrote on a sign: "Mending", "Feather / Falling 4",
- * "Blast Prot 4", "FIre Aspect", "Sharpness V", "eff5".
- *
- * <p>A sign without a level means the enchantment's highest level. A sign word may be a shortened enchantment word
- * (3+ letters). A sign holding just one shortened or incomplete word ("Loot", "Feather") only counts with a level next
- * to it, so a chest labelled "Loot" is not taken for Looting.
- */
 @NullMarked
 public final class EnchantSignText {
     private EnchantSignText() {}
 
-    /** @param levelWritten the sign itself names the level (else {@code level} is the enchantment's maximum) */
     public record Match(EnchantmentData enchantment, int level, boolean levelWritten) {
         public boolean isMaxLevel() { return level == enchantment.maxLevel(); }
     }
@@ -32,7 +23,6 @@ public final class EnchantSignText {
     private static final Pattern WORD = Pattern.compile("[a-z]+|\\d+");
     private static final Pattern ROMAN = Pattern.compile("i{1,3}|iv|v");
     private static final Pattern DIGITS = Pattern.compile("[1-9]|10");
-    /** Words that say nothing about which enchantment it is. */
     private static final Set<String> NOISE = Set.of("book", "books", "enchanted", "enchant", "level", "lvl", "lv", "max", "of", "the");
 
     public static @Nullable Match parse(List<String> lines) {
@@ -67,7 +57,6 @@ public final class EnchantSignText {
         return new Match(found, level < 0 ? found.maxLevel() : Math.min(level, found.maxLevel()), level > 0);
     }
 
-    /** Every sign word stands for a different word of the name. */
     private static boolean matches(List<String> words, List<String> name) {
         if (words.size() > name.size()) return false;
         List<String> left = new ArrayList<>(name);

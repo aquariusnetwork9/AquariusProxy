@@ -23,14 +23,6 @@ import static com.aquarius.Globals.BARITONE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.DATABASE;
 
-/**
- * StashScanner — read-only stash census. Walks a region (or a DB-listed set) of storage containers, opens
- * each, reads every shulker box's contents from its CONTAINER component (never placing a shulker to read
- * it), classifies it as a kit and writes a snapshot to Postgres. The whole walk runs with allowBreak=false
- * / allowPlace=false; a chest it can't reach (or open) is marked unreachable, logged and skipped — never
- * dug or pillared to. Distilled from {@link KitMaker}'s discovery/classify loop, but it records instead of
- * filling and harvests nothing. See {@code .ss}.
- */
 public class StashScanner extends AbstractFieldModule {
 
     private enum State { IDLE, PLAN, SCAN, FINALIZE }
@@ -77,7 +69,7 @@ public class StashScanner extends AbstractFieldModule {
     }
 
     private void onStarting(ClientBotTick.Starting event) {
-        if (state != State.IDLE && !complete) onEnable();   // (re)connected mid-walk: restart cleanly
+        if (state != State.IDLE && !complete) onEnable();
     }
 
     private void go(State s) { state = s; step = 0; timer = 0; attempts = 0; reachTicks = 0; }
@@ -102,8 +94,6 @@ public class StashScanner extends AbstractFieldModule {
         CONFIG.client.extra.stashScanner.enabled = false;
         syncEnabledFromConfig();
     }
-
-    // ---------------------------------------------------------------- tick
 
     private void onTick(ClientBotTick event) {
         var cfg = CONFIG.client.extra.stashScanner;
@@ -137,7 +127,6 @@ public class StashScanner extends AbstractFieldModule {
         } else {
             BlockPos origin = (cfg.originX == 0 && cfg.originY == 0 && cfg.originZ == 0)
                 ? playerFeet() : new BlockPos(cfg.originX, cfg.originY, cfg.originZ);
-            // re-centre the bot's scan at the origin's feet for findBlocks, which scans around playerFeet()
             List<BlockPos> raw = findBlocksAround(origin, cfg.radius, origin.y() - cfg.bandDown, origin.y() + cfg.bandUp);
             for (BlockPos b : raw) if (!isDoubleHalfAlreadyQueued(b)) queue.add(b);
             if (queue.isEmpty()) { abort("region mode: no containers within " + cfg.radius + " blocks of the origin"); return; }
@@ -152,7 +141,7 @@ public class StashScanner extends AbstractFieldModule {
         if (queue.isEmpty()) { go(State.FINALIZE); return; }
         BlockPos cand = queue.get(0);
         switch (step) {
-            case 0 -> {   // reach
+            case 0 -> {
                 if (arrivedAt(new GoalNear(cand, REACH_RANGE_SQ))) {
                     if (BARITONE.isActive()) BARITONE.stop();
                     open(cand); timer = cfg.settleTicks; step = 2; attempts = 0; reachTicks = 0; return;
@@ -161,7 +150,7 @@ public class StashScanner extends AbstractFieldModule {
                 if (++reachTicks > cfg.reachTimeoutTicks) { markUnreachable(cand); return; }
                 timer = cfg.actionDelayTicks;
             }
-            default -> {  // opened? read, then advance
+            default -> {
                 if (openContainerId() == 0) {
                     if (++attempts >= 6) { markUnreachable(cand); return; }
                     open(cand); timer = cfg.settleTicks; return;
@@ -187,7 +176,6 @@ public class StashScanner extends AbstractFieldModule {
         queue.remove(0); step = 0; reachTicks = 0; attempts = 0;
     }
 
-    /** Read + classify every shulker in the open chest window and persist the rows. */
     private void recordChest(BlockPos pos, Container c) {
         var cfg = CONFIG.client.extra.stashScanner;
         StashDatabase db = db();
@@ -218,7 +206,6 @@ public class StashScanner extends AbstractFieldModule {
         return out;
     }
 
-    /** The dye colour prefix of a shulker box item name (e.g. red_shulker_box -> "red"); null if uncoloured. */
     private @Nullable String colorOf(@Nullable ItemStack s) {
         String n = itemName(s);
         if (n == null || !n.endsWith("shulker_box")) return null;
@@ -227,7 +214,6 @@ public class StashScanner extends AbstractFieldModule {
         return pre.isEmpty() ? null : pre;
     }
 
-    /** Variant of {@link #findBlocks} centred on an explicit origin instead of the bot's feet. */
     private List<BlockPos> findBlocksAround(BlockPos origin, int radius, int yLo, int yHi) {
         List<BlockPos> out = new ArrayList<>();
         for (int dx = -radius; dx <= radius; dx++) {
@@ -244,7 +230,6 @@ public class StashScanner extends AbstractFieldModule {
         return out;
     }
 
-    /** True if a horizontally-adjacent same-name container is already queued (dedupe double-chest halves). */
     private boolean isDoubleHalfAlreadyQueued(BlockPos b) {
         String name = World.getBlock(b.x(), b.y(), b.z()).name();
         for (BlockPos q : queue) {
@@ -255,8 +240,6 @@ public class StashScanner extends AbstractFieldModule {
         }
         return false;
     }
-
-    // ---------------------------------------------------------------- status
 
     public String statusLine() {
         if (complete) return "complete (" + scanned + " chests, " + shulkersFound + " shulkers)";

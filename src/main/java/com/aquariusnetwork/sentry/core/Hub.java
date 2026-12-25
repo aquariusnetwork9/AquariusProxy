@@ -13,10 +13,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Shared state for one run of the module: the worker thread, the event log, alerts and the evidence
- * tracker. Packet handlers capture what they need on the network thread and hand work to {@link #run}.
- */
 public final class Hub {
     public static final Path DATA_DIR = Path.of("plugins", "AquariusSentry");
 
@@ -40,7 +36,6 @@ public final class Hub {
         return SentryPlugin.CONFIG;
     }
 
-    /** Run on the worker thread; exceptions are logged, never thrown into the proxy. */
     public void run(Runnable r) {
         try {
             worker.execute(() -> {
@@ -51,7 +46,6 @@ public final class Hub {
                 }
             });
         } catch (Exception ignored) {
-            // worker shut down
         }
     }
 
@@ -83,7 +77,6 @@ public final class Hub {
         if (errors <= 20 || errors % 1000 == 0) Log.error("AquariusSentry internal error (#" + errors + ")", t);
     }
 
-    /** True at most once per {@code ms} for this key. */
     public boolean rateLimit(String key, long ms) {
         long now = System.currentTimeMillis();
         Long last = rateLimits.get(key);
@@ -98,7 +91,6 @@ public final class Hub {
         return null;
     }
 
-    /** Log an event and, if it passes the alert filters, queue an alert. Worker thread only. */
     public void emit(SentryEvent e) {
         SentryConfig cfg = cfg();
         if (!cfg.logs(e.category)) return;

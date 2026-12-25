@@ -18,24 +18,14 @@ import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.INPUTS;
 import static com.aquarius.Globals.INVENTORY;
 
-/**
- * Short elytra hops for the Litematica builder: instead of pillaring up (or across) with scaffold to a far / high
- * standing spot, put the elytra on, rocket up to just above the spot, come down onto it slowly, and put the
- * chestplate back.
- *
- * <p>The way down is a controlled glide: level-ish pitch keeps the sink rate under 0.5 blocks/tick (no fall damage
- * on landing), and the look direction is used as a small horizontal thrust (turning against the drift brakes it;
- * with nothing to correct it flips 180 degrees each tick, which cancels out). Over a floating build with nothing to
- * land on it airplaces one scaffold block under the spot just before touching down.
- */
 final class BuildFlight {
     enum State { EQUIP, LAUNCH, CLIMB, DESCEND, UNEQUIP, DONE, FAILED }
 
     private static final int CHEST_SLOT = 6;
-    private double cruiseAbove = 4.0;    // aim this far above the spot on the way (higher for long hops: terrain)
+    private double cruiseAbove = 4.0;
     private int maxRockets = 8;
-    private double cruiseY;             // height to cruise at: above the spot and above everything on the way
-    private double clearY;              // below this, over the start, climb mostly straight up (walls on the way)
+    private double cruiseY;
+    private double clearY;
     private double lastX, lastZ;
 
     private final Object owner;
@@ -46,11 +36,11 @@ final class BuildFlight {
     java.util.function.Consumer<String> trace = m -> { };
 
     State state = State.DONE;
-    int tx, ty, tz;                   // the standing spot (feet block)
-    private boolean placeFloor;       // nothing under the spot: airplace a scaffold block there before landing
+    int tx, ty, tz;
+    private boolean placeFloor;
     private String scaffold = "netherrack";
     private boolean swapBack;
-    private int chestFrom = -1;       // where the chestplate went when the elytra went on (-1: we didn't swap)
+    private int chestFrom = -1;
     private int stTicks, totalTicks, sinceFire = 1000, rockets, airTicks, floorTries;
     private boolean flip;
     String result = "";
@@ -66,7 +56,6 @@ final class BuildFlight {
 
     boolean active() { return state != State.DONE && state != State.FAILED; }
 
-    /** An elytra (worn or carried) and at least one rocket. */
     static boolean canFly() {
         var inv = CACHE.getPlayerCache().getPlayerInventory();
         boolean ely = isElytra(inv.get(CHEST_SLOT)), fw = false;
@@ -86,7 +75,7 @@ final class BuildFlight {
         chestFrom = -1;
         double h = Math.hypot(x + 0.5 - CACHE.getPlayerCache().getX(), z + 0.5 - CACHE.getPlayerCache().getZ());
         cruiseAbove = h > 40 ? 12 : 4;
-        maxRockets = 8 + (int) (h / 35);           // about one rocket per 40-50 blocks across
+        maxRockets = 8 + (int) (h / 35);
         double y0 = CACHE.getPlayerCache().getY();
         int top = obstacleTop(CACHE.getPlayerCache().getX(), CACHE.getPlayerCache().getZ(), (int) Math.floor(Math.min(y0, y)) + 1,
             (int) Math.ceil(Math.max(y0, y)) + 80);
@@ -114,7 +103,7 @@ final class BuildFlight {
         double x = pc.getX(), y = pc.getY(), z = pc.getZ();
         boolean ground = BOT.isOnGround();
         airTicks = ground ? 0 : airTicks + 1;
-        boolean jumped = Math.hypot(x - lastX, z - lastZ) > 8;      // a respawn or a server teleport: this hop is over
+        boolean jumped = Math.hypot(x - lastX, z - lastZ) > 8;
         lastX = x;
         lastZ = z;
         if (jumped) { fail("teleported (died, or set back by the server)"); return; }
@@ -125,7 +114,7 @@ final class BuildFlight {
         }
         if (totalTicks > 1200 + maxRockets * 40 && state != State.UNEQUIP) {
             if (ground || !BOT.isFallFlying()) { fail("took too long"); return; }
-            state = State.DESCEND;                     // in the air: keep coming down slowly wherever we are
+            state = State.DESCEND;
         }
         switch (state) {
             case EQUIP -> {
@@ -151,19 +140,17 @@ final class BuildFlight {
                     go(State.CLIMB);
                     return;
                 }
-                // jump off the ground, let go, then press jump again in the air: the vanilla way to open the elytra
-                // (the client sends the jump input with it; deploying by packet alone trips Grim's ElytraInput)
                 boolean press = ground ? stTicks % 2 == 0 : airTicks >= 3 && airTicks % 2 == 1;
                 input(press, false, yawTo(x, z), 0);
             }
             case CLIMB -> {
-                if (ground && stTicks > 10) { go(State.LAUNCH); return; }   // came down again: relaunch
+                if (ground && stTicks > 10) { go(State.LAUNCH); return; }
                 boolean redeploy = !BOT.isFallFlying() && !ground && stTicks > 2 && stTicks % 2 == 1;
                 double ax = tx + 0.5 - x, az = tz + 0.5 - z, ay = cruiseY - y;
                 double h = Math.hypot(ax, az);
                 var v = BOT.getVelocity();
                 float yaw = yawTo(x, z), pitch;
-                if (h < 2.5 || y < clearY) pitch = -75f;                // over the spot, or walls on the way: mostly lift (straight up, -90, makes the glide maths flip sideways)
+                if (h < 2.5 || y < clearY) pitch = -75f;
                 else pitch = (float) Math.max(-75, Math.min(30, -Math.toDegrees(Math.atan2(ay, h))));
                 boolean need = (ay > 1.5 || h > 3) && sinceFire > 22 && Math.hypot(Math.hypot(v.getX(), v.getZ()), v.getY()) < 0.9;
                 if (need && rockets < maxRockets && ensureHeld.test(ItemRegistry.FIREWORK_ROCKET.id())) {
@@ -171,7 +158,7 @@ final class BuildFlight {
                     return;
                 }
                 input(redeploy, false, yaw, pitch);
-                if (h < 2.5 && y > ty + 1 && v.getY() < 0.2 && sinceFire > 5) go(State.DESCEND);   // top of the climb: come down
+                if (h < 2.5 && y > ty + 1 && v.getY() < 0.2 && sinceFire > 5) go(State.DESCEND);
                 else if (rockets >= maxRockets && sinceFire > 30) go(State.DESCEND);
             }
             case DESCEND -> descend(x, y, z, ground);
@@ -208,7 +195,6 @@ final class BuildFlight {
         double above = y - ty;
         float pitch = above > 3 && v.getY() > -0.42 ? 45f : 0f;
 
-        // nothing to land on: airplace one scaffold block under the spot just before reaching it
         if (placeFloor && above < 3.2 && above > 0.05 && open(tx, ty - 1, tz) && floorTries < 12) {
             ItemData sc = ItemRegistry.REGISTRY.get(scaffold);
             if (sc != null && ensureHeld.test(sc.id()) && stTicks % 3 == 0) {
@@ -263,10 +249,6 @@ final class BuildFlight {
         log.accept("Elytra hop to " + tx + " " + ty + " " + tz + " stopped: " + why + ".");
     }
 
-    /**
-     * The highest solid block on the way (a 3-wide strip along the straight line to the spot, from {@code fromY} up to
-     * {@code toY}), or {@link Integer#MIN_VALUE} if the way is clear. Gliding through a wall is a crash at speed.
-     */
     private int obstacleTop(double x0, double z0, int fromY, int toY) {
         double dx = tx + 0.5 - x0, dz = tz + 0.5 - z0, len = Math.hypot(dx, dz);
         int steps = Math.max(1, (int) Math.ceil(len));

@@ -16,11 +16,6 @@ import static com.aquarius.Globals.MODULE;
 import static com.aquarius.command.brigadier.ToggleArgumentType.getToggle;
 import static com.aquarius.command.brigadier.ToggleArgumentType.toggle;
 
-/**
- * Configures {@link AutoBow} — ranged combat that draws/fires a bow or charges/fires a crossbow at hostiles in a
- * distance band, cooperating with KillAura (melee up close, bow in the gap). Used standalone or enabled by
- * {@code WhisperControl}'s {@code protect}.
- */
 public class AutoBowCommand extends Command {
 
     @Override

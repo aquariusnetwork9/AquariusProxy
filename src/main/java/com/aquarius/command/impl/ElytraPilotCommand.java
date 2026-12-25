@@ -170,9 +170,6 @@ public class ElytraPilotCommand extends Command {
                     .title("ElytraPilot " + toggleStrCaps(CONFIG.client.extra.elytraPilot.enabled));
             }))
             .then(literal("restart").executes(c -> {
-                // Clean re-arm in ONE command (== off then on): re-enables if needed, resets state, and re-enters the
-                // TAKEOFF/BOUNCE phase even if already enabled. Use after changing config while armed — `fly on` alone
-                // is a no-op when already enabled, so it would NOT pick up the change.
                 MODULE.get(ElytraPilot.class).beginFlight();
                 c.getSource().getEmbed()
                     .title("ElytraPilot restarted")
@@ -196,8 +193,6 @@ public class ElytraPilotCommand extends Command {
                 CONFIG.client.extra.elytraPilot.heading = (float) getDouble(c, "degrees");
                 HighwayDir snap = CONFIG.client.extra.elytraPilot.ebounce ? spawnHighwayUnder(CONFIG.client.extra.elytraPilot.heading) : null;
                 if (snap != null) {
-                    // e-bounce along a heading that IS a spawn highway the bot stands on: follow its centerline (lane
-                    // keeping + lookahead) instead of a bare heading, which drifts into the side walls
                     var cfg = CONFIG.client.extra.elytraPilot;
                     cfg.highway = true;
                     cfg.highwayDir = snap;
@@ -301,8 +296,6 @@ public class ElytraPilotCommand extends Command {
                 .executes(c -> {
                     var cfg = CONFIG.client.extra.elytraPilot;
                     String s = !cfg.swapElytra
-                        // The whole wear manager is gated on swapElytra, so `fly swap off` silently disables the
-                        // proactive landing too. Say so rather than reporting a threshold that can never fire.
                         ? "DISABLED — `fly swap` is OFF, which turns off elytra wear management entirely, including this"
                           + " failsafe. It would otherwise emergency-land at " + cfg.lastElytraEmergencyDurability + " durability."
                         : cfg.lastElytraEmergencyDurability <= 0
@@ -653,11 +646,6 @@ public class ElytraPilotCommand extends Command {
                     cfg.highway = true;
                     cfg.ebounce = true;
                     cfg.hasTarget = false;
-                    // A surveyed yLevel (paved rings mostly) is exact; a dug tunnel usually has none, so sample the
-                    // ACTUAL floor where the bot is standing right now instead of trusting the network's generic
-                    // default (which can be off by a block or two — enough to break the ground bounce's onGround
-                    // detection). Dug highways are still flat and clear, just not obsidian, so ground e-bounce is
-                    // still the right mode for them; they only need the correct Y, not a different flight mode.
                     Integer surveyedY = road.yLevel();
                     cfg.roadY = surveyedY != null ? surveyedY
                         : ElytraPilot.sampleGroundY(pc.getX(), pc.getY(), pc.getZ(), HighwayNetwork.get().defaultYLevel());
@@ -684,10 +672,7 @@ public class ElytraPilotCommand extends Command {
                     cfg.highwayDir = dir;
                     cfg.ebounce = true;
                     cfg.hasTarget = false;
-                    cfg.roadAnchorX = 0; cfg.roadAnchorZ = 0; cfg.roadDirX = 0; cfg.roadDirZ = 0;  // clean spawn highway (pure compass direction)
-                    // The cardinal/diagonal axis is only PAVED out to 3.75M — beyond that even a straight-direction
-                    // highway is dug, same as the diamond/ring roads. Look up the real road at the current position
-                    // (same axis, so direction/anchor above still correctly describe it) instead of assuming.
+                    cfg.roadAnchorX = 0; cfg.roadAnchorZ = 0; cfg.roadDirX = 0; cfg.roadDirZ = 0;
                     var pc = CACHE.getPlayerCache();
                     var snap = HighwayNetwork.get().nearestUsable(pc.getX(), pc.getZ());
                     if (snap != null && "axis".equals(snap.road().category())) {
@@ -1049,11 +1034,11 @@ public class ElytraPilotCommand extends Command {
         cfg.tripTargetY = y;
         cfg.tripTargetZ = z;
         cfg.tripTargetIsNether = false;
-        cfg.tripActiveRoute = "";          // a plain coord trip, not a saved route
+        cfg.tripActiveRoute = "";
         cfg.tripActive = true;
         MODULE.get(ElytraTrip.class).syncEnabledFromConfig();
         double px = CACHE.getPlayerCache().getX(), pz = CACHE.getPlayerCache().getZ();
-        double dist = Math.hypot(x - px, z - pz);   // bot→target, not spawn→target
+        double dist = Math.hypot(x - px, z - pz);
         ctx.getEmbed()
             .title("ElytraPilot trip started")
             .description("Destination " + x + ", " + y + ", " + z + " — " + (long) dist + "b from the bot"
@@ -1069,7 +1054,7 @@ public class ElytraPilotCommand extends Command {
         cfg.tripTargetY = 64;
         cfg.tripTargetZ = z;
         cfg.tripTargetIsNether = true;
-        cfg.tripActiveRoute = "";          // a plain coord trip, not a saved route
+        cfg.tripActiveRoute = "";
         cfg.tripActive = true;
         MODULE.get(ElytraTrip.class).syncEnabledFromConfig();
         ctx.getEmbed()
@@ -1078,8 +1063,6 @@ public class ElytraPilotCommand extends Command {
                 + " — entering a portal if needed, then flying to the exact coords and landing there.");
         return OK;
     }
-
-    // --- saved multi-leg routes ---
 
     private int newRoute(CommandContext ctx, String name, boolean endInNether, int x, int y, int z) {
         CONFIG.client.extra.elytraPilot.tripRoutes.put(name, new Route(name, endInNether, x, y, z, new ArrayList<>()));
@@ -1222,14 +1205,12 @@ public class ElytraPilotCommand extends Command {
         return getString(c, "mode").equalsIgnoreCase("ride");
     }
 
-    /** The spawn highway (axis or diagonal through 0,0) the bot stands within 4 blocks of, if {@code yaw} runs along
-     *  it (within 5 degrees); else null. */
     private static HighwayDir spawnHighwayUnder(float yaw) {
         float w = ((yaw % 360f) + 360f) % 360f;
         int oct = Math.round(w / 45f) % 8;
         if (Math.abs(w - oct * 45f) > 5f && Math.abs(w - oct * 45f - 360f) > 5f) return null;
         double x = CACHE.getPlayerCache().getX(), z = CACHE.getPlayerCache().getZ();
-        HighwayDir dir = switch (oct) {        // MC yaw: 0 south, 90 west, 180 north, 270 east
+        HighwayDir dir = switch (oct) {
             case 0 -> HighwayDir.S; case 1 -> HighwayDir.SW; case 2 -> HighwayDir.W; case 3 -> HighwayDir.NW;
             case 4 -> HighwayDir.N; case 5 -> HighwayDir.NE; case 6 -> HighwayDir.E; default -> HighwayDir.SE;
         };

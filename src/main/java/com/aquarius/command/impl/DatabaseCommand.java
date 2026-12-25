@@ -240,7 +240,6 @@ public class DatabaseCommand extends Command {
                         || db.lock.redisAddress.equals("redis://localhost:7181"))
                         db.lock.redisAddress = "redis://localhost:6379";
                     db.stashEnabled = true;
-                    // stash-only quickstart: silence the stats databases (their tables aren't provisioned here)
                     db.queueWaitEnabled = false; db.queueLengthEnabled = false; db.chatsEnabled = false;
                     db.connectionsEnabled = false; db.deathsEnabled = false; db.restartsEnabled = false;
                     db.playerCountEnabled = false; db.tablistEnabled = false; db.playtimeEnabled = false; db.timeEnabled = false;

@@ -39,16 +39,13 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import static com.aquarius.Globals.CACHE;
 
-/** Located sounds, tab list changes, map art and death messages. */
 public final class WorldWatcher {
     private final Hub hub;
     private EntityWatcher entities;
 
-    /** map id -> 128x128 colour indices, merged from partial updates (worker thread) */
     private final Map<Integer, byte[]> maps = new HashMap<>();
     private final Set<Integer> dirtyMaps = new HashSet<>();
     private final Set<Integer> announcedMaps = new HashSet<>();
-    /** map id -> where we saw it in a frame "dim x y z" */
     private final Map<Integer, String> mapFrames = new ConcurrentHashMap<>();
 
     public WorldWatcher(Hub hub) {
@@ -63,8 +60,6 @@ public final class WorldWatcher {
         for (String s : hub.cfg().sounds) if (name.equals(s) || name.endsWith(s)) return true;
         return false;
     }
-
-    // ---------------------------------------------------------------- network thread
 
     public void onSound(ClientboundSoundPacket p) {
         String sound = p.getSound() == null ? null : p.getSound().getName();
@@ -144,12 +139,9 @@ public final class WorldWatcher {
         });
     }
 
-    /** Network thread: remember where a map is framed so the map event can say where it is. */
     public void mapInFrame(int mapId, double x, double y, double z, String dim) {
         if (mapId >= 0) mapFrames.put(mapId, dim + " " + Math.floor(x) + " " + Math.floor(y) + " " + Math.floor(z));
     }
-
-    // ---------------------------------------------------------------- events / worker
 
     public void onDeathMessage(DeathMessageChatEvent ev) {
         String mode = hub.cfg().deathMessages == null ? "nearby" : hub.cfg().deathMessages.toLowerCase(Locale.ROOT);
@@ -172,7 +164,6 @@ public final class WorldWatcher {
         });
     }
 
-    /** Worker thread, every 10 s: write changed maps as PNG. */
     public void saveMaps() {
         if (!hub.cfg().saveMaps || dirtyMaps.isEmpty()) return;
         Path dir = Hub.DATA_DIR.resolve("maps");

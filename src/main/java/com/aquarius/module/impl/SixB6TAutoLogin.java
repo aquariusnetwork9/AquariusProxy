@@ -24,19 +24,8 @@ import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.*;
 import static com.aquarius.util.config.Config.Authentication.AccountType.OFFLINE;
 
-/**
- * Carries a cracked (offline) 6b6t account through the auth lobby -> main lobby -> real world
- * login relay unattended, and gives up on a PicoLimbo backup-server stall after a patience
- * window instead of spinning forever.
- *
- * {@link SixB6TJoin} does the phase classification; this module owns the side effects: sending
- * "/login <password>" once the auth lobby prompts for it, walking through the portal once the
- * lobby teleports us to it (reusing the {@code INPUTS} tick-based movement AntiAFK already uses,
- * since Baritone/pathfinding needs more than the few chunks a fresh lobby join has loaded), and
- * disconnecting (so AutoReconnect can retry later) if PicoLimbo doesn't clear in time.
- */
 public class SixB6TAutoLogin extends Module {
-    private static final long LOGIN_COMMAND_DELAY_MS = 2000; // 6b6t's TPS swings hard; give the prompt time to land
+    private static final long LOGIN_COMMAND_DELAY_MS = 2000;
 
     private volatile boolean loginSent = false;
     private volatile boolean awaitingPortalTeleport = false;
@@ -140,7 +129,7 @@ public class SixB6TAutoLogin extends Module {
     }
 
     private void handleLimboTimeout() {
-        if (SixB6TJoin.getPhase() != SixB6TPhase.PICO_LIMBO) return; // cleared already
+        if (SixB6TJoin.getPhase() != SixB6TPhase.PICO_LIMBO) return;
         info("Stuck in 6b6t's backup lobby (PicoLimbo) past the patience window, reconnecting");
         Proxy.getInstance().disconnect("6b6t limbo timeout");
     }

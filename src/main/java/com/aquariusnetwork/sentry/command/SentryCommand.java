@@ -330,7 +330,6 @@ public class SentryCommand extends Command {
         ctx.getEmbed().title(title).description(sb.length() == 0 ? "Nothing yet." : sb.toString());
     }
 
-    /** Shown under every sentry command: kept short. */
     @Override
     public void defaultEmbed(Embed embed) {
         embed.primaryColor()

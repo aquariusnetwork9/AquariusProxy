@@ -20,15 +20,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import static com.aquarius.Globals.CACHE;
 
-/**
- * Explosions: where, what blew up (the entity or block at the centre when the packet arrived), who placed
- * an end crystal and who probably set it off, and how many blocks it destroyed.
- */
 public final class ExplosionWatcher {
     private final Hub hub;
-    /** crystal entity id -> who placed it (from the spawn attribution) */
     public final Map<Integer, Attribution> crystalPlacers = new ConcurrentHashMap<>();
-    private final List<Boom> recent = new ArrayList<>(); // worker thread only
+    private final List<Boom> recent = new ArrayList<>();
 
     static final class Boom {
         double x, y, z;
@@ -44,7 +39,6 @@ public final class ExplosionWatcher {
         this.hub = hub;
     }
 
-    /** Network thread: capture what is at the centre before the cache forgets it. */
     public void onExplode(ClientboundExplodePacket p) {
         long now = System.currentTimeMillis();
         double x = p.getCenterX(), y = p.getCenterY(), z = p.getCenterZ();
@@ -53,7 +47,7 @@ public final class ExplosionWatcher {
         int causeId = -1;
         double cx = x, cy = y, cz = z;
         try {
-            double best = 4.0; // within 2 blocks
+            double best = 4.0;
             for (Entity e : CACHE.getEntityCache().getEntities().values()) {
                 String t = Names.entityType(e.getEntityType());
                 if (!(t.equals("end_crystal") || t.equals("tnt") || t.equals("tnt_minecart") || t.equals("creeper")
@@ -92,7 +86,6 @@ public final class ExplosionWatcher {
             b.dim = dim;
             b.cause = fCause == null ? "unknown" : fCause;
             if (fCause != null && (fCause.equals("end_crystal") || fCause.endsWith("_bed") || fCause.equals("respawn_anchor") || fCause.equals("tnt_minecart"))) {
-                // crystals are set off by a hit; beds/anchors by a click: both swing the arm
                 b.trigger = Attributor.blame(hub.tracker, cands, fx, fy, fz, now, hub.cfg().reach, 1000, 150);
             }
             if (fId >= 0) b.placer = crystalPlacers.remove(fId);
@@ -101,7 +94,6 @@ public final class ExplosionWatcher {
         });
     }
 
-    /** Worker thread: if a block vanished near a fresh explosion, count it there instead of blaming a player. */
     public boolean claim(String dim, int x, int y, int z, long time) {
         for (Boom b : recent) {
             if (!b.dim.equals(dim) || time - b.time > 1500 || time < b.time - 100) continue;

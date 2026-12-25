@@ -26,19 +26,14 @@ import java.util.UUID;
 
 import static com.aquarius.Globals.CACHE;
 
-/**
- * Block changes, crack animations, break particles, block events (containers, pistons, note blocks, bells)
- * and level events (bone meal, anvils, eyes of ender, server-wide events).
- */
 public final class BlockWatcher {
-    /** How long after a change we wait for late swing packets before blaming someone. */
     private static final long SETTLE_MS = 150;
     private static final double SNAPSHOT_RADIUS = 24;
 
     private final Hub hub;
     private final ExplosionWatcher explosions;
     private final ChunkWatcher chunks;
-    private final Map<Long, Integer> viewers = new HashMap<>(); // worker thread only
+    private final Map<Long, Integer> viewers = new HashMap<>();
 
     record Change(int x, int y, int z, int oldState, int newState, long time, String dim, List<Cand> cands) {}
 
@@ -47,8 +42,6 @@ public final class BlockWatcher {
         this.explosions = explosions;
         this.chunks = chunks;
     }
-
-    // ---------------------------------------------------------------- network thread
 
     public void onBlockChanges(BlockChangeEntry[] entries) {
         long now = System.currentTimeMillis();
@@ -91,7 +84,7 @@ public final class BlockWatcher {
         int id = p.getEvent().getId();
         int x = p.getX(), y = p.getY(), z = p.getZ();
         long now = System.currentTimeMillis();
-        if (id == 2001) { // block break particles: someone (or something) destroyed this block
+        if (id == 2001) {
             hub.tracker.breakParticles(x, y, z, now);
             return;
         }
@@ -135,8 +128,6 @@ public final class BlockWatcher {
             hub.emit(e);
         });
     }
-
-    // ---------------------------------------------------------------- worker thread
 
     private Attribution blame(List<Cand> cands, int x, int y, int z, long time) {
         return Attributor.blame(hub.tracker, cands, x + 0.5, y + 0.5, z + 0.5, time, hub.cfg().reach, 1500, 300);
@@ -185,7 +176,6 @@ public final class BlockWatcher {
             return;
         }
 
-        // ---- fluids and fire (buckets, flint and steel) ----
         if (oAir && nFluid) {
             if (Names.stateOffset(c.newState) == 0 && strong(a)) emit(c, a, "bucket_pour", a.who() + " poured " + nn, on, nn, particles);
             return;
@@ -200,7 +190,6 @@ public final class BlockWatcher {
         }
         if (on.equals("fire") || on.equals("soul_fire")) return;
 
-        // blocks broken into a waterlogged spot become water; blocks placed into water replace it
         boolean broke = nAir || nFluid;
         boolean placed = (oAir || oFluid) && !broke;
 
@@ -252,7 +241,7 @@ public final class BlockWatcher {
         Map<String, String[]> ch = Names.stateChanges(c.oldState, c.newState);
         if (ch.isEmpty()) return;
         String phrase = phrase(name, ch);
-        if (phrase == null) return; // a deactivation (unpowered, cooled down): not interesting
+        if (phrase == null) return;
         String diff = Names.stateDiff(c.oldState, c.newState);
 
         if (evidence && a.known()) {
@@ -285,7 +274,6 @@ public final class BlockWatcher {
         }
     }
 
-    /** A readable phrase for an activation, or null for deactivations. */
     static String phrase(String name, Map<String, String[]> ch) {
         String[] v;
         if ((v = ch.get("open")) != null) return (v[1].equals("true") ? "opened " : "closed ") + name;

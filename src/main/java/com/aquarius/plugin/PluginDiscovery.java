@@ -19,10 +19,8 @@ public final class PluginDiscovery {
     public static final String LEGACY_PLUGIN_INFO_FILE = "plugin.json";
 
     private static final Path CLASSPATH_PLUGIN_PATH = Path.of("");
-    /** Plugins shipped inside AquariusProxy. A plugins/ jar with one of these ids is ignored. */
     public static final List<String> BUILTIN_PLUGIN_IDS = List.of("aquarius-sentry", "world-saver");
     private static final String BUILTIN_PLUGIN_DIR = "aquarius-builtin-plugins/";
-    /** Features of these external plugins are built into AquariusProxy, so their jars are not loaded. */
     private static final Map<String, String> REPLACED_PLUGIN_IDS = Map.of(
         "pearlplus", "PearlPlus is built into AquariusProxy (pearlPlus config / pp command)",
         "pp-api", "PearlPlusWebAPI is built into AquariusProxy (ppApi command)"

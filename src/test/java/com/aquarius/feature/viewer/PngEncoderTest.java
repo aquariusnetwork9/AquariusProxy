@@ -9,10 +9,6 @@ import java.io.ByteArrayInputStream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
-/**
- * Verifies the hand-rolled PNG encoder produces a valid file: the signature is right and the bytes decode back
- * (via ImageIO, test-only) to the same dimensions and pixel colors that went in.
- */
 class PngEncoderTest {
 
     @Test
@@ -35,7 +31,7 @@ class PngEncoderTest {
         assertEquals(h, img.getHeight());
         assertPixel(img, 1, 2, 10, 20, 30);
         assertPixel(img, 3, 0, 200, 100, 50);
-        assertPixel(img, 0, 0, 0, 0, 0);   // untouched -> black
+        assertPixel(img, 0, 0, 0, 0, 0);
     }
 
     private static void put(byte[] rgb, int w, int x, int y, int r, int g, int b) {

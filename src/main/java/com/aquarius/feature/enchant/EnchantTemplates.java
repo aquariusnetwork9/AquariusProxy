@@ -6,27 +6,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * Built-in "max" enchant loadouts per gear family for the {@link com.aquarius.module.impl.Enchanter}.
- *
- * <p>Each family ({@code sword}, {@code pickaxe}, {@code helmet}, {@code bow}, ...) maps to a
- * {@link Template}: a set of always-applied {@code fixed} enchants plus zero or more
- * {@link VariantGroup}s — mutually-exclusive choices the operator picks (e.g. a sword's
- * <i>damage</i> = sharpness | smite | bane; a tool's <i>yield</i> = fortune | silk_touch). The
- * chosen-or-default option of every group is merged into the fixed set to produce the final target
- * enchant map for an item.
- *
- * <p>All bundled templates are pre-validated self-consistent against {@link EnchantCost}'s
- * incompatibility groups (within a template only one option of each exclusive group is ever active).
- */
 public final class EnchantTemplates {
     private EnchantTemplates() {}
 
-    /** A mutually-exclusive set of choices for one slot of a template (e.g. sword damage type). */
     public static final class VariantGroup {
-        public final String name;                       // e.g. "sword_damage"
-        public final String defaultChoice;              // e.g. "sharpness"
-        public final Map<String, Map<String, Integer>> options;  // choice -> (enchant -> level)
+        public final String name;
+        public final String defaultChoice;
+        public final Map<String, Map<String, Integer>> options;
 
         VariantGroup(String name, String defaultChoice, Map<String, Map<String, Integer>> options) {
             this.name = name;
@@ -37,7 +23,6 @@ public final class EnchantTemplates {
         public List<String> choices() { return new ArrayList<>(options.keySet()); }
     }
 
-    /** A gear family's max loadout: fixed enchants + the variant groups. */
     public static final class Template {
         public final String family;
         public final Map<String, Integer> fixed;
@@ -52,21 +37,14 @@ public final class EnchantTemplates {
 
     private static final Map<String, Template> TEMPLATES = new LinkedHashMap<>();
 
-    /** All known variant-group names -> their template family (for the command + validation). */
     private static final Map<String, String> GROUP_FAMILY = new LinkedHashMap<>();
 
-    /**
-     * Curse short-name -> registry enchant name. Curses are independent, per-family <b>opt-in</b> toggles —
-     * never applied by default and never bundled into the fixed/variant sets. Enable per family with
-     * {@code .enc curse <family> <vanishing|binding> on}.
-     */
     private static final Map<String, String> CURSE_ENCH = new LinkedHashMap<>();
     static {
-        CURSE_ENCH.put("vanishing", "vanishing_curse"); // every enchantable item can hold Curse of Vanishing
-        CURSE_ENCH.put("binding", "binding_curse");     // only worn gear (armor slots + elytra)
+        CURSE_ENCH.put("vanishing", "vanishing_curse");
+        CURSE_ENCH.put("binding", "binding_curse");
     }
 
-    /** Families that can carry Curse of Binding (worn in an armor slot). Vanishing applies to every family. */
     private static final Set<String> BINDABLE = Set.of("helmet", "chestplate", "leggings", "boots", "elytra");
 
     private static Map<String, Integer> ench(Object... pairs) {
@@ -99,7 +77,6 @@ public final class EnchantTemplates {
                 opt("smite", ench("smite", 5)),
                 opt("bane_of_arthropods", ench("bane_of_arthropods", 5))));
 
-        // pickaxe / shovel / hoe share the pure-tool loadout
         VariantGroup toolYield = variant("tool_yield", "fortune",
             opt("fortune", ench("fortune", 3)),
             opt("silk_touch", ench("silk_touch", 1)));
@@ -113,7 +90,6 @@ public final class EnchantTemplates {
                 opt("fortune", ench("fortune", 3)),
                 opt("silk_touch", ench("silk_touch", 1))));
 
-        // axe is also a weapon — tool yield + an optional damage variant
         reg("axe", ench("efficiency", 5, "unbreaking", 3, "mending", 1),
             variant("axe_yield", "fortune",
                 opt("fortune", ench("fortune", 3)),
@@ -173,7 +149,6 @@ public final class EnchantTemplates {
         reg("elytra", ench("unbreaking", 3, "mending", 1));
         reg("shield", ench("unbreaking", 3, "mending", 1));
 
-        // remaining vanilla enchantable items (durability only, except shears which also takes efficiency)
         reg("shears", ench("efficiency", 5, "unbreaking", 3, "mending", 1));
         reg("flint_and_steel", ench("unbreaking", 3, "mending", 1));
         reg("carrot_on_a_stick", ench("unbreaking", 3, "mending", 1));
@@ -181,10 +156,8 @@ public final class EnchantTemplates {
         reg("brush", ench("unbreaking", 3, "mending", 1));
     }
 
-    /** The gear family for a registry item name (e.g. "diamond_sword" -> "sword"), or null if none. */
     public static String familyOf(String itemName) {
         if (itemName == null) return null;
-        // exact single-item families first (so "crossbow" isn't caught by a "bow" suffix, etc.)
         switch (itemName) {
             case "bow", "crossbow", "trident", "fishing_rod", "mace", "elytra", "shield",
                  "shears", "flint_and_steel", "carrot_on_a_stick", "warped_fungus_on_a_stick", "brush" -> { return itemName; }
@@ -206,47 +179,35 @@ public final class EnchantTemplates {
 
     public static List<String> families() { return new ArrayList<>(TEMPLATES.keySet()); }
 
-    /** The family that owns a variant-group name (e.g. "tool_yield" -> "pickaxe"), or null. */
     public static String groupFamily(String groupName) { return GROUP_FAMILY.get(groupName); }
 
     public static boolean isVariantGroup(String groupName) { return GROUP_FAMILY.containsKey(groupName); }
 
-    /** The selectable curse short-names ("vanishing", "binding"). */
     public static List<String> curses() { return new ArrayList<>(CURSE_ENCH.keySet()); }
 
-    /** Config key for a per-family curse toggle, e.g. {@code curseKey("boots", "binding")} = {@code "boots|binding"}. */
     public static String curseKey(String family, String curse) { return family + "|" + curse; }
 
-    /** True if {@code family} can hold the curse {@code curse} ("vanishing" applies to all families, "binding" to worn gear). */
     public static boolean supportsCurse(String family, String curse) {
         if (family == null || !TEMPLATES.containsKey(family) || !CURSE_ENCH.containsKey(curse)) return false;
         return curse.equals("binding") ? BINDABLE.contains(family) : true;
     }
 
-    /** The curses {@code family} can carry, in order (e.g. boots -> [vanishing, binding], sword -> [vanishing]). */
     public static List<String> supportedCurses(String family) {
         List<String> out = new ArrayList<>();
         for (String c : CURSE_ENCH.keySet()) if (supportsCurse(family, c)) out.add(c);
         return out;
     }
 
-    /**
-     * The resolved target enchant map for an item, applying the operator's per-group variant choices
-     * (defaults where unset) plus any per-family curses toggled on. Returns null if {@code itemName} has
-     * no template.
-     */
     public static Map<String, Integer> forItem(String itemName, Map<String, String> variantChoices,
                                                Map<String, Boolean> curseChoices) {
         return resolve(familyOf(itemName), variantChoices, curseChoices);
     }
 
-    /** The resolved enchant map for a family directly (no item name needed), applying variant + curse choices. */
     public static Map<String, Integer> resolveFamily(String family, Map<String, String> variantChoices,
                                                      Map<String, Boolean> curseChoices) {
         return resolve(family, variantChoices, curseChoices);
     }
 
-    /** Shared resolver: fixed enchants + the chosen/default variant of each group + any opted-in curses. */
     private static Map<String, Integer> resolve(String family, Map<String, String> variantChoices,
                                                 Map<String, Boolean> curseChoices) {
         if (family == null) return null;
@@ -263,7 +224,6 @@ public final class EnchantTemplates {
         return out;
     }
 
-    /** Add any per-family curse the operator has explicitly toggled on (never on by default). */
     private static void applyCurses(String family, Map<String, Integer> out, Map<String, Boolean> curseChoices) {
         if (curseChoices == null || curseChoices.isEmpty()) return;
         for (Map.Entry<String, String> e : CURSE_ENCH.entrySet()) {
@@ -272,7 +232,6 @@ public final class EnchantTemplates {
         }
     }
 
-    /** Pretty one-line description of a family's resolved template under the given choices. */
     public static String describe(String family, Map<String, String> variantChoices,
                                   Map<String, Boolean> curseChoices) {
         Template t = TEMPLATES.get(family);

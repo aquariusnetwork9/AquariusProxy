@@ -12,27 +12,15 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 
-/**
- * Pure resolver for the RBAC system: given a {@link PermissionsConfig} and a subject identifier (UUID or API
- * token), produces a {@link Subject} with its fully-expanded effective permissions, and answers
- * {@link #allows}. No side effects — safe to construct anywhere and unit-test in isolation.
- *
- * <p>Resolution: {@code effectiveGranted = expand(role.perms ∪ user.grants)},
- * {@code effectiveDenied = expand(user.denies)}; {@code allows = grantedImplies(p) && !deniedImplies(p)}.
- * Group references ({@code group.<name>}) are expanded recursively with a cycle guard. The proxy's own MC
- * account always resolves to {@link Role#ADMIN} (never lockable-out, even if the config is empty/broken).
- */
 public class PermissionManager {
 
     private final Supplier<PermissionsConfig> configSupplier;
     private final Supplier<UUID> ownerUuidSupplier;
 
-    /** Convenience for a fixed config (tests). */
     public PermissionManager(PermissionsConfig config, Supplier<UUID> ownerUuidSupplier) {
         this(() -> config, ownerUuidSupplier);
     }
 
-    /** Reload-safe: {@code configSupplier} is read on each call so it survives config reloads. */
     public PermissionManager(Supplier<PermissionsConfig> configSupplier, Supplier<UUID> ownerUuidSupplier) {
         this.configSupplier = configSupplier;
         this.ownerUuidSupplier = ownerUuidSupplier != null ? ownerUuidSupplier : () -> null;
@@ -42,13 +30,11 @@ public class PermissionManager {
         return configSupplier.get();
     }
 
-    /** Whether the RBAC system is active; while false the proxy keeps legacy whitelist/owner behavior. */
     public boolean isEnabled() {
         PermissionsConfig c = config();
         return c != null && c.enabled;
     }
 
-    /** Resolve a connected player by UUID. Unknown UUID => the configured {@code defaultRole} (NONE by default). */
     public Subject resolve(UUID uuid, String name) {
         if (isOwner(uuid)) return ownerSubject(uuid, name);
         UserAssignment ua = uuid != null ? config().users.get(uuid) : null;
@@ -66,7 +52,6 @@ public class PermissionManager {
             false);
     }
 
-    /** Resolve an API caller by plaintext token. Unknown/blank token => {@code null} (no access). */
     public Subject resolveToken(String plaintextToken) {
         if (plaintextToken == null || plaintextToken.isBlank()) return null;
         String hash = sha256Hex(plaintextToken);
@@ -101,10 +86,6 @@ public class PermissionManager {
         return new Subject(uuid, name != null ? name : "owner", Role.ADMIN, Set.of("*"), Set.of(), "self", "control", true);
     }
 
-    /**
-     * Roles are hierarchical: a role inherits every lower role's permissions
-     * ({@code ADMIN ⊇ OPERATOR ⊇ USER ⊇ GUEST}). So an operator automatically has everything users and guests can do.
-     */
     private List<String> rolePermissions(Role role) {
         List<String> out = new ArrayList<>();
         for (Role r : Role.values()) {
@@ -116,7 +97,6 @@ public class PermissionManager {
         return out;
     }
 
-    /** Expand a permission list: pass through plain perms, recursively inline {@code group.<name>} bundles. */
     Set<String> expand(Collection<String> perms) {
         Set<String> out = new HashSet<>();
         Set<String> visitedGroups = new HashSet<>();

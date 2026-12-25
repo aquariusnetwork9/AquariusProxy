@@ -1219,7 +1219,6 @@ public class PathfinderCommand extends Command {
         return false;
     }
 
-    /** One block's pathfinder view: name + the flags that decide column entry/climb/exit. */
     private static String bubbleDesc(int x, int y, int z) {
         int id = World.getBlockStateId(x, y, z);
         String name = World.getBlock(x, y, z).name();

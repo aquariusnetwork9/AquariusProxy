@@ -44,8 +44,6 @@ public final class PlayerContext {
         if (player().getY() - feet.y() < 0.25) {
             return feet;
         }
-        // a ladder is a thin plate we hang in, never something we stand on. Shifting up here made us bob at the foot of
-        // ladders forever: stepping off, being told we're one block higher, climbing down again
         if (World.getBlock(feet) == BlockRegistry.LADDER) {
             return feet;
         }

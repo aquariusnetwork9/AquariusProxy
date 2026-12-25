@@ -13,7 +13,6 @@ import static org.junit.jupiter.api.Assertions.*;
 class EnchantSignTextTest {
     private static EnchantSignText.Match parse(String s) { return EnchantSignText.parse(Arrays.asList(s.split("\\|", -1))); }
 
-    // '/' = sign line break
     @ParameterizedTest
     @CsvSource({
         "Aqua Affinity, aqua_affinity, 1", "Depth/Strider/III, depth_strider, 3", "Mending, mending, 1",

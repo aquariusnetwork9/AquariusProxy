@@ -12,34 +12,16 @@ import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.TreeSet;
 
-/**
- * A navigable graph over the {@link HighwayNetwork}'s radials and ring roads, for routing <em>around</em> a griefed
- * stretch instead of rerouting blindly. This is the "ring-road re-route" layer: when a section of a cardinal or
- * diagonal is impassable, A* finds a detour that hops onto the nearest ring, runs along it to a parallel radial, and
- * rejoins past the grief.
- *
- * <p>The graph is a spider-web: nodes are the points where the 8 radials (4 cardinals + 4 diagonals) cross each ring
- * road; edges are the radial arcs between consecutive rings and the ring arcs between adjacent crossings. It is pure
- * 2D planning (nether XZ) and holds no flight state — the executor follows the returned waypoints at the road Y.
- *
- * <p>Grief is supplied per-query as an {@link ArcFilter} (e.g. from {@link GriefMap} or a live look-ahead probe), so
- * the same graph re-plans against changing knowledge. Blocked arcs are heavily penalised, not removed, so a route is
- * still returned (flagged {@link Route#usedBlocked()}) when every option is compromised — better a least-bad path
- * than none.
- */
 public final class HighwayGraph {
-
-    /** Cost multiplier applied to an arc the filter marks blocked. High enough to detour, finite so A* never fails. */
     private static final double BLOCKED_PENALTY = 1_000_000.0;
 
     private static volatile HighwayGraph instance;
 
-    private final Map<Long, int[]> nodes = new HashMap<>();          // packed key -> {x, z}
-    private final Map<Long, Set<Long>> adj = new HashMap<>();        // packed key -> neighbour keys
+    private final Map<Long, int[]> nodes = new HashMap<>();
+    private final Map<Long, Set<Long>> adj = new HashMap<>();
 
     private HighwayGraph() {}
 
-    /** Lazily builds and caches the graph from the bundled {@link HighwayNetwork}. Thread-safe. */
     public static HighwayGraph get() {
         HighwayGraph local = instance;
         if (local == null) {
@@ -62,7 +44,6 @@ public final class HighwayGraph {
             }
         }
         g.addNode(0, 0);
-        // 8 radials: 4 cardinals (axis-aligned) + 4 diagonals (corners). A node at radius r sits at dir*r.
         int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
         for (int[] d : dirs) {
             int px = 0, pz = 0;
@@ -74,7 +55,6 @@ public final class HighwayGraph {
                 pz = z;
             }
         }
-        // Ring arcs: walk each ring's 8 crossings around the square; consecutive ones share an edge of the square.
         for (int r : radii) {
             int[][] ring = {{r, 0}, {r, r}, {0, r}, {-r, r}, {-r, 0}, {-r, -r}, {0, -r}, {r, -r}};
             for (int i = 0; i < 8; i++) {
@@ -103,19 +83,10 @@ public final class HighwayGraph {
         adj.get(b).add(a);
     }
 
-    /** Total graph nodes (origin + 8 crossings per ring). */
     public int nodeCount() {
         return nodes.size();
     }
 
-    /**
-     * Routes from one nether XZ to another along the highway web, detouring around arcs the {@code filter} marks
-     * blocked. Endpoints snap to the nearest graph crossing; the executor handles the short approach to the first
-     * and last waypoint.
-     *
-     * @param filter grief/blockage source, or {@code null} for the unobstructed shortest path
-     * @return the detour as a waypoint list (nether XZ), never empty
-     */
     public Route route(double fromX, double fromZ, double toX, double toZ, ArcFilter filter) {
         long start = nearestNode(fromX, fromZ);
         long goal = nearestNode(toX, toZ);
@@ -158,7 +129,6 @@ public final class HighwayGraph {
         while (cur != start) {
             Long prev = came.get(cur);
             if (prev == null) {
-                // unreachable (shouldn't happen on a connected web) — fall back to the two endpoints
                 return new Route(List.of(nodes.get(start).clone(), nodes.get(goal).clone()),
                     Double.POSITIVE_INFINITY, true);
             }
@@ -197,12 +167,6 @@ public final class HighwayGraph {
         return Math.hypot((double) p[0] - q[0], (double) p[1] - q[1]);
     }
 
-    /**
-     * Distance (blocks) to the nearest graph crossing. Callers use this to decide whether a ring-road reroute is even
-     * sensible from here: the web is dense near spawn (rings 200-2500 apart) but past ~100k the rings are hundreds of
-     * thousands of blocks apart, so "detour via the nearest ring" out there means flying most of the way back to
-     * spawn. Far from any crossing, a purely local bypass beats the graph.
-     */
     public double nearestNodeDistance(double x, double z) {
         int[] p = nodes.get(nearestNode(x, z));
         return p == null ? Double.POSITIVE_INFINITY : Math.hypot(x - p[0], z - p[1]);
@@ -226,18 +190,10 @@ public final class HighwayGraph {
         return (((long) x) << 32) | (z & 0xFFFF_FFFFL);
     }
 
-    /** Decides whether a graph arc (a straight run between two crossings) is impassable / to be avoided. */
     @FunctionalInterface
     public interface ArcFilter {
         boolean blocked(int x1, int z1, int x2, int z2);
     }
 
-    /**
-     * A planned detour.
-     *
-     * @param waypoints  nether XZ crossings to fly in order ({@code int[]{x, z}}), start first
-     * @param cost       total weighted path cost (penalised arcs inflate this)
-     * @param usedBlocked true if no clean route existed and the path traverses a blocked arc anyway
-     */
     public record Route(List<int[]> waypoints, double cost, boolean usedBlocked) {}
 }

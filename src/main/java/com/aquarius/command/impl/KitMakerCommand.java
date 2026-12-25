@@ -153,7 +153,6 @@ public class KitMakerCommand extends Command {
             }));
     }
 
-    /** Set the ACTIVE saved kit's fillMode (per-kit); bundles need a named kit. */
     private static void setFillMode(com.mojang.brigadier.context.CommandContext<CommandContext> c, String mode) {
         var cfg = CONFIG.client.extra.kitMaker;
         String ak = cfg.activeKit == null ? "" : cfg.activeKit.trim();
@@ -191,7 +190,6 @@ public class KitMakerCommand extends Command {
         return sb.toString();
     }
 
-    /** The container the active kit packages into: "bundle" for a bundle kit, else "shulker". */
     private static String activeContainer() {
         var cfg = CONFIG.client.extra.kitMaker;
         String ak = cfg.activeKit == null ? "" : cfg.activeKit.trim();

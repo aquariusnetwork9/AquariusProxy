@@ -714,10 +714,6 @@ public class InteractWithProcess extends BaritoneProcessHelper {
             return true;
         }
 
-        /**
-         * Clicking from halfway up a ladder lets go of it, and a villager's window closes as we drop out of reach.
-         * Finish the climb first, but click anyway if the ladder turns out to be the only place to do it from.
-         */
         private boolean waitToLeaveLadder() {
             if (leftClick || !BOT.onClimbable() || BOT.isOnGround()) return false;
             return ladderTicks++ < 100;

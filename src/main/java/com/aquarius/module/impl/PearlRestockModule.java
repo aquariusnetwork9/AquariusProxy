@@ -76,9 +76,6 @@ public class PearlRestockModule extends Module {
             syncEnabledFromConfig();
         }
         this.startPos = startPos;
-        // Start on the next bot tick. requestAfterLoad is invoked from a
-        // Baritone executed listener; InteractWithProcess then calls
-        // onLostControl() in the same tick and would cancel a new click.
         state = State.PENDING;
         info("Queued pearl restock from ["
             + CONFIG.client.extra.pearlPlus.restock.x + ", "

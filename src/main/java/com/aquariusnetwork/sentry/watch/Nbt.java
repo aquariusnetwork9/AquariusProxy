@@ -10,7 +10,6 @@ import com.viaversion.nbt.tag.Tag;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Reading the few block entity fields we care about. Never throws. */
 final class Nbt {
     private Nbt() {}
 
@@ -49,7 +48,6 @@ final class Nbt {
         return List.of();
     }
 
-    /** Plain text of a text component stored as NBT (string, JSON string, or compound with text/extra). */
     static String text(Tag t) {
         if (t == null) return "";
         if (t instanceof StringTag s) {
@@ -74,7 +72,6 @@ final class Nbt {
         return "";
     }
 
-    /** Crude extraction of "text" values from a JSON component string. */
     private static String jsonText(String json) {
         StringBuilder sb = new StringBuilder();
         int i = 0;
@@ -88,7 +85,6 @@ final class Nbt {
         return sb.toString();
     }
 
-    /** Sign lines: "front: a | b || back: c" (blank lines dropped); null when the sign is empty. */
     static String signText(CompoundTag c) {
         String front = side(compound(c, "front_text"));
         String back = side(compound(c, "back_text"));

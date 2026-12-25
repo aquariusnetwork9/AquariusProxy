@@ -17,13 +17,6 @@ import java.util.List;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
 
-/**
- * Discord interactive panel for {@link Regear}: an embed of the current resupply config, a match-mode dropdown
- * (name / colour / contents), toggle buttons for the gear-up + safety options, a "Set kit" modal (name + colour)
- * and a "Thresholds" modal (scan radius / ghost reach / sky clearance / relocate attempts), and Run / Stop to
- * fire or halt the one-shot cycle. All controls mutate {@code CONFIG.client.extra.regear.*} directly. Posted with
- * {@code /regear panel}; shared plumbing lives in {@link DiscordPanel}.
- */
 public final class RegearPanel extends DiscordPanel {
 
     private static final String PREFIX = "rg:";
@@ -33,8 +26,6 @@ public final class RegearPanel extends DiscordPanel {
         KITMODAL = "rg:kitmodal", THRESHMODAL = "rg:threshmodal";
 
     @Override protected String prefix() { return PREFIX; }
-
-    // ---------------------------------------------------------------- panel render
 
     private static String onOff(boolean b) { return b ? "ON" : "off"; }
 
@@ -125,8 +116,6 @@ public final class RegearPanel extends DiscordPanel {
             .build();
     }
 
-    // ---------------------------------------------------------------- interaction handlers
-
     @Override
     protected boolean onButton(ButtonInteractionEvent e) {
         var c = CONFIG.client.extra.regear;
@@ -178,7 +167,7 @@ public final class RegearPanel extends DiscordPanel {
             String name = nameM == null ? "" : nameM.getAsString().trim();
             String color = colorM == null ? "" : colorM.getAsString().trim().toLowerCase();
             if (!name.isBlank()) c.kitShulkerName = name;
-            c.kitShulkerColor = color;   // blank clears the colour
+            c.kitShulkerColor = color;
             return true;
         }
         if (THRESHMODAL.equals(e.getModalId())) {

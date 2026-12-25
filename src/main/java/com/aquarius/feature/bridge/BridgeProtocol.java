@@ -4,49 +4,24 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-/**
- * Wire protocol for the ProxyBridge channel ({@code proxybridge:main}) — the single source of truth for how
- * AquariusProxy and the ProxyBridge client mod (a Meteor addon, see the {@code ProxyBridge} repo) frame the
- * messages they exchange. This class must stay byte-for-byte compatible with the mod's mirror implementation;
- * the format is documented in the mod repo's {@code PROTOCOL.md}.
- *
- * <p><b>Envelope</b> (every message): {@code VarInt protocolVersion} · {@code String topic} · {@code byte[] body}.
- * The {@code body} layout is topic-specific (see the {@code encode*}/{@code TOPIC_*} members).
- *
- * <p><b>Primitives</b> match Minecraft's {@code PacketByteBuf} so the Fabric side is trivial: {@code VarInt} is the
- * standard 7-bit-continuation varint, {@code String} is {@code VarInt(byteLength)} + UTF-8 bytes, {@code int} is a
- * fixed 4-byte big-endian value, {@code boolean} is one byte.
- */
+// Must stay byte-for-byte compatible with the ProxyBridge mod (PROTOCOL.md in its repo).
 public final class BridgeProtocol {
     private BridgeProtocol() {}
 
     public static final String CHANNEL_NAMESPACE = "proxybridge";
     public static final String CHANNEL_PATH = "main";
-    /** Fully-qualified channel id as it appears in {@code minecraft:register} lists. */
     public static final String CHANNEL_ID = CHANNEL_NAMESPACE + ":" + CHANNEL_PATH;
 
     public static final int PROTOCOL_VERSION = 1;
 
-    // ---- topics --------------------------------------------------------------------------------
-    /** Handshake, both directions: {@code String side, String version, VarInt featureCount, String[] features}. */
     public static final String TOPIC_HELLO = "hello";
-    /** Proxy -> client: replace the entire contents of a waypoint group. {@code String group, VarInt n, Waypoint[n]}. */
     public static final String TOPIC_WP_SYNC = "wp/sync";
-    /** Proxy -> client: add/update one waypoint in a group. {@code String group, Waypoint}. */
     public static final String TOPIC_WP_UPSERT = "wp/upsert";
-    /** Proxy -> client: remove one waypoint. {@code String group, String id}. */
     public static final String TOPIC_WP_REMOVE = "wp/remove";
-    /** Proxy -> client: remove all waypoints in a group. {@code String group}. */
     public static final String TOPIC_WP_CLEAR = "wp/clear";
-    /** Client -> proxy: request the proxy run a command. {@code String name, String args}. */
     public static final String TOPIC_CMD_INVOKE = "cmd/invoke";
-    /** Client -> proxy: request a pearl pull for the connected player (self-scoped, gated by RBAC {@code pearl.pull}).
-     *  {@code String pearlId} — empty = the requester's default pearl. */
     public static final String TOPIC_PEARL_PULL = "pearl/pull";
-    /** Proxy -> client: small text feedback. {@code String message}. */
     public static final String TOPIC_TOAST = "toast";
-
-    // ---- encoders ------------------------------------------------------------------------------
 
     public static byte[] encodeHello(String side, String version, List<String> features) {
         Writer w = startMessage(TOPIC_HELLO);
@@ -57,7 +32,6 @@ public final class BridgeProtocol {
         return w.toByteArray();
     }
 
-    /** Full-group replace — the primary publish operation (atomic on the client). */
     public static byte[] encodeWaypointSync(String group, List<BridgeWaypoint> waypoints) {
         Writer w = startMessage(TOPIC_WP_SYNC);
         w.writeString(group);
@@ -78,7 +52,6 @@ public final class BridgeProtocol {
         return w.toByteArray();
     }
 
-    /** Client -> proxy helper (also used by tests + the mod's mirror). */
     public static byte[] encodeCmdInvoke(String name, String args) {
         Writer w = startMessage(TOPIC_CMD_INVOKE);
         w.writeString(name);
@@ -86,7 +59,6 @@ public final class BridgeProtocol {
         return w.toByteArray();
     }
 
-    /** Client -> proxy: pearl pull. {@code pearlId} empty = the requester's default pearl. */
     public static byte[] encodePearlPull(String pearlId) {
         Writer w = startMessage(TOPIC_PEARL_PULL);
         w.writeString(pearlId == null ? "" : pearlId);
@@ -123,9 +95,6 @@ public final class BridgeProtocol {
         return new BridgeWaypoint(id, name, dimension, x, y, z, color, ttl);
     }
 
-    // ---- minecraft:register helpers ------------------------------------------------------------
-    // The REGISTER plugin message payload is a list of channel ids encoded as UTF-8 and separated by NUL (0x00).
-
     public static boolean registerContainsChannel(byte[] data, String channelId) {
         for (String c : new String(data, StandardCharsets.UTF_8).split("\0")) {
             if (c.equals(channelId)) return true;
@@ -133,10 +102,6 @@ public final class BridgeProtocol {
         return false;
     }
 
-    /**
-     * Returns a new REGISTER payload with {@code channelId} removed, or {@code null} if it was not present
-     * (caller should forward the original unchanged). An empty result means no channels remain.
-     */
     public static byte[] stripChannelFromRegister(byte[] data, String channelId) {
         String[] parts = new String(data, StandardCharsets.UTF_8).split("\0");
         StringBuilder sb = new StringBuilder();
@@ -151,9 +116,6 @@ public final class BridgeProtocol {
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    // ---- buffer primitives ---------------------------------------------------------------------
-
-    /** Minimal growable writer producing the raw custom-payload {@code byte[]}. */
     public static final class Writer {
         private final ByteArrayOutputStream out = new ByteArrayOutputStream(64);
 
@@ -187,7 +149,6 @@ public final class BridgeProtocol {
         }
     }
 
-    /** Minimal reader over a custom-payload {@code byte[]}. */
     public static final class Reader {
         private final byte[] data;
         private int pos;

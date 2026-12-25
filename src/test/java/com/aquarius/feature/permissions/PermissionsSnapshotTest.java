@@ -46,7 +46,6 @@ class PermissionsSnapshotTest {
         var snap = PermissionsSnapshot.of(cfg);
         assertEquals(2, snap.users().get(0).tokens());
 
-        // the serialized snapshot must not contain any token hash material
         String json = new Gson().toJson(snap);
         assertFalse(json.contains(secretHash), "token hash leaked into export JSON");
         assertFalse(json.toLowerCase().contains("token") && json.contains(secretHash));

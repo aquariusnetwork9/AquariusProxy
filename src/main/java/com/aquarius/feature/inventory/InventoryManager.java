@@ -29,9 +29,7 @@ public class InventoryManager {
     private final Timer tickTimer = Timers.tickTimer();
     private InventoryActionRequest currentActionRequest = DEFAULT_ACTION_REQUEST;
     private RequestFuture currentRequestFuture = DEFAULT_REQUEST_FUTURE;
-    /** Keeps bursts under the server's click limiter (2b2t kicks on the 80th click in 4 s). */
     private final ClickBudget budget = new ClickBudget();
-    /** Safety cap for zero-delay requests: actions sent in one tick at most. */
     private static final int MAX_ACTIONS_PER_TICK = 64;
 
     public ClickBudget budget() { return budget; }
@@ -64,20 +62,19 @@ public class InventoryManager {
             CONFIG.client.inventory.actionDelayTicks
         );
         if (delay > 0) {
-            if (!budgetAllowsNext()) return;                  // wait for room; keep the timer for when there is
+            if (!budgetAllowsNext()) return;
             if (tickTimer.tick(delay)) {
                 executeNextAction();
             }
         } else {
             int n = 0;
             while (currentActionRequest != DEFAULT_ACTION_REQUEST && n++ < MAX_ACTIONS_PER_TICK) {
-                if (!budgetAllowsNext()) break;               // rest goes out on later ticks
+                if (!budgetAllowsNext()) break;
                 executeNextAction();
             }
         }
     }
 
-    /** True if the next action's packet fits the click budget (actions without a click packet always fit). */
     private boolean budgetAllowsNext() {
         var next = currentActionRequest.peek();
         if (next == null || next.containerId() != CACHE.getPlayerCache().getInventoryCache().getOpenContainerId()) return true;
@@ -109,9 +106,6 @@ public class InventoryManager {
                         currentActionRequest.getOwnerName());
                     Proxy.getInstance().getClient().sendAwait(packet);
                     if (packet instanceof ServerboundPlaceRecipePacket) budget.record(packet);
-                    // Put the predicted result into the cache now, so the next action in this same tick predicts from
-                    // it (the post-send hook does it too, but later, on the network thread). Offhand swaps are not
-                    // idempotent there, so those wait for the hook.
                     if (packet instanceof ServerboundContainerClickPacket click
                         && !(click.getActionType() == ContainerActionType.MOVE_TO_HOTBAR_SLOT && click.getActionParam() == MoveToHotbarAction.OFF_HAND)) {
                         CACHE.getPlayerCache().getInventoryCache().handleContainerClick(click);

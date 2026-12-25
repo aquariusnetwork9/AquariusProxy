@@ -18,11 +18,10 @@ class VillagerPricingTest {
     void halfOfABookOffer() {
         assertEquals(6, tradesAtNormalPrice(20, 0, 0.2f, 12, 0));
         assertEquals(2, tradesAtNormalPrice(20, 0, 0.2f, 12, 4));
-        assertEquals(0, tradesAtNormalPrice(20, 0, 0.2f, 12, 9));   // someone else bought more already
-        assertEquals(0, tradesAtNormalPrice(20, 12, 0.2f, 12, 0));  // dearer now: wait
+        assertEquals(0, tradesAtNormalPrice(20, 0, 0.2f, 12, 9));
+        assertEquals(0, tradesAtNormalPrice(20, 12, 0.2f, 12, 0));
     }
 
-    /** Buying what it allows at every restock never raises the price, for any offer, and never stalls. */
     @Test
     void priceNeverRises() {
         for (float mult : new float[] {0.05f, 0.2f}) for (int max : new int[] {1, 2, 3, 4, 8, 12, 16}) for (int base = 1; base <= 64; base++) {

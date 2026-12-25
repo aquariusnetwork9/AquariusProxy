@@ -84,24 +84,12 @@ import static com.aquarius.Globals.MODULE;
 import static com.aquarius.Globals.SERVER_LOG;
 import static com.aquarius.Globals.saveConfigAsync;
 
-/**
- * Read-only viewer feed for the Aquarius Bot Manager's live map / POV viewer. A new instance per connection.
- *
- * <p>Endpoints (all {@code GET}):
- * <ul>
- *   <li>{@code /viewer/state.json} — the bot's live player state (position, look, health, food).</li>
- * </ul>
- * The 2D map ({@code /viewer/map.png}) and the POV chunk feed ({@code /viewer/chunks}) build on this. No auth — the
- * server is loopback-bound by config and the manager relays it over its own authenticated tunnel; responses are
- * CORS-open so the dashboard UI can fetch them directly.
- */
 public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
     private static final Gson GSON = new Gson();
 
     @Override
     protected void channelRead0(final ChannelHandlerContext ctx, final FullHttpRequest req) {
         final String path = req.uri().split("\\?", 2)[0];
-        // Control: command execution + live config writes are the POST endpoints (opt-in via server.viewer.control).
         if (path.equals("/control/command")) {
             handleControlCommand(ctx, req);
             return;
@@ -141,7 +129,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         if (path.equals("/viewer/map.png")) {
             try {
                 final int size = clampSize(intParam(req.uri(), "size", 256));
-                // World block coord at the image centre (the map renders centred on the player's chunk).
                 final int cx = CACHE.getChunkCache().getCenterX() * 16;
                 final int cz = CACHE.getChunkCache().getCenterZ() * 16;
                 respondPng(ctx, renderMapPng(size), cx, cz, size);
@@ -214,15 +201,9 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         respondJson(ctx, HttpResponseStatus.NOT_FOUND, "{}");
     }
 
-    /** ~20 Hz state push interval (ms). */
     private static final long STREAM_PERIOD_MS = 50;
     private ScheduledFuture<?> streamTask;
 
-    /**
-     * Server-Sent Events: open a chunked {@code text/event-stream} response and push the live {@link #state()} as a
-     * {@code data:} frame every {@link #STREAM_PERIOD_MS}ms until the client disconnects. The manager relays this
-     * straight through; the dashboard's EventSource consumes it (and falls back to polling if it isn't available).
-     */
     private void startStream(final ChannelHandlerContext ctx) {
         final HttpResponse res = new DefaultHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK);
         res.headers().set(HttpHeaderNames.CONTENT_TYPE, "text/event-stream; charset=utf-8");
@@ -237,13 +218,13 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
                 return;
             }
             if (!ch.isWritable()) {
-                return;                // drop this frame under backpressure rather than queueing unboundedly
+                return;
             }
             final String frame;
             try {
                 frame = "data: " + GSON.toJson(state()) + "\n\n";
             } catch (final Exception e) {
-                return;                // a transient cache read race — skip this frame
+                return;
             }
             ctx.writeAndFlush(new DefaultHttpContent(Unpooled.copiedBuffer(frame, StandardCharsets.UTF_8)));
         }, 0, STREAM_PERIOD_MS, TimeUnit.MILLISECONDS);
@@ -263,11 +244,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         super.channelInactive(ctx);
     }
 
-    /**
-     * Serializes a voxel box around the bot for the POV renderer: header (origin XYZ, size XYZ) + a 64-entry base
-     * map-color palette (RGB) + one byte per block (base mapColorId, 0 = air/skip), all deflate-compressed (the box
-     * is mostly air/uniform so it shrinks hugely). Block index = (y*sz + z)*sx + x.
-     */
     private byte[] renderChunks(final int r, final int yBelow, final int yAbove) throws Exception {
         final var pc = CACHE.getPlayerCache();
         final var cc = CACHE.getChunkCache();
@@ -324,13 +300,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return comp.toByteArray();
     }
 
-    /**
-     * Textured-POV feed: the raw block-state ids (vanilla protocol ids, so the dashboard can resolve real block models
-     * and textures) in a box around the bot, aligned to whole 16-block sections so the client can diff and re-mesh only
-     * the sections that changed. Layout (deflated): int ox, oy, oz; short sx, sy, sz; short paletteSize; int[palette]
-     * state ids; then one short palette index per block, index = (y*sz + z)*sx + x. Air is palette index 0. Unloaded
-     * chunks read as air. Returns {body, crc-hex} so an unchanged world answers 204.
-     */
     private byte[][] renderBlocks(final int r, final int yBelow, final int yAbove) throws Exception {
         final var pc = CACHE.getPlayerCache();
         final var cc = CACHE.getChunkCache();
@@ -460,7 +429,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
             m.put("flightPhase", "IDLE");
         }
 
-        // Nearest entities (excluding self), capped.
         final int selfId = pc.getEntityId();
         final List<Entity> ents = CACHE.getEntityCache().snapshot();
         ents.sort(Comparator.comparingDouble(e -> Math.hypot(e.getX() - px, e.getZ() - pz)));
@@ -488,11 +456,11 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
                     em.put("item", n);
                     em.put("count", st.getAmount());
                     final Integer mapId = st.getDataComponentsOrEmpty().get(DataComponentTypes.MAP_ID);
-                    if (mapId != null) em.put("map", mapId);          // map art: the dashboard fetches /viewer/mapimg?id=
+                    if (mapId != null) em.put("map", mapId);
                 }
                 if (type != EntityType.ITEM) {
                     final Integer rot = e.getMetadataValue(9, MetadataTypes.INT, Integer.class);
-                    if (rot != null && rot != 0) em.put("rot", rot); // item rotation in the frame, 0..7 (45° steps)
+                    if (rot != null && rot != 0) em.put("rot", rot);
                 }
             } else if (e instanceof EntityExperienceOrb orb) {
                 em.put("exp", orb.getExp());
@@ -518,17 +486,14 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return m;
     }
 
-    /** Item registry name ("diamond_sword") of a stack, or null for an empty slot. */
     private static String itemName(final ItemStack s) {
         if (s == null || s.getAmount() <= 0) return null;
         final var d = ItemRegistry.REGISTRY.get(s.getId());
         return d != null ? d.name() : null;
     }
 
-    /** textures-property value -> {skin texture hash, "slim"/"wide"}; decoded once per distinct value. */
     private static final Map<String, String[]> SKIN_CACHE = new ConcurrentHashMap<>();
 
-    /** Adds "skin" (textures.minecraft.net hash) and "slim" for a player, from the tab list (or the given profile). */
     private static void putSkin(final Map<String, Object> m, final UUID id, final GameProfile fallback) {
         GameProfile prof = null;
         if (id != null) {
@@ -557,13 +522,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         }
     }
 
-    // ---------------------------------------------------------------- inventory / armor / vitals (read-only)
-
-    /**
-     * Fingerprint of everything {@code /viewer/inventory} shows per slot (item, count, durability, enchant/glint,
-     * trim). Sent with every state frame, so the dashboard re-fetches the inventory only when this changes instead
-     * of polling it. Built from {@link #itemJson} so it moves exactly when the displayed inventory would.
-     */
     private int inventorySignature() {
         final var inv = CACHE.getPlayerCache().getPlayerInventory();
         int h = 1;
@@ -574,13 +532,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return h;
     }
 
-    // ---------------------------------------------------------------- signs + map art (read-only)
-
-    /**
-     * GET /viewer/signs — text of every sign (and hanging sign) in the loaded chunks within {@code r} blocks:
-     * {@code {signs:[{x,y,z,hanging,f:[4 lines],b:[4 lines],fc,bc,fg,bg}], h}}. {@code h} fingerprints the list so
-     * the dashboard can ask "only if changed" ({@code ?h=}).
-     */
     private Map<String, Object> signsState(final int r) {
         final var pc = CACHE.getPlayerCache();
         final int bx = (int) Math.floor(pc.getX()), bz = (int) Math.floor(pc.getZ());
@@ -609,7 +560,7 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
                     m.put("x", x);
                     m.put("y", be.getY());
                     m.put("z", z);
-                    m.put("s", chunk.getBlockStateId(be.getX(), be.getY(), be.getZ()));   // orientation, for the 3D view
+                    m.put("s", chunk.getBlockStateId(be.getX(), be.getY(), be.getZ()));
                     if (t == BlockEntityType.HANGING_SIGN) m.put("hanging", true);
                     m.put("f", f);
                     m.put("b", b);
@@ -655,7 +606,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return side != null && side.get("has_glowing_text") instanceof ByteTag b && b.asByte() != 0;
     }
 
-    /** Plain text of a text component stored as NBT: a string, a JSON string, or a compound with text/extra. */
     private static String componentText(final Tag t) {
         if (t instanceof StringTag s) {
             final String v = s.getValue();
@@ -698,7 +648,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return sb.toString();
     }
 
-    /** A cached map (map art) as a 128x128 PNG, or null when the bot hasn't received that map's data. */
     private static byte[] mapPng(final int id) {
         if (id < 0) return null;
         final StoredMapData md = CACHE.getMapDataCache().getMapDataMap().get(id);
@@ -709,7 +658,7 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         for (int i = 0; i < 128 * 128 && i < data.length; i++) {
             final int packed = data[i] & 0xFF;
             int c = packed >> 2 == 0 ? 0 : MAP_BLOCK_COLOR.calculateRGBColorI(MAP_BLOCK_COLOR.getColor(packed >> 2), br[packed & 3]);
-            if (c == 0) c = 0xD9C9A5;                    // transparent pixel: show the map's paper colour
+            if (c == 0) c = 0xD9C9A5;
             rgb[i * 3] = (byte) (c >> 16);
             rgb[i * 3 + 1] = (byte) (c >> 8);
             rgb[i * 3 + 2] = (byte) c;
@@ -717,7 +666,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return PngEncoder.encodeRgb(128, 128, rgb);
     }
 
-    /** GET /viewer/inventory — vitals + armor pieces + hands + the main/hotbar grid, for live monitoring. */
     private Map<String, Object> inventoryState() {
         final var pc = CACHE.getPlayerCache();
         final Map<String, Object> m = new LinkedHashMap<>();
@@ -753,7 +701,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return m;
     }
 
-    /** Asset name of a trim pattern/material: the registry key for a reference, else the inline definition's asset id. */
     private static String trimPart(final org.geysermc.mcprotocollib.protocol.data.game.Holder<?> h, final String registry, final boolean pattern) {
         if (h == null) return null;
         if (h.isId()) return CACHE.getRegistriesCache().entryKey(registry, h.id());
@@ -765,7 +712,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
 
     private static String stripNs(final String s) { return s == null ? null : s.substring(s.indexOf(':') + 1); }
 
-    /** Compact JSON for one item stack (null for an empty slot): name, count, durability, enchanted flag. */
     private Map<String, Object> itemJson(final ItemStack s) {
         if (s == null) return null;
         final var data = ItemRegistry.REGISTRY.get(s.getId());
@@ -786,7 +732,7 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         final var stored = comps.get(DataComponentTypes.STORED_ENCHANTMENTS);
         if (stored != null && stored.getEnchantments() != null && !stored.getEnchantments().isEmpty()) m.put("ench", true);
         final Boolean glint = comps.get(DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE);
-        if (glint != null) m.put("glint", glint);           // explicit override wins over the enchant rule, both ways
+        if (glint != null) m.put("glint", glint);
         final var trim = comps.get(DataComponentTypes.TRIM);
         if (trim != null) {
             final Map<String, Object> t = new LinkedHashMap<>();
@@ -797,11 +743,8 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return m;
     }
 
-    // ---------------------------------------------------------------- control (opt-in command execution)
-
     private static final class ControlCommandRequest { String command; }
 
-    /** POST /control/command — run a command as the loopback/terminal source and return its structured output. */
     private void handleControlCommand(final ChannelHandlerContext ctx, final FullHttpRequest req) {
         if (req.method() != HttpMethod.POST) {
             respondJson(ctx, HttpResponseStatus.METHOD_NOT_ALLOWED, "{}");
@@ -825,7 +768,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
             return;
         }
         final String command = cmd.strip();
-        // run off the netty thread (a command may touch the game loop); respond when it's done
         EXECUTOR.execute(() -> respondJson(ctx, HttpResponseStatus.OK, GSON.toJson(runControlCommand(command))));
     }
 
@@ -851,10 +793,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return out;
     }
 
-    // ---- live config read/write (opt-in via server.viewer.control) ----
-
-    /** Config fields that must never be exposed or written through this API: these, plus every field whose name ends
-     *  in password, token, secret or key (Redis password, PearlPlus API token, coord obfuscation key, ...). */
     private static final Set<String> SECRET_PATHS = Set.of(
             "authentication.password",
             "client.connectionProxy.user",
@@ -869,31 +807,14 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return SECRET_LEAF.matcher(dot < 0 ? p : p.substring(dot + 1)).matches();
     }
 
-    /**
-     * POST /control/config body. {@code op} selects the mutation:
-     * <ul>
-     *   <li>{@code "set"} (default) — coerce {@code value} to the leaf field's type and set it (scalars/enums).</li>
-     *   <li>{@code "put"} — {@code path} is a {@link Map} field; deserialize {@code value} into the map's value type
-     *       and {@code map.put(key, …)} (add or replace a keyed entry, e.g. a villager trade or saved trip route).</li>
-     *   <li>{@code "add"} — {@code path} is a {@link List} or {@link Set} field; deserialize {@code value} into the
-     *       element type and add it (a pearl-stasis location; an illegal item / AutoEat food in a string set).</li>
-     *   <li>{@code "remove"} — drop the {@code key} from a map, the {@code index} from a list, or the {@code value}
-     *       from a list/set (string collections remove by value, since a set has no index).</li>
-     * </ul>
-     */
     private static final class ControlConfigRequest { String path; String op; String key; Integer index; JsonElement value; }
 
-    /**
-     * GET /control/config — the live config tree as JSON, with every secret field redacted (never expose tokens or
-     * passwords). The dashboard reads real field values from this to populate the control surface's settings.
-     */
     private JsonObject controlConfig() {
         final JsonObject root = GSON.toJsonTree(CONFIG).getAsJsonObject();
         redact(root, "");
         return root;
     }
 
-    /** Blank every secret string field (see {@link #isSecretPath}) anywhere under this object. */
     private static void redact(final JsonObject o, final String prefix) {
         final List<String> blank = new ArrayList<>();
         for (final Map.Entry<String, JsonElement> e : o.entrySet()) {
@@ -907,7 +828,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         for (final String k : blank) o.add(k, new JsonPrimitive(""));
     }
 
-    /** POST /control/config {path,value} — set a single config field by dot-path on the live config, then persist. */
     private void handleControlConfigSet(final ChannelHandlerContext ctx, final FullHttpRequest req) {
         if (!CONFIG.server.viewer.control) {
             respondJson(ctx, HttpResponseStatus.FORBIDDEN, "{\"error\":\"control disabled\"}");
@@ -931,7 +851,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
             return;
         }
         final String op = (r.op == null || r.op.isBlank()) ? "set" : r.op.strip().toLowerCase(Locale.ROOT);
-        // mutate config + persist off the netty thread (mirrors how commands change config)
         EXECUTOR.execute(() -> {
             final Map<String, Object> out;
             switch (op) {
@@ -946,13 +865,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         });
     }
 
-    /**
-     * Add / replace / remove an entry in a {@link Map}- or {@link List}-typed config field ({@code path} points at the
-     * container itself, not a leaf). Entries are deserialized into the container's declared element type with the same
-     * {@link com.aquarius.Globals#GSON config Gson} that loads the file, so records ({@code BlockPos}, {@code Route},
-     * {@code Pearl}), enums and fastutil maps round-trip exactly as they do on disk. Persists, then nudges any module
-     * that caches the list so the change takes effect mid-run.
-     */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private Map<String, Object> mutateContainer(final String op, final String path, final String key,
                                                 final Integer index, final JsonElement value) {
@@ -962,7 +874,7 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
             Object obj = CONFIG;
             Field f = null;
             for (int i = 0; i < parts.length; i++) {
-                f = obj.getClass().getField(parts[i]);   // public fields only
+                f = obj.getClass().getField(parts[i]);
                 if (i < parts.length - 1) {
                     obj = f.get(obj);
                     if (obj == null) throw new IllegalArgumentException("null parent at '" + parts[i] + "'");
@@ -989,13 +901,13 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
                         if (value == null) throw new IllegalArgumentException("value required");
                         list.add(com.aquarius.Globals.GSON.fromJson(value, elementType(f, 0)));
                     }
-                    case "put" -> {                       // replace the entry at index (in-place edit)
+                    case "put" -> {
                         if (value == null) throw new IllegalArgumentException("value required");
                         if (index == null || index < 0 || index >= list.size())
                             throw new IllegalArgumentException("index out of range");
                         list.set(index, com.aquarius.Globals.GSON.fromJson(value, elementType(f, 0)));
                     }
-                    case "remove" -> {                    // by index (objects) OR by value (string lists)
+                    case "remove" -> {
                         if (index != null) {
                             if (index < 0 || index >= list.size())
                                 throw new IllegalArgumentException("index out of range");
@@ -1009,13 +921,13 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
                     default -> throw new IllegalArgumentException("op '" + op + "' is not valid on a list");
                 }
                 out.put("size", list.size());
-            } else if (container instanceof Set set) {     // string-set fields (itemsBlacklist, AutoEat foods, …)
+            } else if (container instanceof Set set) {
                 switch (op) {
                     case "add" -> {
                         if (value == null) throw new IllegalArgumentException("value required");
                         set.add(com.aquarius.Globals.GSON.fromJson(value, elementType(f, 0)));
                     }
-                    case "remove" -> {                    // sets have no index — remove by value
+                    case "remove" -> {
                         if (value == null) throw new IllegalArgumentException("value required");
                         set.remove(com.aquarius.Globals.GSON.fromJson(value, elementType(f, 0)));
                     }
@@ -1038,7 +950,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return out;
     }
 
-    /** The declared element type at generic-argument slot {@code argIndex} of a Map/List field (Object if unparameterized). */
     private static java.lang.reflect.Type elementType(final Field f, final int argIndex) {
         if (f.getGenericType() instanceof java.lang.reflect.ParameterizedType pt) {
             final java.lang.reflect.Type[] args = pt.getActualTypeArguments();
@@ -1047,7 +958,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return Object.class;
     }
 
-    /** Best-effort: tell a running module its config list changed so it re-reads instead of using a stale snapshot. */
     private static void notifyConfigConsumers(final String path) {
         try {
             if (path.equals("client.extra.villagerTrader.trades")
@@ -1056,11 +966,9 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
                 if (m != null) m.onTradeListChange();
             }
         } catch (final Exception ignored) {
-            // a notify failure must never fail the write — the change is already persisted
         }
     }
 
-    /** Walk the live config object along {@code a.b.c}, coerce {@code value} to the leaf field's type, set it, save. */
     private Map<String, Object> setConfigPath(final String path, final JsonElement value) {
         final Map<String, Object> out = new LinkedHashMap<>();
         try {
@@ -1068,7 +976,7 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
             Object obj = CONFIG;
             Field f = null;
             for (int i = 0; i < parts.length; i++) {
-                f = obj.getClass().getField(parts[i]);   // public fields only
+                f = obj.getClass().getField(parts[i]);
                 if (i < parts.length - 1) {
                     obj = f.get(obj);
                     if (obj == null) throw new IllegalArgumentException("null parent at '" + parts[i] + "'");
@@ -1100,7 +1008,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         throw new IllegalArgumentException("unsupported field type: " + t.getSimpleName());
     }
 
-    /** GET /control/state — live module on/off states (for the dashboard's toggles + status). */
     private Map<String, Object> controlState() {
         final Map<String, Object> m = new LinkedHashMap<>();
         final List<Map<String, Object>> mods = new ArrayList<>();
@@ -1108,7 +1015,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
             final Map<String, Object> mm = new LinkedHashMap<>();
             mm.put("name", mod.getClass().getSimpleName());
             mm.put("enabled", mod.isEnabled());
-            // modules that expose a richer live status object for their control-plane page
             if (mod instanceof com.aquarius.module.impl.KitMaker km) mm.put("status", km.statusJson());
             if (mod instanceof com.aquarius.module.impl.Enchanter en) mm.put("status", en.statusJson());
             if (mod instanceof com.aquarius.module.impl.VillagerRoller vr) mm.put("status", vr.statusJson());
@@ -1119,30 +1025,23 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         final Map<String, Object> ac = new LinkedHashMap<>();
         ac.put("enabled", CONFIG.client.extra.autoCrafter.enabled);
         ac.put("status", MODULE.get(com.aquarius.module.impl.AutoCrafter.class).statusLine());
-        ac.put("templateCopies", true);   // copies trim / upgrade templates (the dashboard offers it only when set)
+        ac.put("templateCopies", true);
         m.put("autoCrafter", ac);
         m.put("control", CONFIG.server.viewer.control);
         m.put("t", System.currentTimeMillis());
         return m;
     }
 
-    /** How far the look-target raycast reaches (blocks) — generous so you can aim at a chest across the room. */
     private static final double LOOK_REACH = 96.0;
 
-    /**
-     * GET /control/lookingat — raycast the bot's crosshair and return the block it's pointed at: {@code {hit,x,y,z,block}}
-     * (or {@code {hit:false}} / {@code {hit:false,offline:true}}). Lets the dashboard fill a chest/coordinate field from
-     * wherever the bot is aimed instead of typing x/y/z. Coords are returned to the (loopback/authed-relay) dashboard but
-     * never written to the server log.
-     */
     private Map<String, Object> lookingAt() {
         final Map<String, Object> m = new LinkedHashMap<>();
-        if (!Proxy.getInstance().isConnected()) {   // connected to the server (headless is fine — no client needed)
+        if (!Proxy.getInstance().isConnected()) {
             m.put("hit", false);
             m.put("offline", true);
             return m;
         }
-        BOT.syncFromCache(true);                     // pull the bot's current position + look from the cache, then raycast
+        BOT.syncFromCache(true);
         final var r = RaycastHelper.playerBlockRaycast(LOOK_REACH, false);
         m.put("hit", r.hit());
         if (r.hit()) {
@@ -1154,7 +1053,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return m;
     }
 
-    /** GET /control/commands — the command tree metadata, so the dashboard can auto-generate its palette / forms. */
     private List<Map<String, Object>> commandList() {
         final List<Map<String, Object>> out = new ArrayList<>();
         for (final Command cmd : COMMAND.getCommands()) {
@@ -1171,15 +1069,14 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return out;
     }
 
-    /** Renders the bot's surroundings (vanilla map-color indices from {@link MapGenerator}) to a PNG. */
     private static byte[] renderMapPng(final int size) {
-        final byte[] data = MapGenerator.generateMapData(size, false); // false = follow the player chunk (smooth), not the vanilla map grid
-        final Brightness[] shades = Brightness.values();               // index 0..3 == shade id (LOW/NORMAL/HIGH/LOWEST)
+        final byte[] data = MapGenerator.generateMapData(size, false);
+        final Brightness[] shades = Brightness.values();
         final byte[] rgb = new byte[size * size * 3];
         for (int i = 0; i < data.length; i++) {
             final int b = data[i] & 0xFF;
-            final int baseRgb = MAP_BLOCK_COLOR.getColor(b >> 2);       // packed RGB of the base map color
-            final int mod = shades[b & 3].modifier;                    // shade multiplier (180/220/255/135)
+            final int baseRgb = MAP_BLOCK_COLOR.getColor(b >> 2);
+            final int mod = shades[b & 3].modifier;
             final int o = i * 3;
             rgb[o]     = (byte) ((baseRgb >> 16 & 0xFF) * mod / 255);
             rgb[o + 1] = (byte) ((baseRgb >> 8 & 0xFF) * mod / 255);
@@ -1204,7 +1101,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return def;
     }
 
-    /** Map side must be a multiple of 16 (whole chunks) within a sane range. */
     private static int clampSize(final int size) {
         final int s = Math.max(64, Math.min(512, size));
         return (s / 16) * 16;
@@ -1225,7 +1121,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         res.headers().set(HttpHeaderNames.CONTENT_TYPE, "image/png");
         res.headers().set(HttpHeaderNames.CONTENT_LENGTH, buf.readableBytes());
         res.headers().set(HttpHeaderNames.ACCESS_CONTROL_ALLOW_ORIGIN, "*");
-        // World coord at the image centre + side length (blocks), so the client can pan it precisely (1 block/px).
         res.headers().set("X-Center-X", Integer.toString(centerX));
         res.headers().set("X-Center-Z", Integer.toString(centerZ));
         res.headers().set("X-Size", Integer.toString(size));
@@ -1234,7 +1129,6 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         ctx.writeAndFlush(res).addListener(ChannelFutureListener.CLOSE);
     }
 
-    /** Same as respondBytes, plus the content hash so the client can ask "only if changed" next time. */
     private void respondBytes(final ChannelHandlerContext ctx, final byte[] data, final String hash) {
         final ByteBuf buf = Unpooled.wrappedBuffer(data);
         final FullHttpResponse res = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK, buf);
@@ -1268,14 +1162,13 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         return "";
     }
 
-    /** Deflate-compressed binary body (the voxel chunk feed); the client inflates it. */
     private void respondBytes(final ChannelHandlerContext ctx, final byte[] data) {
         final ByteBuf buf = Unpooled.wrappedBuffer(data);
         final FullHttpResponse res = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK, buf);
         res.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/octet-stream");
         res.headers().set(HttpHeaderNames.CONTENT_LENGTH, buf.readableBytes());
         res.headers().set(HttpHeaderNames.ACCESS_CONTROL_ALLOW_ORIGIN, "*");
-        res.headers().set("X-Encoding", "deflate");                       // custom: client inflates (not HTTP Content-Encoding)
+        res.headers().set("X-Encoding", "deflate");
         res.headers().set("Access-Control-Expose-Headers", "X-Encoding");
         res.headers().set(HttpHeaderNames.CACHE_CONTROL, "no-store");
         ctx.writeAndFlush(res).addListener(ChannelFutureListener.CLOSE);

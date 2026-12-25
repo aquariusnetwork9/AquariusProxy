@@ -21,12 +21,6 @@ import java.util.Optional;
 import static com.aquarius.Globals.DATABASE_LOG;
 import static com.aquarius.Globals.OBJECT_MAPPER;
 
-/**
- * Relational data access for the stash system. Unlike the proxy's time-series stat databases this is a
- * plain CRUD DAO over the shared jdbi handle (no Redis insert-queue / lock model — there is one writer,
- * the bot). Self-provisions its schema from {@code resources/stash/schema.sql} on {@link #init()} so no
- * manual {@code psql} step is needed. Implements the queries from stashBot CONTEXT.md section 5.
- */
 public class StashDatabase {
     private final QueryExecutor queryExecutor;
     private volatile List<KitType> catalogCache = List.of();
@@ -36,8 +30,6 @@ public class StashDatabase {
     }
 
     private Jdbi jdbi() { return queryExecutor.jdbi(); }
-
-    // ---------------------------------------------------------------- lifecycle
 
     public void init() {
         try {
@@ -56,8 +48,6 @@ public class StashDatabase {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
-
-    // ---------------------------------------------------------------- catalog
 
     public synchronized List<KitType> loadCatalog() {
         try {
@@ -96,7 +86,6 @@ public class StashDatabase {
         return null;
     }
 
-    /** Insert or update a kit definition (+ its contents + computed signature). Used by the seed command. */
     public void upsertKit(final String name, final @Nullable String display, final @Nullable String color,
                           final String strictness, final List<ContentItem> contents) {
         try {
@@ -121,7 +110,6 @@ public class StashDatabase {
         }
     }
 
-    /** Seed/replace the catalog from a kits.json array (name, display_name, color, match_strictness, contents[]). */
     public int seedFromJson(final String jsonText) {
         try {
             tools.jackson.databind.JsonNode arr = OBJECT_MAPPER.readTree(jsonText);
@@ -160,8 +148,6 @@ public class StashDatabase {
         }
     }
 
-    // ---------------------------------------------------------------- chests
-
     public int upsertChest(final String dim, final int x, final int y, final int z, final boolean isDouble, final String role) {
         try {
             return jdbi().withHandle(h -> h.createUpdate(
@@ -175,7 +161,6 @@ public class StashDatabase {
         }
     }
 
-    /** Set (or create) a chest with an explicit role — used to mark outgoing chests. */
     public int setChestRole(final String dim, final int x, final int y, final int z, final String role) {
         try {
             return jdbi().withHandle(h -> h.createUpdate(
@@ -189,7 +174,6 @@ public class StashDatabase {
         }
     }
 
-    /** A chest's label (or null) — used for customer-facing manifests so raw coords never leak. */
     public @Nullable String chestLabel(final int chestId) {
         try {
             return jdbi().withHandle(h -> h.createQuery("SELECT label FROM chests WHERE id=:id").bind("id", chestId)
@@ -203,7 +187,6 @@ public class StashDatabase {
         run("UPDATE chests SET reachable=:r WHERE id=:id", q -> q.bind("r", reachable).bind("id", chestId));
     }
 
-    /** Register (or re-flag) a per-order outgoing chest with an optional human label. */
     public int setOutgoingChest(final String dim, final int x, final int y, final int z, final @Nullable String label) {
         try {
             return jdbi().withHandle(h -> h.createUpdate(
@@ -237,8 +220,6 @@ public class StashDatabase {
             rs.getString("role"), rs.getBoolean("reachable"));
     }
 
-    // ---------------------------------------------------------------- scans + shulkers
-
     public int startScan() {
         try {
             return jdbi().withHandle(h -> h.createUpdate("INSERT INTO scans(status) VALUES('running')")
@@ -271,7 +252,6 @@ public class StashDatabase {
                 .bind("name", customName).bind("color", color).bind("hash", cl.contentHash()).bind("contents", contentsJson));
     }
 
-    /** Distinct content signatures in the latest complete scan that aren't matched to a kit (for {@code .ss dump}). */
     public List<String> unknownSignatures() {
         try {
             return jdbi().withHandle(h -> h.createQuery(
@@ -285,8 +265,6 @@ public class StashDatabase {
             return List.of();
         }
     }
-
-    // ---------------------------------------------------------------- orders: intake / reserve
 
     public int createOrder(final String discordUserId, final @Nullable String channelId) {
         try {
@@ -305,7 +283,6 @@ public class StashDatabase {
             q -> q.bind("o", orderId).bind("k", kitTypeId).bind("q", qtyRequested));
     }
 
-    /** Atomic soft-hold (doc section 5): reserve up to {@code qty} free shulkers of a kit; returns the number held. */
     public int softHold(final int kitTypeId, final int qty, final int orderId) {
         try {
             return jdbi().inTransaction(h -> {
@@ -330,7 +307,6 @@ public class StashDatabase {
             q -> q.bind("m", minutes).bind("id", orderId));
     }
 
-    /** Reaper: release shulkers held by expired unpaid orders and mark those orders expired. Returns # expired. */
     public int releaseExpiredHolds() {
         try {
             return jdbi().inTransaction(h -> {
@@ -363,7 +339,6 @@ public class StashDatabase {
         run("UPDATE orders SET manifest_posted=TRUE WHERE id=:id", q -> q.bind("id", orderId));
     }
 
-    /** Cancel an order if it hasn't started filling; releases its holds. Returns true if cancelled. */
     public boolean cancelOrder(final int orderId) {
         try {
             return jdbi().inTransaction(h -> {
@@ -397,9 +372,6 @@ public class StashDatabase {
         }
     }
 
-    // ---------------------------------------------------------------- fulfillment
-
-    /** Pick a free outgoing chest (doc section 5) and assign it to the order. Null if none free. */
     public @Nullable ChestRow assignOutgoingChest(final int orderId) {
         try {
             return jdbi().inTransaction(h -> {
@@ -441,7 +413,6 @@ public class StashDatabase {
         run("UPDATE shulkers SET withdrawn=TRUE WHERE id=:id", q -> q.bind("id", shulkerId));
     }
 
-    /** Release any still-reserved (not yet withdrawn) shulkers held by an order — after a fill or on failure. */
     public void releaseRemaining(final int orderId) {
         run("UPDATE shulkers SET reserved=FALSE, reserved_by_order=NULL WHERE reserved_by_order=:id AND NOT withdrawn",
             q -> q.bind("id", orderId));
@@ -487,8 +458,6 @@ public class StashDatabase {
             return List.of();
         }
     }
-
-    // ---------------------------------------------------------------- helper
 
     private interface Binder { org.jdbi.v3.core.statement.Update apply(org.jdbi.v3.core.statement.Update u); }
 

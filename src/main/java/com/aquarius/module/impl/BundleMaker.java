@@ -118,8 +118,6 @@ public class BundleMaker extends AbstractFieldModule {
         }
     }
 
-    // ---------------------------------------------------------------- items
-
     private boolean real(@Nullable ItemStack s) {
         return s != null && s != Container.EMPTY_STACK && s.getAmount() > 0 && s.getId() != ItemRegistry.AIR.id();
     }
@@ -207,8 +205,6 @@ public class BundleMaker extends AbstractFieldModule {
     private static InventoryAction right(int slot) { return new ClickItem(0, slot, ClickItemAction.RIGHT_CLICK); }
 
     private static InventoryAction shift(int slot) { return new ShiftClick(0, slot, ShiftClickItemAction.LEFT_CLICK); }
-
-    // ---------------------------------------------------------------- the grid planner
 
     private boolean loose(Slot s) {
         return isBundle(s.stack()) && bundleContents(s.stack()).isEmpty() && eligibleColour(s.stack());
@@ -363,8 +359,6 @@ public class BundleMaker extends AbstractFieldModule {
         go(State.DEPOSIT);
     }
 
-    // ---------------------------------------------------------------- chests
-
     private @Nullable BlockPos leatherPos() { return cfg().leatherSet ? new BlockPos(cfg().leatherX, cfg().leatherY, cfg().leatherZ) : null; }
     private @Nullable BlockPos stringPos() { return cfg().stringSet ? new BlockPos(cfg().stringX, cfg().stringY, cfg().stringZ) : null; }
     private @Nullable BlockPos dyePos() { return cfg().dyeSet ? new BlockPos(cfg().dyeX, cfg().dyeY, cfg().dyeZ) : null; }
@@ -495,8 +489,6 @@ public class BundleMaker extends AbstractFieldModule {
         closeContainer();
         finish("supplies ran out after " + rounds + " rounds");
     }
-
-    // ---------------------------------------------------------------- status
 
     private String gridText() {
         Container c = openContainerId() == 0 ? openContainer() : null;

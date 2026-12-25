@@ -20,13 +20,6 @@ import java.util.Map;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
 
-/**
- * Discord interactive panel for {@link VillagerTrader}: enable/disable, a dropdown that toggles individual
- * configured trades on/off, a log-to-Discord toggle, and an interact-timeout modal. Adding/editing trades stays
- * on the {@code .trader add} / {@code .trader set} commands — those need the item registry + block-position
- * validation that a panel can't cleanly provide. Posted with {@code .trader panel}; shared plumbing lives in
- * {@link DiscordPanel}.
- */
 public final class VillagerTraderPanel extends DiscordPanel {
 
     private static final String PREFIX = "vt:";

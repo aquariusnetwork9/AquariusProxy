@@ -19,15 +19,6 @@ import java.util.Map;
 import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.*;
 
-/**
- * Auto-accepts "/tpa" requests on 6b6t with "/tpy &lt;name&gt;", ported from the already-proven
- * client-side {@code tpy-accept} Fabric mod (same whitelist-gated design, same
- * {@link SixB6TTpaRequestParser} chat-shape gate against the player-chat-spoof risk).
- *
- * No global cooldown -- several whitelisted accounts can request at once, so the repeat guard is
- * per requester. Accepts are still queued and drained one per {@code sendSpacingMs} on the client
- * tick (never sent straight from the chat handler) so a burst cannot look like chat-spam to 6b6t.
- */
 public class SixB6TTpaAutoAccept extends Module {
     private final Map<String, Long> lastAccepted = new HashMap<>();
     private final Deque<String> pending = new ArrayDeque<>();
@@ -54,8 +45,6 @@ public class SixB6TTpaAutoAccept extends Module {
     }
 
     public void handleConnect(ClientConnectEvent event) {
-        // A reconnect makes both stale: the queue would target a dead connection, and a repeat
-        // guard from before the disconnect should not suppress a fresh request after rejoining.
         pending.clear();
         lastAccepted.clear();
     }

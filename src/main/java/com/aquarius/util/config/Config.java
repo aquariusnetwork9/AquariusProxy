@@ -53,8 +53,6 @@ public final class Config {
         public boolean alwaysRefreshOnLogin = false;
         public int maxRefreshIntervalMins = 360; // 6 hrs
         public boolean useClientConnectionProxy = false;
-        // 6b6t's in-game auth-plugin password for cracked accounts (sent as "/login <password>" in
-        // the auth lobby) -- unrelated to the Microsoft account credentials above.
         public String crackedLoginPassword = "";
 
         public enum AccountType {
@@ -185,12 +183,8 @@ public final class Config {
             public final AquariusMiner aquariusMiner = new AquariusMiner();
             public final Regear regear = new Regear();
             public final KitMaker kitMaker = new KitMaker();
-            /** Named kit profiles — one editable place for every "kit" the gear flows use (spawn regear, nether-flight
-             *  gear-up, e-bounce elytra resupply). Each module points at a profile by name; see {@link #kitProfile}.
-             *  Seeded to replicate the shipped per-flow behaviour, so nothing changes until a profile is edited. */
             public final java.util.List<KitProfile> kits = KitProfile.defaults();
 
-            /** Resolve a kit profile by name (case-insensitive); {@code null} if none — callers fall back to legacy fields. */
             public KitProfile kitProfile(String name) {
                 if (name == null || name.isBlank()) return null;
                 for (KitProfile k : kits) if (k.name.equalsIgnoreCase(name)) return k;
@@ -211,211 +205,102 @@ public final class Config {
             public final Litematica litematica = new Litematica();
             public final HighwayBuilder highwayBuilder = new HighwayBuilder();
 
-            /**
-             * PearlDrop — the DEPOSIT side of pearl stasis (the counterpart to {@link PearlPlus}, which pulls).
-             * The bot walks to a pearl stasis chamber (a 1x1 water/bubble column >= {@link PearlDrop#minWaterDepth}
-             * deep with soul sand at the bottom and a trapdoor on top), sneak-overhangs the rim, aims at the centre
-             * of the soul-sand block and throws a pearl into the column, then backs away. Can scan loaded chunks
-             * for chambers and is driven by other modules (e.g. a stash-mover) via {@code MODULE.get(PearlDrop.class)}.
-             * Read everywhere via {@code CONFIG.client.extra.pearlDrop.*}.
-             */
             public static class PearlDrop {
-                /** Whether the module is enabled on startup. */
                 public boolean enabled = false;
-                /** Minimum water/bubble-column depth (inclusive of a waterlogged-trapdoor top cell) to count as a chamber. */
                 public int minWaterDepth = 5;
-                /** Horizontal radius (blocks) of a {@code scan}. Bounds cost — only loaded chunks are read. */
                 public int scanRadius = 48;
-                /** Vertical half-range (blocks, +/- the bot's Y) scanned for soul-sand anchors. Bounds cost. */
                 public int scanYRange = 24;
-                /** Default number of pearls to deposit per chamber. */
                 public int pearlsPerChamber = 1;
-                /** Search radius (blocks) around the coords given to a targeted deposit when locating a chamber. */
                 public int coordTolerance = 2;
-                /** If the chamber's trapdoor is open on arrival, right-click it shut first so the pearl is held. */
                 public boolean closeOpenTrapdoor = true;
-                /** Eye height (blocks above feet) used to compute the look angle; ~1.27 while sneaking. */
                 public double eyeHeight = 1.27;
-                /** Input priority for the manual sneak/aim/throw inputs (must beat Baritone's). */
                 public int inputPriority = 5000;
-                /** Ticks of near-zero movement at the ledge before the bot is considered centred + ready to throw. */
                 public int centerStallTicks = 6;
-                /** Ticks between consecutive pearl throws into the same chamber (clears the ~1s ender-pearl cooldown). */
                 public int throwSpacingTicks = 25;
-                /** Ticks to wait for a thrown pearl to leave the inventory before retrying the click. */
                 public int throwTimeoutTicks = 40;
-                /** Max click retries per pearl before giving up on a chamber. */
                 public int maxThrowRetries = 3;
-                /** Horizontal distance (blocks) from the column centre that counts as safely backed onto the rim. */
                 public double retreatDistance = 1.0;
-                /** Timeout (ticks) for pathing to the rim. */
                 public int pathTimeoutTicks = 200;
-                /** Timeout (ticks) for the sneak-overhang approach. */
                 public int approachTimeoutTicks = 120;
-                /** Timeout (ticks) for the retreat. */
                 public int retreatTimeoutTicks = 80;
-                /** After a throw empties the inventory slot, confirm the pearl actually registered as an entity
-                 *  inside the target column (not just that it left the inventory) before crediting it as thrown. */
                 public boolean verifyLanding = true;
-                /** Ticks to wait for {@code verifyLanding}'s post-throw occupancy check before treating the throw
-                 *  as missed and retrying. */
                 public int landingVerifyTicks = 10;
             }
 
-            /**
-             * Bridge — generic bidirectional link to the ProxyBridge client mod (a Meteor addon, MC 1.21.4) over the
-             * {@code proxybridge:main} plugin channel. Pushes feature data the mod can render (live waypoints) and
-             * routes allow-listed commands the mod sends back. Read everywhere via {@code CONFIG.client.extra.bridge.*}.
-             */
             public static class Bridge {
-                /** Whether the module is enabled on startup. */
                 public boolean enabled = false;
-                /** Publish PearlDrop's empty stasis chambers to the mod as the {@code pearldrop.empties} waypoint group. */
                 public boolean autoPublishPearlDrop = true;
-                /** Strip {@code proxybridge:main} from the client's {@code minecraft:register} so the real server never sees it. */
                 public boolean stripRegisterChannel = true;
-                /** Also send waypoints to spectator connections (default: controlling player only). */
                 public boolean broadcastToSpectators = false;
-                /** Minimum ticks between waypoint-source polls/publishes (20 = ~1s). */
                 public int publishIntervalTicks = 20;
-                /** Command names the mod is allowed to invoke via {@code cmd/invoke} (first token, case-insensitive). */
                 public ArrayList<String> invokeAllowList =
                     new ArrayList<>(java.util.List.of("pearldrop", "pd", "pearlplus", "swap"));
             }
 
-            /**
-             * Litematica auto-builder — loads a {@code .litematic} / {@code .nbt} schematic and rebuilds it in the
-             * world via Baritone, restocking materials from nearby chests and placed shulker boxes. Read everywhere
-             * via {@code CONFIG.client.extra.litematica.*}; the Discord panel and commands mutate it directly.
-             */
             public static class Litematica {
-                /** Whether the module is enabled (armed) on startup. */
                 public boolean enabled = false;
-                /** Directory schematic files are loaded from / uploaded into. */
                 public String schematicsDir = "run/schematics";
-                /** The currently loaded schematic file name (within {@link #schematicsDir}). */
                 public String schematicFile = "";
-                /** World origin the schematic's minimum corner is built at. */
                 public int originX = 0;
                 public int originY = 0;
                 public int originZ = 0;
-                /** Whether an origin has been set (a build won't start until it has). */
                 public boolean originSet = false;
-                /** Restock from chests / barrels. */
                 public boolean restockFromChests = true;
-                /** Restock from placed shulker boxes (opened like a chest). */
                 public boolean restockFromShulkers = true;
-                /** Horizontal radius (blocks) to search for restock containers. */
                 public int restockRadius = 16;
-                /** Vertical band (± blocks from the bot's feet) to search for restock containers. */
                 public int restockVerticalRange = 8;
-                /** Ticks to wait for a place to settle before retrying / skipping (lag rejects places silently). */
                 public int settleTicks = 8;
-                /**
-                 * Pipelined placing for plain blocks (any face, no facing, one click): no turn or settle per block, several
-                 * placed in one tick from a budget like 2b2t's (about 9 at once, then 1 a tick), checked afterwards.
-                 */
                 public boolean fastPlace = false;
-                /** Places it may send at once after a pause (2b2t takes about 9; 4 leaves room for its slower refill after a burst). */
                 public int fastBurst = 4;
-                /** Places the budget regains each tick. */
                 public double fastRefill = 1.0;
-                /** Ticks the held item must stay the same before pipelined places go out with it. */
                 public int fastHandTicks = 4;
-                /** Fly (elytra + rockets) to standing spots well above or far from the bot instead of pillaring with scaffold. */
                 public boolean elytraTravel = false;
-                /** Fly when the spot is at least this many blocks higher (or lower)... */
                 public int elytraMinRise = 5;
-                /** ...or at least this far away sideways. */
                 public int elytraMinDistance = 24;
-                /** Put the chestplate back on after landing. */
                 public boolean elytraSwapBack = true;
-                /** Attempts at a single placement before it is skipped (floating / repeatedly rejected). */
                 public int maxPlaceRetries = 3;
-                /** Soft-pause the build while a non-self player is within {@link #playerPauseRange} blocks. */
                 public boolean pauseOnPlayer = false;
                 public double playerPauseRange = 48.0;
-                /** Max distance (eyes to block centre) the bot places from. Vanilla allows ~5.5; keep a margin. */
                 public double reach = 4.5;
-                /** When nothing is in reach, path to within this many blocks of the next block. */
                 public int approachRange = 3;
-                /** Block the pathfinder may pillar / bridge with (and that's removed again at the end). */
                 public String scaffoldItem = "netherrack";
                 public int maxFallHeight = 8;
-                /** Remove leftover scaffold in and around the build box when the build is done. */
                 public boolean removeScaffold = true;
-                /** Break a block placed in the wrong state (orientation) and retry it another way. */
                 public boolean fixMistakes = true;
-                /** Out of a material with no stock left: "pause" (alert, wait for skip / refill) or "continue". */
                 public String onMissing = "pause";
-                /** Verbose step trace in the console. */
                 public boolean debug = false;
-                /** Per block state, which placement candidate worked (learned when the first guess was wrong). */
                 public final java.util.Map<String, Integer> learnedRecipes = new java.util.HashMap<>();
 
-                /** Storage area (chests full of shulkers): a box if set, else every chest within
-                 *  {@link #restockRadius} of the build origin. */
                 public boolean storageSet = false;
                 public int storageX1, storageY1, storageZ1, storageX2, storageY2, storageZ2;
-                /** Chest that emptied shulkers are put into on each trip back (if unset: the chest the bot takes from). */
                 public boolean emptiesSet = false;
                 public int emptiesX, emptiesY, emptiesZ;
-                /** Shulkers carried per trip (0 = as many as fit, keeping {@link #keepFreeSlots} free). */
                 public int carryShulkers = 0;
-                /** Inventory slots kept free for loose building stacks taken out of carried shulkers. */
                 public int keepFreeSlots = 6;
-                /** How far ahead (open cells in build order) a trip is planned for. */
                 public int demandWindow = 6000;
-                /** Open shulkers the bot only needs a little from at the storage and put them back, instead of carrying them. */
                 public boolean kitShulkers = true;
-                /** On a storage trip, open carried shulkers the bot needs less than half of, take that, and put them back. */
                 public boolean handBack = true;
-                /** Craft what the bot is out of from what it carries (AutoCrafter; carries its own crafting table). */
                 public boolean craftMissing = false;
-                /** Place against an existing neighbour block like a normal client where there is one; airplace only
-                 *  into open air (off = always airplace). */
                 public boolean neighbourClick = true;
-                /** Keep extra build shulkers in the bot's ender chest (needs an ender chest + a silk-touch pickaxe). */
                 public boolean useEnderChest = false;
-                /** With {@link #useEnderChest}: extra whole shulkers a storage trip brings for the ender chest. */
                 public int enderChestShulkers = 12;
-                /** Build series (split schematic folder inside {@link #schematicsDir}); empty = single schematic. */
                 public String seriesDir = "";
                 public int seriesPart = -1;
-                /** Name this bot claims series parts under (empty = account name). */
                 public String fleetName = "";
-                /** Split defaults. */
                 public int splitBlocks = 20000;
             }
 
-            /**
-             * HighwayBuilder — automated nether-highway construction, modelled on Meteor Client's module. Clears a
-             * tunnel profile and lays an obsidian road in one of the 8 highway directions (4 cardinals + 4 diagonals),
-             * restocking the building block from nearby chests / placed shulker boxes. Baritone handles the movement
-             * (it paths to each break/place target), so this only owns the profile geometry + a job state machine.
-             */
             public static class HighwayBuilder {
-                /** Whether the module is enabled (armed) on startup. */
                 public boolean enabled = false;
-                /** Build direction: north|south|east|west|ne|nw|se|sw. */
                 public String direction = "north";
-                /** Blocks of road to EACH side of the centre line (0 => 1-wide; 2 => 5-wide). */
                 public int width = 2;
-                /** Air clearance to dig out above the road surface (head + flight room). */
                 public int clearHeight = 3;
-                /** Lay the road surface (needed for the bot to walk forward). */
                 public boolean floor = true;
-                /** Place a 1-high railing on the two outer edges instead of clearing above them. */
                 public boolean walls = false;
-                /** Building-block item name (must be in inventory / restock containers). */
                 public String block = "obsidian";
-                /** Build at the bot's current Y when started; else at {@link #roadY}. */
                 public boolean useCurrentY = true;
-                /** Fixed road-surface Y when {@link #useCurrentY} is off (nether highway band ~120). */
                 public int roadY = 120;
-                /** Stop after this many blocks along the line (0 = until stopped / world border). */
                 public int targetDistance = 0;
-                /** Centre-line start (set on start). */
                 public boolean originSet = false;
                 public int originX = 0;
                 public int originZ = 0;
@@ -434,25 +319,16 @@ public final class Config {
                 public int lowObsidian = 16;
                 public int obsidianTarget = 128;
                 public int minToolDurability = 30;
-                /** Restock the building block from chests / barrels / placed shulker boxes. */
                 public boolean restockFromChests = true;
                 public boolean restockFromShulkers = true;
                 public int restockRadius = 16;
                 public int restockVerticalRange = 8;
-                /** Ticks to wait for a break/place to settle before retrying / skipping (lag rejects actions silently). */
                 public int settleTicks = 10;
-                /** Attempts at a single block before it is skipped. */
                 public int maxRetries = 4;
-                /** Soft-pause while a non-self player is within {@link #playerPauseRange} blocks. */
                 public boolean pauseOnPlayer = false;
                 public double playerPauseRange = 48.0;
             }
 
-            /**
-             * PearlPlus — stasis-pearl loader baked in from the PearlPlus 2.2.1 plugin (by duccss / steve2b2t).
-             * Players whisper "load" / "load &lt;id&gt;" and the bot pulls their pearl. Holds per-player stored
-             * pearls + a whitelist. Read everywhere via {@code CONFIG.client.extra.pearlPlus.*}.
-             */
             public static class PearlPlus {
                 public final AutoLoadConfig autoLoad = new AutoLoadConfig();
                 public final AutoDetectConfig autoDetect = new AutoDetectConfig();
@@ -479,25 +355,20 @@ public final class Config {
                     public boolean enabled = true;
                     public boolean temporaryMode = false;
                     public boolean distanceCheck = false;
-                    public int temporaryRemovalRange = 32; // blocks
+                    public int temporaryRemovalRange = 32;
                 }
 
-                /** HTTP API for the PearlPlus client mod (from PearlPlusWebAPI). Off by default. */
                 public static final class WebApi {
                     public boolean enabled = false;
                     public String bindHost = "0.0.0.0";
                     public int port = 8080;
-                    /** Master token: may load/view pearls for any player. */
                     public String authToken = UUID.randomUUID().toString();
                     public boolean masterTokenEnabled = true;
                     public boolean rateLimiter = true;
                     public int rateLimitRequestsPerMinute = 30;
-                    /** Failed logins allowed per minute across all callers before bad tokens get 429. 0 = off. */
                     public int authFailuresPerMinute = 60;
-                    /** Players with at least one registered pearl can get their own token from the mod (Mojang-verified). */
                     public boolean selfServiceEnabled = true;
                     public int selfServiceCooldownMinutes = 10;
-                    /** Per-user tokens keyed by lowercase Minecraft name. Only a SHA-256 hash of each token is stored. */
                     public final Map<String, ApiUser> users = new LinkedHashMap<>();
 
                     public static final class ApiUser {
@@ -545,83 +416,36 @@ public final class Config {
                 public boolean taskCommandExecutedNotification = true;
             }
 
-            /**
-             * VillagerTrader — automatic villager buying/selling baked in from the AquariusProxyVillagerTrader
-             * 2.0.3 plugin (by rfresh2). Runs configured trades one at a time: restocks inputs from chests,
-             * trades with the nearest matching-profession villager, then stores the bought items.
-             * Read everywhere via {@code CONFIG.client.extra.villagerTrader.*}.
-             */
             public static class VillagerTrader {
                 public boolean enabled = false;
                 public long waitForInteractTimeoutTicks = 20L;
                 public boolean logTradeStatusToDiscord = false;
-                /**
-                 * When true, the trader remembers which configured trades each villager can fulfill (learned by
-                 * opening it once) and on later sweeps only revisits villagers known to offer the current trade,
-                 * skipping villagers that offer none of the configured trades. Dramatically cuts the
-                 * open-every-villager churn in a large trading hall. The learned map is in-memory and is rebuilt
-                 * on (re)connect and whenever the trade list changes. Disable to fall back to the legacy
-                 * profession-only sweep (open every villager of the matching profession every time).
-                 */
                 public boolean targetKnownVillagers = true;
 
                 public LinkedHashMap<String, Trade> trades = new LinkedHashMap<>();
 
-                /**
-                 * Named trade groups. A member trade (one whose {@link Trade#group} equals a key here) shares this
-                 * group's INPUT supply profile — give-1/give-2 chests, restock stacks &amp; thresholds, carry caps,
-                 * overflow chest and post-trade store mode — instead of using its own. The trade still keeps its own
-                 * output chest + store threshold + offer (profession/items/enchants/per-trade max). Configure the
-                 * emerald (+book) supply once on the group; every member buys from it. An emerald-EARNING member
-                 * (its {@code outputItem == emerald}) is the exception: it keeps its OWN input chest (the sell-item
-                 * source) and its emerald output is kept, not stored — that is what refills the group.
-                 */
                 public LinkedHashMap<String, TradeGroup> groups = new LinkedHashMap<>();
 
-                /**
-                 * When every enabled trade is supply-exhausted (no emeralds and no earner can produce), the trader
-                 * parks (idles in place instead of wandering) and re-probes the supply chests every this-many ticks,
-                 * auto-resuming once supply returns. 20 ticks = 1s.
-                 */
                 public long idleRecheckTicks = 200L;
 
-                /**
-                 * Shared input-supply profile for a {@link Trade#group}. Mirrors the per-trade resupply fields it
-                 * replaces for grouped spending trades.
-                 */
                 public static class TradeGroup {
                     public boolean enabled = true;
                     public BlockPos inputItem1Chest = BlockPos.ZERO;
                     public BlockPos inputItem2Chest = BlockPos.ZERO;
-                    /** Stacks to take per restock. For emeralds this is stacks of emeralds, a block counting as 9. */
                     public int inputItem1RestockStacks = 4;
                     public int inputItem1RestockCountThreshold = 64;
                     public int inputItem2RestockStacks = 4;
                     public int inputItem2RestockCountThreshold = 64;
-                    /** Hard ceiling (in stacks) on carried input 1; 0 = no cap (default — leaves emeralds untouched). */
                     public int inputItem1MaxCarryStacks = 0;
-                    /** Hard ceiling (in stacks) on carried input 2; default 2 (e.g. books). 0 = no cap. */
                     public int inputItem2MaxCarryStacks = 2;
                     public Trade.PostTradeStoreMode postTradeStoreMode = Trade.PostTradeStoreMode.NONE;
                     public BlockPos overflowChestPos = BlockPos.ZERO;
-                    /**
-                     * Self-refill: when carried emeralds fall below this, the trader prefers running the group's
-                     * emerald-earning trades to top up before continuing to spend. 0 = passive (rely on the normal
-                     * round-robin to reach the earner on its own).
-                     */
                     public int minEmeralds = 0;
-                    /**
-                     * After the bot finishes this group's run of trades, idle in place for this many SECONDS before
-                     * moving on / starting the next sweep — gives the group's villagers time to restock their offers
-                     * instead of hammering them in a tight loop. Every member trade INHERITS this (its own
-                     * {@link Trade#cycleCooldownSeconds} is ignored while grouped). Default 60; 0 = no wait. Clamped [0, 1200] on read.
-                     */
                     public int cycleCooldownSeconds = 60;
                 }
 
                 public static class Trade {
                     public boolean enabled = true;
-                    /** Name of the {@link TradeGroup} this trade belongs to, or "" = ungrouped (uses its own resupply; legacy behavior). */
                     public String group = "";
                     public com.aquarius.module.impl.VillagerTrader.VillagerProfession villagerProfession = com.aquarius.module.impl.VillagerTrader.VillagerProfession.CLERIC;
                     public String inputItem1 = ItemRegistry.AIR.name();
@@ -635,30 +459,11 @@ public final class Config {
                     public int inputItem2RestockStacks = 4;
                     public int inputItem2RestockCountThreshold = 64;
                     public int outputItemStoreCountThreshold = 64;
-                    /**
-                     * Hard ceiling (in stacks) on how much of input item 2 the bot will carry. At the start of
-                     * each trade cycle, if it holds more than this, it deposits the excess back into
-                     * {@code inputItem2Chest}, leaving exactly this many stacks. Prevents the trader from
-                     * hoarding stacks of a shared input (e.g. books) it pulled but never sold. 0 = no cap.
-                     */
                     public int inputItem2MaxCarryStacks = 2;
-                    /** Hard ceiling (in stacks) on carried input item 1, mirroring {@link #inputItem2MaxCarryStacks}. 0 = no cap (default — leaves emeralds untouched). */
                     public int inputItem1MaxCarryStacks = 0;
                     public int maxInput1PerTrade = 99;
                     public int maxInput2PerTrade = 99;
-                    /**
-                     * After the bot finishes this trade's sweep (when ungrouped — a trade "by itself"), idle in place
-                     * for this many SECONDS before moving on, letting its villagers restock. IGNORED while the trade
-                     * is in a group (it inherits {@link TradeGroup#cycleCooldownSeconds} instead). Default 0 = no wait
-                     * (a lone trade keeps sweeping continuously unless you opt in); groups default to 60. Clamped [0, 1200] on read.
-                     */
                     public int cycleCooldownSeconds = 0;
-                    /**
-                     * Buy only while the villager asks its normal price, and stop before the next restock would raise
-                     * it (about half of an offer per restock, see
-                     * {@link com.aquarius.feature.trader.VillagerPricing}). Off = buy everything on offer, up to
-                     * {@link #maxInput1PerTrade} each.
-                     */
                     public boolean priceControlEnabled = true;
                     public PostTradeStoreMode postTradeStoreMode = PostTradeStoreMode.NONE;
                     public enum PostTradeStoreMode {
@@ -691,995 +496,414 @@ public final class Config {
                 }
             }
 
-            /**
-             * ElytraPilot — autopilot elytra flight. The executor already simulates elytra glide +
-             * firework propulsion ({@code Bot.travelFallFlying} / {@code tickEntities}); this module is just
-             * the guidance loop: deploy, steer via yaw/pitch, fire fireworks, and land. Read everywhere via
-             * {@code CONFIG.client.extra.elytraPilot.*}. Requires an elytra worn + fireworks in the hotbar.
-             */
             public static class ElytraPilot {
-                /** Compass directions of the 2b2t nether highways radiating from (0,0). */
                 public enum HighwayDir { N, S, E, W, NE, SE, NW, SW }
 
-                /** Whether the module is enabled on startup. */
                 public boolean enabled = false;
 
-                /**
-                 * Fly to a fixed X/Z coordinate (then auto-land near it) when true; otherwise free-fly the
-                 * {@link #heading} bearing until stopped. Set by the command (to / heading).
-                 */
                 public boolean hasTarget = false;
 
-                /** Target X (block coord), used when {@link #hasTarget}. */
                 public int targetX = 0;
-                /** Target Z (block coord), used when {@link #hasTarget}. */
                 public int targetZ = 0;
 
-                /**
-                 * Long-haul flight profile (the efficient way to cover huge distances): firework-CLIMB to
-                 * {@link #glideCeilingY}, then GLIDE down to {@link #glideFloorY} with almost no fireworks, then
-                 * climb again. 2b2t allows ascent well above y10000, so a high ceiling means most of the trip is
-                 * free elytra glide and fireworks are only spent on the periodic climbs. Absolute Y values.
-                 */
                 public int glideCeilingY = 2000;
 
-                /** Glide down to this Y, then firework-climb back to {@link #glideCeilingY}. */
                 public int glideFloorY = 1000;
 
-                /**
-                 * Nose-down pitch (degrees) held while gliding. About +2 gives the best glide ratio — the most
-                 * horizontal distance per block of altitude lost. (Minecraft pitch: positive = nose down.)
-                 */
                 public float glidePitch = 2.0f;
 
-                /**
-                 * Nose-up pitch MAGNITUDE (degrees) held while firework-climbing; applied as negative. About 40-45
-                 * maximises height gained per firework (height over forward speed).
-                 */
                 public float climbPitch = 42.0f;
 
-                /**
-                 * Assumed glide ratio (blocks forward per block of altitude lost) used to decide how early to begin
-                 * the final descent toward a target. ~6 is a safe, slightly conservative elytra glide ratio.
-                 */
                 public double glideRatio = 6.0;
 
-                /** Approximate ground height at the target, used for descent timing/aim (no per-target terrain probe). */
                 public int approxGroundY = 64;
 
-                /** Free-fly compass bearing in degrees (Minecraft yaw) when {@link #hasTarget} is false. */
                 public float heading = 0.0f;
 
-                /**
-                 * Highway-follow mode: steer down a 2b2t nether highway (obsidian road from 0,0 at y≈120) using
-                 * pure-pursuit centerline tracking, so the bot stays on the road instead of just holding a bearing.
-                 * Set by '/fly highway &lt;dir&gt;' (which also turns on ebounce and sets roadY 120). Overrides
-                 * {@link #heading} and {@link #hasTarget}.
-                 */
                 public boolean highway = false;
 
-                /** Which nether highway to follow when {@link #highway} is on. */
                 public HighwayDir highwayDir = HighwayDir.N;
 
-                /** Highway-follow look-ahead (blocks) for the pure-pursuit aim point on the road centerline. */
                 public int highwayLookahead = 64;
 
-                /**
-                 * Highway CRUISE mode: fly the highway as a level firework-sustained glide (continuous fall-flying,
-                 * never touching the road) instead of the no-firework ground bounce ({@code tickBounce}). The ground
-                 * bounce is fast and free on the cardinal (N/S/E/W) highways, but on DIAGONAL highways the bot crosses
-                 * block boundaries in both x and z every tick, which jitters the onGround/fall-flying-clear timing and
-                 * desyncs the proxy from Grim's prediction → it gets rubberbanded at the apex and crawls (~4 b/s). A
-                 * level cruise has no ground touch and no jump, so there is no clear-race to desync — it is just a
-                 * normal elytra+firework flight Grim accepts. Costs fireworks. See EBOUNCE_LOG.md attempt #17.
-                 */
                 public boolean highwayCruise = false;
 
-                /** Highway cruise: blocks above {@link #roadY} to hold the level glide (the target altitude band). */
                 public int highwayCruiseClearance = 3;
 
-                /** Highway cruise: max blocks above {@link #roadY} the nose may climb — keep under the nether bedrock
-                 *  ceiling (road y120, bedrock bottom ~y127, so ~5 leaves head clearance). */
                 public int highwayCruiseCeiling = 5;
 
-                /** Highway cruise: use the coarse-grid {@link com.aquarius.module.impl.ElytraPathfinder} 3D look-ahead
-                 *  to steer the aim point around blocked/griefed road sections, instead of the binary block-ahead check
-                 *  that just hands off to the Baritone obstacle pass. Off = simpler centerline pursuit + obstacle pass. */
                 public boolean highwayCruisePathfind = false;
 
-                /** Fire another firework when horizontal speed (blocks/tick) drops below this. */
                 public double minBoostSpeed = 0.55;
 
-                /** Always fire a firework at least this often (ticks) while cruising, even above min speed. */
                 public int maxBoostIntervalTicks = 30;
 
-                /**
-                 * Simulation-based flight solver for native nether routes (the Baritone ElytraBehavior model):
-                 * every tick, candidate pitches are flown forward through exact vanilla elytra physics and
-                 * raytraced against the native terrain cache; only a collision-free future is flown. Replaces
-                 * the heuristic clearance-band steering whenever a solution is available (heuristics remain
-                 * the fallback while the solver is busy or finds nothing).
-                 */
                 public boolean solver = true;
 
-                /** How many ticks of elytra physics each candidate pitch is simulated for (Baritone: 20). */
                 public int solverSimTicks = 20;
 
-                /** Candidate pitch sweep, ± degrees around the direct line to the aim point (Baritone: 25). */
                 public int solverPitchRange = 25;
 
-                /**
-                 * Solver-path firework policy: fire when actual speed (blocks/s) falls below this and no rocket
-                 * is currently boosting. Replaces the fixed re-fire timer — gliding above this speed is free.
-                 * (Baritone's elytraFireworkSpeed 1.2 b/t = 24 b/s; keep below maxSpeed or rockets never fire.)
-                 */
                 public double boostBelowSpeed = 24.0;
 
-                /**
-                 * After ANY server position setback (teleport/rubberband), hold all rockets this many ticks.
-                 * Thrust-fighting a rubberband at full boost is how the first nether test died (Baritone's
-                 * elytraFireworkSetbackUseDelay).
-                 */
                 public int setbackHoldTicks = 15;
 
-                /** How many blocks ahead to scan for terrain; pull up when something solid is in the way. */
                 public int lookAheadBlocks = 16;
 
-                /** Horizontal distance (blocks) from the target at which to stop boosting and glide down. */
                 public int descendRadius = 24;
 
-                /** Horizontal distance (blocks) from the target counted as arrived (begin landing). */
                 public int arriveRadius = 6;
 
-                /** Hard safety cap on a single flight, in ticks (20/s). Aborts when exceeded. 36000 = 30 min — long-haul nether legs (10k+) need this headroom; the 6000 (5 min) default was sized for 700b hops. */
                 public int maxFlightTicks = 36000;
 
-                /** Terrain-aware approach: probe the ground ahead/below and re-route around terrain to a safe landing. */
                 public boolean reroute = true;
 
-                /** Max heading deviation (degrees, ±) the re-route may take to get around terrain toward a safe landing. */
                 public double maxRerouteDeg = 70.0;
 
-                /** Vertical clearance (blocks) the glide path must keep above terrain; closer than this counts as blocked. */
                 public int pathClearance = 4;
 
-                /**
-                 * Relaunch pitch when there is a CEILING above (a covered pocket) — negative = nose up. Shallow
-                 * (≈ −20) drives the bot FORWARD out from under the overhang while the redeploy+firework gets it
-                 * going, rather than jamming straight up into the rock.
-                 */
                 public float relaunchPitch = -20.0f;
 
-                /**
-                 * Relaunch pitch when there is OPEN SKY above (a lava ocean / open ground) — negative = nose up.
-                 * Steep (≈ −75) punches the bot STRAIGHT UP out of the lava. Critically, in this case the relaunch
-                 * also stops pressing forward: forward input just skims the bot horizontally through the lava
-                 * (you cannot deploy an elytra while in lava — you must swim up out of it first).
-                 */
                 public float relaunchPitchUp = -75.0f;
 
-                /** Blocks of clear air above to treat the spot as "open" (punch up) vs a covered pocket (slide forward). */
                 public int relaunchClearUp = 6;
 
-                /** Radius (blocks) to search outward from the target for a clear, flat air-landing spot. */
                 public int landingSearchRadius = 12;
 
-                /** When the air route can't reach the target (covered/indoors/underground), walk the last leg with Baritone. */
                 public boolean baritoneLand = true;
 
-                /** Stop firing fireworks this many blocks below the ceiling and coast into the glide (saves rockets). */
                 public int climbStopMargin = 30;
 
-                /** Over the landing spot, cut the glide and drop straight in once within this many blocks of the ground. */
                 public int landCutClearance = 6;
 
-                // --- Distance-scaled climb-glide economy (OVERWORLD + END only; the nether profile is unaffected) ---
-
-                /**
-                 * Size the cruise climb to the trip instead of using the fixed {@link #glideCeilingY}: the bot climbs
-                 * ONCE to the optimal height for the leg ({@code approxGroundY + legDistance / cruiseGlideRatio},
-                 * capped at {@link #cruiseCeilingMaxY}), then holds a single continuous best-glide all the way to the
-                 * target — no sawtooth. It only re-climbs as a backstop if, mid-glide, the target is no longer
-                 * reachable at {@link #cruiseGlideRatio} (genuine undershoot, or a leg longer than the cap allows).
-                 * Above y320 there is no terrain anywhere, so a high glide is collision-free. The final descent is
-                 * timed with {@link #cruiseGlideRatio} instead of {@link #glideRatio}.
-                 */
                 public boolean cruiseScaleCeiling = true;
 
-                /**
-                 * Elytra glide ratio (horizontal blocks per block of altitude lost) at the managed cruise speed band,
-                 * used to size the single climb-to-ceiling, gate the undershoot re-climb, time the final-descent lead,
-                 * and estimate firework cost. ~6 is a safe mid value — a free +2° glide measures higher (~9 at full
-                 * cruise speed), but the speed-managed {@link #cruiseSpeedSoftMin}-{@link #cruiseSpeedSoftMax} b/s
-                 * glide sits lower; tune against a capture. Too high → undershoot (caught by the re-climb backstop);
-                 * too low → over-climb (wasted rockets, shed by the landing dive). Kept separate from {@link #glideRatio}.
-                 */
                 public double cruiseGlideRatio = 6.0;
 
-                /** Absolute hard cap on the distance-scaled cruise altitude (overworld/End). Total rockets are
-                 *  cap-independent (climb cost = distance/glideRatio either way); the cap only bounds altitude/fall risk. */
                 public int cruiseCeilingMaxY = 3000;
 
-                /** Legacy sawtooth amplitude — no longer the cruise rhythm (the profile is now a single climb + a
-                 *  continuous glide with an undershoot-only re-climb). Retained for config compatibility; unused. */
                 public int cruiseBandHeight = 1000;
 
-                /**
-                 * Patient climb firing cadence (ticks) for the overworld/End firework-climb: fire one rocket, then
-                 * zoom-climb and coast on momentum this long before the next. A live capture of efficient manual flight
-                 * fired every ~6-8s and gained ~150 blocks of altitude per rocket; the old {@link #maxBoostIntervalTicks}
-                 * top-up (~1.5s) re-fired ~4-5× more often and burned the kit. 120 ≈ 6s.
-                 */
                 public int cruiseClimbFireIntervalTicks = 120;
 
-                /**
-                 * Measured blocks of ALTITUDE gained per flight-3 rocket at {@link #climbPitch} (~150 from a live
-                 * capture, derated for margin). Only used by the firework-cost estimate; horizontal blocks per rocket
-                 * via climb-glide ≈ {@code climbAltPerRocket × cruiseGlideRatio}.
-                 */
                 public double climbAltPerRocket = 140.0;
 
-                // --- Glide speed management (OVERWORLD + END only; the nether profile uses maxSpeed instead) ---
-
-                /**
-                 * Target glide speed band (blocks/second). After the one-time climb to the cruise ceiling, the bot
-                 * holds a continuous best-glide and trims its pitch to keep horizontal speed inside this band: below
-                 * {@link #cruiseSpeedSoftMin} it noses down ({@code glidePitch + cruiseGlideTrimDeg}) to regain speed;
-                 * above {@link #cruiseSpeedSoftMax} it raises the nose ({@code glidePitch - cruiseGlideTrimDeg}) to
-                 * bleed it; inside the band it holds {@link #glidePitch} (max distance per altitude).
-                 */
                 public double cruiseSpeedSoftMin = 30.0;
                 public double cruiseSpeedSoftMax = 35.0;
 
-                /**
-                 * Hard speed cap (blocks/second) for the overworld/End glide + climb: never fire a firework at or
-                 * above it, and if the glide overspeeds past it, pitch the nose up {@link #cruiseBrakePitch}° to
-                 * brake. Separate from the nether {@link #maxSpeed}.
-                 */
                 public double cruiseSpeedHardMax = 55.0;
 
-                /** Pitch trim (degrees) added to / subtracted from {@link #glidePitch} to hold the soft speed band. */
                 public float cruiseGlideTrimDeg = 8.0f;
 
-                /** Nose-up pitch magnitude (degrees) used to brake when the glide overspeeds past {@link #cruiseSpeedHardMax}. */
                 public float cruiseBrakePitch = 25.0f;
 
-                // --- Trip planner (multi-leg overworld / nether-highway routing; driven by the ElytraTrip module) ---
-
-                /** Whether the trip planner is actively running a multi-leg journey. */
                 public boolean tripActive = false;
 
-                /** Start (or resume) an armed trip ({@link #tripActive}) when the bot enters the world — so a trip set
-                 *  while logged out begins on login, and an in-progress trip resumes after a disconnect. Off → a
-                 *  connect leaves the planner idle until you Launch again. */
                 public boolean tripStartOnConnect = true;
 
-                // --- pitstop: stop at a programmed INTERMEDIATE goal to log out and/or anchor spawn ---
-                /** On reaching the pitstop coordinate, land + log out (with the optional relogin timer below). */
                 public boolean pitstopLogout = false;
-                /** On reaching the pitstop coordinate, set a spawn point: a bed (overworld) or a glowstone-charged
-                 *  respawn anchor (nether). Independent of {@link #pitstopLogout}; the two can also run in tandem. */
                 public boolean pitstopSetSpawn = false;
-                /** A pitstop coordinate has been programmed (armed via `fly pitstop at`). */
                 public boolean pitstopArmed = false;
                 public int pitstopX = 0;
                 public int pitstopZ = 0;
-                /** The pitstop coordinate is a NETHER coordinate (only fires while in the nether). */
                 public boolean pitstopInNether = false;
-                /** Within this horizontal distance of the pitstop coordinate counts as "reached the pitstop". */
                 public int pitstopRadius = 24;
-                /** Minutes logged out before relogging in; &le; 0 = NO auto-relogin (stay logged out for a manual reconnect). */
                 public int pitstopRelogMinutes = 30;
-                /** When false, a FAILED spawn-set keeps the bot logged out (ignoring the timer) so it never
-                 *  auto-returns to an unanchored spot. */
                 public boolean pitstopRelogOnSpawnFail = true;
-                /** Set true once the pitstop has fired; cleared once the bot leaves the geofence (or it is re-armed),
-                 *  so the relogin tick (landing back inside the geofence) does not immediately re-trigger it. */
                 public boolean pitstopConsumed = false;
 
-                // --- goal stop: the SAME options applied at the flight's ULTIMATE destination ---
                 public boolean goalLogout = false;
                 public boolean goalSetSpawn = false;
-                /** Minutes logged out at the destination before relogging in; &le; 0 = stay parked, logged out. */
                 public int goalRelogMinutes = 0;
                 public boolean goalRelogOnSpawnFail = true;
 
-                /**
-                 * Pre-flight gear-up: before a trip, audit the flight kit against the checklist below and, if
-                 * anything is short, run Regear to top up ONLY the missing items from a nearby ender chest (kit
-                 * shulker named per {@code regear.kitShulkerName}), then re-check and fly. Off → skip the audit
-                 * (a naked bot just aborts with "no worn elytra").
-                 */
                 public boolean tripGearUp = true;
 
-                /** Kit profile the nether-flight pre-flight gear-up pulls (a name in {@code CONFIG.client.extra.kits}).
-                 *  Blank = use the legacy {@code preflight*} minimums + {@code regear.*} fields (backward-compatible). */
                 public String flightKitProfile = "";
 
-                // --- pre-flight checklist minimums (audited before each trip; Regear refills only the deficits) ---
-                /** Minimum armour pieces worn besides the elytra (helmet/leggings/boots), any material. */
                 public int preflightMinArmor = 1;
-                /** Minimum elytras carried (worn + spares). An elytra lasts only ~432s of flight, so long hauls need
-                 *  spares for the mid-flight auto-swap ({@code swapElytra}); the gear-up pulls this many from the kit.
-                 *  Floor for the distance estimate below. */
                 public int preflightMinElytras = 2;
-                /** Minimum totems of undying carried (offhand + inventory). */
                 public int preflightMinTotems = 2;
-                /** Require a totem in the offhand. */
                 public boolean preflightOffhandTotem = true;
-                /** Minimum firework rockets (any flight duration), counted by item quantity. 64 = one stack. Acts as
-                 *  the floor for the distance-based estimate when {@link #tripEstimateFireworks} is on. */
                 public int preflightMinFireworks = 64;
-                /**
-                 * Size the required firework count to the trip distance instead of the flat {@link #preflightMinFireworks}.
-                 * OVERWORLD-DIRECT trips only — nether-routed legs aren't modeled here and keep the flat minimum.
-                 * Estimate: {@code ceil(legDistance / (climbAltPerRocket × cruiseGlideRatio) × fireworkSafetyMargin)},
-                 * floored at {@link #preflightMinFireworks}.
-                 */
                 public boolean tripEstimateFireworks = true;
-                /** Safety multiplier on the estimated rocket count (covers rubberbanding, terrain headwind, lag).
-                 *  Also applied to the elytra estimate below. */
                 public double fireworkSafetyMargin = 1.5;
-                /** Blocks of flight one elytra lasts (~432s × ~30 b/s ≈ 13k, derated). The gear-up pulls
-                 *  {@code ceil(dist / this × fireworkSafetyMargin)} elytras (floored at {@link #preflightMinElytras})
-                 *  for overworld-direct trips, so the mid-flight swap has enough to cover the whole leg. */
                 public double elytraBlocksPerElytra = 10000.0;
-                /** Minimum ENCHANTED golden apples, counted by item quantity. 64 = one stack. */
                 public int preflightMinEgaps = 64;
-                /** Require a pickaxe (any material/enchant) in the inventory. */
                 public boolean preflightRequirePickaxe = true;
-                /** Pull a sword/axe if one is in the kit (and note if missing) — never blocks the flight. */
                 public boolean preflightWantWeapon = true;
-                /** Minimum ender chests carried. */
                 public int preflightMinEchests = 8;
 
-                /** Final destination of the trip (overworld coordinates). */
                 public int tripTargetX = 0;
                 public int tripTargetY = 64;
                 public int tripTargetZ = 0;
 
-                /** Targets within this distance OF THE BOT fly overworld-direct; beyond it route via the nether (8:1 scale). */
                 public int spawnRegionRadius = 100000;
 
-                /** In the nether, stop bouncing and seek an exit portal within this many (nether) blocks of the target's nether coords. */
                 public int netherExitRadius = 500;
 
-                /** Perpendicular distance (blocks) to the chosen highway's centerline below which the bot Baritone-walks
-                 *  ONTO the road — pillaring up to {@link #roadY} if below, tunnelling/centering on the 4-6-wide road —
-                 *  instead of open-nether flying. Beyond it, the trip flies to the road first ("nether fly only when
-                 *  outside this range"). */
                 public int highwayAcquireRadius = 100;
 
-                // --- e-bounce road line (anchor + direction) — lets the bounce follow ANY straight road, not just one
-                //     through spawn. Defaults (anchor 0,0 + zero direction) reproduce the origin-highway behaviour:
-                //     a zero direction means "use highwayDir". Set by the trip/route planner; `/fly highway` resets them. ---
                 public int roadAnchorX = 0;
                 public int roadAnchorZ = 0;
                 public double roadDirX = 0.0;
                 public double roadDirZ = 0.0;
 
-                /** Surface of the currently-targeted highway ("paved"/"dug"/"planned"/"unknown"), set by
-                 *  {@code /fly highway auto} from the bundled {@link com.aquarius.feature.highways.HighwayNetwork}
-                 *  map. Non-"paved" forces the firework highway-cruise glide instead of the ground e-bounce, which
-                 *  needs a known-flat paved surface it doesn't have on a merely-dug tunnel. */
                 public String roadSurface = "unknown";
 
-                // --- Saved multi-leg routes (named, reusable per base; driven by ElytraTrip). ---
-                /** Named routes: ride a highway to a milestone, branch off, arrive at an off-highway base. */
                 public Map<String, Route> tripRoutes = new LinkedHashMap<>();
-                /** The route currently armed (empty = a plain coord trip). Persists so a route resumes on (re)connect. */
                 public String tripActiveRoute = "";
-                /** Discord trip panel UI state: the route being edited, and whether the panel shows the route builder. */
                 public String tripPanelRoute = "";
                 public boolean tripPanelRouteView = false;
 
-                /** Hard safety cap on nether altitude — never climb above this (2b2t's bedrock roof at y127 is inaccessible). */
                 public int netherCeilingY = 122;
 
-                /** Preferred open-nether cruise altitude. NOT the roof (inaccessible + the upper nether is full of terrain);
-                 *  the bot holds roughly this Y and dodges obstacles in 3D around it. */
                 public int netherCruiseY = 70;
 
-                /** Highway e-bounce "don't outrun the chunk loader": 2b2t serves only ~12 chunks and streams them slowly.
-                 *  When the loaded corridor straight ahead is shorter than this (blocks), stop bouncing and coast so loading
-                 *  catches up. (Open-nether flight uses the native pathfinder, which is valid through unloaded chunks.) */
                 public int netherFrontierSlow = 56;
 
-                /** Highway e-bounce: when the loaded corridor ahead is shorter than this (blocks), settle toward a stop and
-                 *  loiter for chunks to stream in — right at the frontier, don't charge into the unseen on the bounce path. */
                 public int netherFrontierHold = 28;
 
-                /** Nose-up pitch while gliding over an on-road obstacle (HOP); higher = climbs steeper. */
                 public float hopPitch = 28.0f;
 
-                /** Give up a HOP and fall back to a Baritone walk-past after this many ticks of not clearing. */
                 public int hopTimeoutTicks = 40;
 
-                /** Trip nether leg: true = ride the nearest highway via e-bounce; false = fly open-nether straight to the target. */
                 public boolean tripUseHighways = false;
 
-                /** The trip destination is IN the nether (tripTargetX/Z are nether coords): enter a portal if needed,
-                 *  fly to the exact coords, land there, done — no exit portal, no netherExitRadius bubble. */
                 public boolean tripTargetIsNether = false;
 
-                /** Ticks to wait after entering the nether before starting the flight leg (lets the first chunks stream in). */
                 public int tripNetherEntryGraceTicks = 100;
 
-                /** Continuous ticks of lost flight (grounded mid-cruise) before escalating to a fresh ground takeoff. */
                 public int stallRecoverTicks = 100;
 
-                /** Lost-flight episodes in one flight before aborting (each one alerts; bounded, never a silent fight). */
                 public int maxGroundRecoveries = 3;
 
-                /** Minimum ticks between firework boosts. A rocket thrusts for ~20 ticks; firing faster than this is
-                 *  pure waste (a live capture showed one rocket PER TICK — 20x burn, and max thrust into walls). */
                 public int boostMinSpacingTicks = 14;
 
-                /** Yaw degrees per tick of the landing spin (helicopter descent — cancels residual drift). */
                 public float landSpinStep = 18.0f;
 
-                /** Brake until horizontal speed (blocks/sec) is below this before the flutter descent starts. */
                 public double landBrakeSpeed = 6.0;
 
-                /**
-                 * Over the target but carrying excess altitude: above this soft-floor Y, dive HARD with a yaw spin
-                 * (ignoring the speed cap) to shed altitude fast — there is no terrain above the y320 build limit to
-                 * hit, so the high descent is free to be aggressive. At/below it, the speed-capped controlled descent
-                 * + helicopter landing take over. Set comfortably above max terrain (default 380).
-                 */
                 public int landDiveFloorY = 380;
 
-                /** Nose-down pitch (degrees, positive = down) for the aggressive spiral dive above {@link #landDiveFloorY}. */
                 public float landDivePitch = 70.0f;
 
-                /** Abort the flight after more than {@code totemPopLimit} totem pops (each pop = a lethal hit). */
                 public boolean totemPopAbort = true;
 
-                /** Totem pops tolerated per flight before aborting. */
                 public int totemPopLimit = 1;
 
-                /** On a totem-pop abort, also DISCONNECT from the server — preserves the bot and its kit in place
-                 *  (frozen, safe) instead of letting whatever is killing it finish the job. */
                 public boolean totemPopLogout = true;
 
-                /** Use the native nether-pathfinder (terrain generated from the seed in C++): plans the WHOLE leg
-                 *  through unloaded chunks instead of the 12 loaded ones. Falls back to the local planner when
-                 *  unsupported or when a route can't be found. */
                 public boolean nativeRouting = true;
 
-                /** World seed used to generate nether terrain for native routing. Default = 2b2t's nether seed
-                 *  (Baritone's shipped elytraNetherSeed default). */
                 public long netherSeed = 146008555100680L;
 
-                /** Native route search timeout per request (ms). */
                 public int nativeRouteTimeoutMs = 10000;
 
-                /**
-                 * Take off from flat ground by pulsing jump to deploy the elytra. Off = assume the bot is
-                 * already airborne (walked off a ledge / tower) and just deploy on the first airborne tick.
-                 */
                 public boolean doubleJumpTakeoff = true;
 
-                /**
-                 * Swap to a fresh elytra mid-flight when the worn one wears down — vital for long hauls:
-                 * an elytra lasts only on the order of tens of thousands of blocks even with Unbreaking III,
-                 * and Mending does nothing without XP. Spares are pulled from the hotbar (one fast action) or
-                 * the main inventory. Removing the worn elytra from the chestplate momentarily stops flight,
-                 * so the bot re-deploys + re-boosts immediately after; a sudden loss of flight from any cause
-                 * (elytra breaking, desync, knockback) is auto-recovered the same way.
-                 */
                 public boolean swapElytra = true;
 
-                /** Swap the worn elytra once its remaining durability drops to this (an elytra's max is 432). */
                 public int elytraMinDurability = 20;
 
-                /** Hard floor (exclusive) for a usable spare: an inventory elytra counts only if its remaining
-                 *  durability exceeds this. The swap always picks the HIGHEST-durability spare above this floor, so a
-                 *  slightly-used elytra is still used — just after the better ones. 10 = don't bother with near-dead ones. */
                 public int freshElytraMinDurability = 10;
 
-                /** Last-elytra emergency: when NO usable spare remains and the worn elytra drops to this, dive to a
-                 *  safe landing while it can still glide and (per {@link #lastElytraLogout}) log out — never fly the
-                 *  last elytra to breaking and fall. 100 ≈ ~100s of glide left to get down. */
                 public int lastElytraEmergencyDurability = 100;
 
-                /** On the last-elytra emergency landing, disconnect to preserve the bot + kit where it lands. An armed
-                 *  trip is cancelled by the emergency landing regardless of this flag — with no usable elytra left, a
-                 *  surviving leg would only re-arm into another emergency. Off = land and stay online, grounded.
-                 *  <p>Applies ONLY to the out-of-elytra case; a bot that merely ran out of ways past an obstruction
-                 *  uses {@link #blockedLogout} instead. These used to share this one flag, so a healthy bot walled in
-                 *  on a highway logged itself out under a setting named for elytra durability. */
                 public boolean lastElytraLogout = true;
 
-                /** Log out after a BLOCKED emergency landing (every bypass tier exhausted against an obstruction) —
-                 *  as opposed to {@link #lastElytraLogout}'s out-of-elytra case. Defaults OFF: the bot is still
-                 *  airworthy, so logging it out just strands it wherever the grief happened to be, and staying online
-                 *  leaves it reachable to redirect by hand. The armed trip is cancelled either way so it can't
-                 *  re-arm straight back into the same wall. */
                 public boolean blockedLogout = false;
 
-                /**
-                 * Minimum blocks of clearance above the ground before a (flight-dropping) swap is attempted.
-                 * Below this the bot climbs first; if the elytra is already failing with no clearance it
-                 * emergency-lands instead of swapping into a fall it can't recover from.
-                 */
                 public int minSwapClearance = 50;
 
-                /** E-bounce: restock fresh elytra spares from the carried ender-chest kit when they run low (via the
-                 *  Regear cycle: place echest -> pull the kit shulker -> swap fresh elytras in / spent out -> break +
-                 *  return the kit -> recover the echest -> resume). Needs a carried ender chest + a silk-touch pickaxe
-                 *  + a stocked kit shulker. The worn (armor) elytra is never touched. */
                 public boolean resupplyFromEchest = true;
 
-                /** Kit profile the e-bounce elytra resupply pulls (a name in {@code CONFIG.client.extra.kits}).
-                 *  Blank = use the legacy {@code resupplyElytraCount} + {@code regear.matchByElytraCount} (backward-compatible). */
                 public String ebounceKitProfile = "";
 
-                /** E-bounce resupply trigger: run a resupply when the count of FRESH spare elytras (inv/hotbar, above
-                 *  the fresh-durability floor) drops below this. */
                 public int resupplySpareThreshold = 2;
 
-                /** E-bounce resupply target: refill the inventory to this many fresh elytras from the kit. */
                 public int resupplyElytraCount = 9;
 
-                /**
-                 * After an e-bounce elytra top-up, if the worn elytra is enchanted with Mending and its durability
-                 * is below {@link #mendDurabilityThreshold}, pull {@link #mendBottleCount} XP bottles from the kit
-                 * (via Regear, same cherry-pick sourcing as elytras/food/totems) and throw them at the bot's own
-                 * feet to top it up via Mending before resuming the bounce. Checked every resupply regardless of
-                 * whether it fires — a hard no-op if the worn elytra ISN'T Mending-enchanted (vanilla Mending never
-                 * repairs a non-enchanted item, so bottles would just be wasted; this is verified before a single
-                 * bottle is pulled). Never fails the resupply: a skipped/partial mend just leaves the elytra at
-                 * whatever durability it reached, and the elytra/food/totem refill still stands either way.
-                 */
                 public boolean mendWornElytra = false;
 
-                /** Durability floor (out of the elytra's 432 max) that triggers a mend attempt. */
                 public int mendDurabilityThreshold = 200;
 
-                /** XP bottles pulled from the kit and thrown per mend attempt. */
                 public int mendBottleCount = 8;
 
-                /** Look-down pitch (degrees) when throwing a bottle, so it breaks at the bot's own feet and the
-                 *  orbs are collected immediately — same convention as {@code enchanter.xpThrowPitch}. */
                 public float mendThrowPitch = 88.0f;
 
-                /** Ticks between individual bottle throws (lets the orb + level packet land). */
                 public int mendThrowSpacingTicks = 6;
 
-                /** Safety cap on ticks spent mending before giving up and resuming the bounce anyway. */
                 public int mendTimeoutTicks = 200;
 
-                /**
-                 * ALSO repair a carried SPARE elytra (not the worn one) during the same mend burst, by temporarily
-                 * moving it into the OFFHAND — vanilla Mending repairs anything equipped/held, offhand included,
-                 * not just worn armour. This briefly takes the offhand away from AutoTotem (which normally keeps
-                 * a totem there for death-save): {@code autoTotem.enabled} is flipped off for the burst, then both
-                 * are restored (spare back to inventory, totem back to offhand, AutoTotem re-enabled) the moment
-                 * it ends — success, timeout, or otherwise. Off by default; only turn on if a brief totem-blackout
-                 * on the ground mid-resupply is an acceptable trade-off for your setup. Skipped for this cycle
-                 * (worn-elytra repair still happens) if current health is below
-                 * {@link #mendMinHealthToBorrowOffhand}, or if no carried spare is both Mending-enchanted and
-                 * actually damaged enough to be worth it.
-                 */
                 public boolean mendSpareElytraOffhand = false;
 
-                /** Skip borrowing the offhand this cycle (but still repair the worn elytra) if current health is
-                 *  below this — a bounded, short totem-blackout is one thing at full health on the ground; not
-                 *  worth it while already hurt. */
                 public float mendMinHealthToBorrowOffhand = 15.0f;
 
-                /** Ticks to wait after submitting the offhand swap-back before trusting it landed and truly
-                 *  resuming the bounce — never hands control back with the totem/elytra swap still in flight. */
                 public int mendRestoreSettleTicks = 6;
 
-                /**
-                 * "E-bounce" mode: instead of the firework climb/glide profile, skip along a FLAT straight road
-                 * with no fireworks (decoded from a Rusherhack capture). Holds forward+jump+sprint at +2° pitch
-                 * and re-sends START_FALL_FLYING each bounce; the held jump auto-jumps on every ground touch and
-                 * the elytra glide carries the hop. Use for long built roads; it breaks on obstacles/gaps.
-                 */
                 public boolean ebounce = false;
 
-                /**
-                 * "Hover flight" mode: a 6b6t-native alternative to e-bounce (which needs 2b2t's ViaVersion
-                 * protocol-765 pin and its GrimAC quirks). Once a real elytra takeoff is confirmed by the
-                 * server's own gliding flag, every tick asserts an absolute target position directly (no
-                 * physics simulation, onGround always honestly false) instead of flying via real firework
-                 * physics -- lets the bot travel at any chosen speed, including a dead stop (a true hover),
-                 * with zero firework cost. Holds whatever altitude the real takeoff left it at; does not
-                 * auto-land on arrival yet (fly toggle/restart controls stop/start).
-                 */
                 public boolean hoverFlight = false;
 
-                /** Hover flight: max horizontal blocks moved per tick while travelling toward a target. */
                 public double hoverHorizontalSpeed = 1.0;
 
-                /** Hover flight: server position corrections tolerated before treating it as a real rejection
-                 *  (anti-cheat refusing the technique) and aborting, rather than routine drift. */
                 public int hoverMaxCorrections = 20;
 
-                /** E-bounce: the flat road's surface Y. Bouncing aborts if the bot sinks well below this. */
                 public int roadY = 64;
 
-                /** E-bounce: how far below {@link #roadY} the bot may sink before aborting (gap / fell off the road). */
                 public int roadDropAbort = 6;
 
-                /** E-bounce: minimum ticks between START_FALL_FLYING re-sends (anti-spam; the ~10-tick bounce cadence is set by vanilla jump cooldown). */
                 public int bounceRedeployTicks = 3;
 
-                /** Airborne-glide e-bounce pitch (degrees). The decoded real Rusherhack capture flies LEVEL (~0°):
-                 *  it's a continuous airborne glide above the road, NOT a steep dive into it. (The old ~75° dive was
-                 *  for the abandoned ground-bounce model.) */
                 public float bouncePitch = 0.0f;
 
-                /** E-bounce: nose-down pitch (degrees) applied ONLY while the bot is above {@link #roadY}+{@link #bounceDiveHeight},
-                 *  to dive it back down to the road for the next sprint-jump bounce instead of floating into a level
-                 *  hover-glide (the over-climb failure). Near the road it flies level ({@link #bouncePitch}). The dive
-                 *  also converts altitude into extra horizontal speed. This is the MAX of the proportional ramp (see
-                 *  {@link #bounceDiveGain}); the ramp keeps the approach to it smooth so it doesn't desync. ~40. */
                 public float bounceDivePitch = 45.0f;
 
-                /** E-bounce: blocks above {@link #roadY} the bot must rise before re-deploying the elytra. Too LOW and the
-                 *  server rejects the deploy (still grounded) while our optimistic flag glides locally -> drag diverges ->
-                 *  setback; too HIGH and the bot stays ballistic (air-drag) too long and bleeds speed. ~0.3-0.6. */
                 public double bounceDeployHeight = 0.3;
 
-                /** E-bounce: only re-deploy the elytra once the bot's vertical velocity has dropped below this. HIGH
-                 *  (e.g. 5.0 = effectively unconditional) re-deploys the instant the jump leaves the ground, keeping
-                 *  fall-flying CONTINUOUS through the whole cycle — the server tracks the bot as a glider on every tick
-                 *  and accepts the bounce at full speed (live-validated ~40 b/s, 0 setbacks). LOW (e.g. 0.1 = deploy only
-                 *  at/after the apex) leaves the rise un-glided; the server eventually stops granting fall-flying to that
-                 *  pattern and pins the bot at a walking-jump (collapses within seconds once past ~12-20 b/s). The
-                 *  constant-pitch steep dive is what keeps the apex low now — the ballistic rise is no longer needed. */
                 public double bounceRedeployMaxVy = 5.0;
 
-                /** E-bounce: blocks above {@link #roadY} at which the nose-down dive starts ramping in. Below it the bot
-                 *  flies level ({@link #bouncePitch}). Above it, pitch ramps PROPORTIONALLY with height (see
-                 *  {@link #bounceDiveGain}) up to {@link #bounceDivePitch} — a smooth ramp, NOT a binary toggle, so each
-                 *  tick's pitch change stays small (an abrupt 0->30 jump spikes the velocity and Grim sets it back). */
                 public double bounceDiveHeight = 0.5;
 
-                /** E-bounce: degrees of extra nose-down per block above {@link #bounceDiveHeight}. The dive pitch =
-                 *  min(bounceDivePitch, (height-above-road - bounceDiveHeight) * bounceDiveGain). Higher gain caps the
-                 *  apex tighter; too high and the per-tick pitch change gets abrupt enough to desync. ~40. */
                 public double bounceDiveGain = 40.0;
 
-                /**
-                 * E-bounce: on a DIAGONAL spawn highway (NE/SE/SW/NW), hold a CONSTANT steep pitch instead of the
-                 * cardinal proportional dive. On a diagonal the bot crosses block boundaries in both x AND z every
-                 * tick, so the proportional dive's shallow start over-climbs (apex ~1.9) and Grim rubberbands it; a
-                 * constant steep pitch keeps the rise near-ballistic (apex ~1.1) and Grim accepts it (~35 b/s, 0
-                 * setbacks). Cardinal highways are unaffected (they keep the proportional dive). See EBOUNCE_LOG #17.
-                 */
                 public boolean bounceConstantPitchOnDiagonal = true;
 
-                /** E-bounce: the constant nose-down pitch (degrees) held on a diagonal highway when
-                 *  {@link #bounceConstantPitchOnDiagonal} is on. ~72 (the musheor value). */
                 public float bounceDiagonalPitch = 72.0f;
 
-                /**
-                 * E-bounce input style. JumpToggle (default) deploys the elytra only through a fresh jump press while
-                 * airborne, like the vanilla client: jump held on the ground, released while gliding, toggled while
-                 * airborne without fall-flying. Grim's ElytraInput ("no release") and ElytraFrequency checks reject
-                 * the Legacy style, which holds jump and re-sends START_FALL_FLYING every airborne tick.
-                 */
+                // Grim's ElytraInput and ElytraFrequency checks reject Legacy.
                 public BounceStyle bounceStyle = BounceStyle.JumpToggle;
-                /** JumpToggle pitch: Fixed holds {@link #bounceFixedPitch}; Optimal picks the fastest pitch each tick. */
                 public BouncePitchMode bouncePitchMode = BouncePitchMode.Optimal;
-                /** JumpToggle fixed pitch. 72.4 is the best single pitch for flat-ground bouncing. */
                 public float bounceFixedPitch = 72.4f;
-                /** JumpToggle: if the server's fall-flying clear lands mid-tick, press jump that same tick to re-deploy
-                 *  (jump was released while gliding, so it is a fresh press). Saves one air-drag tick per hop. */
                 public boolean bounceEdgeDeploy = true;
 
                 public enum BounceStyle { JumpToggle, Legacy }
                 public enum BouncePitchMode { Fixed, Optimal }
 
-                /** E-bounce: clear fall-flying LOCALLY the tick the bot is onGround, mirroring what Grim does the tick it
-                 *  sees onGround=true in the move packet. Our Bot otherwise leaves ff=true until the server's metadata echo
-                 *  (~2 ticks later), so for those ticks WE glide (0.99 drag, -0.02 grav) while GRIM predicts ballistic
-                 *  (0.91 drag, -0.08 grav) -> divergence -> setback at speed (the ~24 b/s wall). Clearing locally keeps the
-                 *  two in lockstep; re-deploy happens at {@link #bounceDeployHeight} on the way up.
-                 *  DEFAULT OFF: clearing ff on the ground drops the bot into ground-walking physics for that tick, which
-                 *  ZEROES the horizontal speed (vx→0) every bounce so it can never build. The in-tick re-deploy hook
-                 *  (Bot.requestBounceRedeploy) keeps ff continuous instead, winning the metadata race a different way. */
+                // Off by default: it zeroes horizontal speed on every bounce.
                 public boolean bounceClearOnGround = false;
 
-                /** E-bounce target cruise speed (blocks/second) the injected skim ramps up to and holds, capped by
-                 *  {@link #maxSpeed}. Keep a margin under 2b2t's ~40 b/s ceiling. */
                 public double bounceSpeed = 40.0;
 
-                /** E-bounce ramp: blocks/second of horizontal speed added per tick while accelerating up to
-                 *  {@link #bounceSpeed} (so 2.0 ~= +40 b/s per second; reaches cruise in ~1s). */
                 public double bounceAccel = 2.0;
 
-                /** E-bounce skim altitude: blocks above {@link #roadY} to pin the hover. Big enough that the bot never
-                 *  touches the road (touching ends fall-flying and gets it rubberbanded as a grounded speeder). */
                 public double bounceSkimHeight = 1.0;
 
-                /** E-bounce: allow the launch jump that gets the bot airborne from a standstill on the road, so the
-                 *  elytra can deploy and the driven skim can take over. Off = never jump (only works if the bounce is
-                 *  entered already airborne and fall-flying). */
                 public boolean bounceJump = true;
 
-                /** Legacy (pre-driven-skim): the old sprint-jump bounce relaunched the airborne jump below this speed.
-                 *  The driven-skim bounce injects velocity instead, so this is unused — kept only for config compat. */
                 public double bounceJumpBelowSpeed = 40.0;
 
-                /** E-bounce: log per-tick telemetry (y, vertical/horizontal speed, pitch, fall-flying) while bouncing,
-                 *  to tune the bounce against a packet capture. Spammy — turn off after diagnosing. */
                 public boolean bounceDebug = false;
 
-                /**
-                 * E-bounce KICKSTART pitch (degrees; +pitch noses down). While building speed from a standstill the
-                 * bounce fires REAL fireworks; a shallow pitch points the boost mostly horizontal so it accelerates
-                 * the bot down the road instead of into the floor. Used only until target speed is reached, then the
-                 * steeper {@link #bouncePitch} takes over for the tight HOLD bounce.
-                 */
                 public float bounceKickPitch = 10.0f;
 
-                /**
-                 * E-bounce HOLD maintenance-injection cap (blocks/tick). Once at target speed (reached legitimately via
-                 * fireworks), the bounce stops firing and instead tops up only the ~0.02 b/t the 0.99 elytra drag eats
-                 * each tick. This caps that per-tick top-up so a glitch can NEVER snap velocity (the cold-start jump that
-                 * 2b2t/Grim rejects). Steady-state need is ~0.02; the default leaves headroom without allowing a jump.
-                 */
                 public double bounceMaxInjectPerTick = 0.06;
 
-                /** E-bounce HOLD bleed-and-restore: spread the single per-cycle restore over this many ticks right
-                 *  after liftoff (1 = one sharp tick; higher = gentler per-tick deviation, each more likely under Grim's
-                 *  per-tick elytra tolerance). The total restore is the same; only its shape changes. */
-                // --- Airborne-glide e-bounce (decoded byte-for-byte from a real Rusherhack ElytraFly PacketLogger
-                // capture): jump ONCE to leave the road, then a continuous airborne fall-flying glide that never touches
-                // ground again -- a gentle vertical porpoise + smooth horizontal injection. ---
-
-                /** Airborne glide: low edge of the vertical porpoise band, in blocks ABOVE roadY (climb when below it). */
                 public double bounceHoverLow = 0.8;
-                /** Airborne glide: high edge of the porpoise band, in blocks above roadY (sink when above it). */
                 public double bounceHoverHigh = 1.4;
-                /** Airborne glide: vertical velocity SET during the climb phase. travelFallFlying then applies gravity
-                 *  (~-0.02/tick at level pitch), so ~0.03 nets a gentle +0.01/tick climb (matches the capture). */
                 public double bounceClimbVel = 0.03;
-                /** Airborne glide: horizontal injection smoothing factor, v += (target - v)*factor each tick. The
-                 *  captured client uses ~0.5 (speed ramps 0->target over ~8 ticks then holds). */
                 public double bounceBoostFactor = 0.5;
 
                 public int bounceRestoreTicks = 3;
 
-                /** E-bounce HOLD bleed-and-restore: hard cap on the TOTAL per-cycle restore (blocks/tick of horizontal
-                 *  speed). A real cycle's drag loss is ~0.18; this stops a glitch becoming a cold-start jump. */
                 public double bounceRestoreMax = 0.30;
 
-                /** E-bounce: hand off from KICKSTART to maintenance HOLD once measured speed reaches this fraction of
-                 *  {@link #bounceSpeed}. Lower it so a firework kickstart that plateaus below target still hands off to
-                 *  inject-hold (the firework establishes a clean server-tracked speed; HOLD then maintains it ~rocket-free). */
                 public double bounceHoldEnterFrac = 0.78;
 
-                /** E-bounce: drop out of HOLD back to KICKSTART if measured speed falls below this fraction of
-                 *  {@link #bounceSpeed} (inject-hold couldn't sustain it) so fireworks re-spin it up. */
                 public double bounceHoldExitFrac = 0.55;
 
                 public enum BounceKick { Firework, Sprint, Synth }
 
-                /**
-                 * How the e-bounce reaches target speed before the maintenance HOLD takes over:
-                 * <ul>
-                 *   <li>{@code Firework} -- boost to speed with real fireworks (robust, costs a few rockets).</li>
-                 *   <li>{@code Sprint} -- RUN on the ground (sprint+forward, no elytra) to get moving first, THEN deploy
-                 *       and ramp the injected speed up FROM that moving state. No fireworks. This is the classic
-                 *       "you have to be running to start the bounce" technique (true even on old Rusherhack): being in
-                 *       motion when the bounce starts keeps each tick within Grim's tolerance, unlike a standstill start.</li>
-                 * </ul>
-                 */
                 public BounceKick bounceKickStart = BounceKick.Firework;
 
-                /** E-bounce Sprint-start: ground speed (blocks/second) to reach by running before deploying + ramping. */
                 public double bounceRunStartSpeed = 5.0;
 
-                /** E-bounce Sprint-start: blocks/second of injected horizontal speed added per second while ramping from
-                 *  the running start up to {@link #bounceSpeed}. Lower = gentler (more likely to stay within Grim's
-                 *  tolerance), slower to reach cruise. ~25 reaches 40 from a 5 b/s run in ~1.4s. */
                 public double bounceRunRampPerSec = 25.0;
 
-                /** E-bounce: proactively glide OVER terrain detected ahead (the HOP). Default off — a real bounce just
-                 *  skims through minor road clutter, and the proactive HOP false-triggers on ceilings/road texture and
-                 *  thrashes. Genuine walls are still handled by the stall → Baritone walk-past ({@link #passObstacles}). */
                 public boolean bounceHopObstacles = false;
 
-                /**
-                 * Hard horizontal speed cap in blocks/second. 2b2t rejects sustained travel above ~40 b/s
-                 * (desync / rubberband / kick), so the governor never boosts or bounces past this. Keep a margin.
-                 */
+                // Blocks/second. 2b2t rejects sustained travel above about 40.
                 public double maxSpeed = 38.0;
 
-                /**
-                 * Obstacle-passing for e-bounce / highway travel: when the bounce hits a block ahead (or stalls),
-                 * stop bouncing, settle on the road, then Baritone-path to a clear spot further along the travel
-                 * axis and resume bouncing. Lets the bot get past griefed sections / walls on a highway.
-                 */
                 public boolean passObstacles = true;
 
-                /** How far along the travel axis (blocks) to aim the Baritone bypass past an obstacle (×attempt). */
                 public int passAheadBlocks = 12;
 
-                /** Ticks to settle (stop moving) after detecting an obstacle before handing off to Baritone. */
                 public int passSettleTicks = 20;
 
-                /** Per-attempt Baritone bypass timeout (ticks) before retrying further along the axis. */
                 public int passTimeoutTicks = 200;
 
-                /** Max Baritone bypass attempts per obstacle/recovery before falling back to the emergency landing. */
                 public int maxPassAttempts = 8;
 
-                /**
-                 * Recover onto the highway when the bot falls below the road (instead of aborting the flight). On a
-                 * drop below {@link #roadY} - {@link #roadDropAbort}, settle, then Baritone-path back to the highway
-                 * centerline at {@link #roadY} (which re-centers AND climbs back up from a low lane) and resume
-                 * bouncing. Reuses the obstacle-pass machinery. Needs {@link #passObstacles}.
-                 */
                 public boolean recoverFromDrop = true;
 
-                /** Consecutive off-the-highway recoveries (drops) before giving up and emergency-landing — guards against
-                 *  an endless recover→re-drop loop at a spot the bot can't get past. Decays after sustained healthy flight. */
                 public int maxRecoverEpisodes = 6;
 
-                /** Ticks of near-zero forward speed while bouncing that count as "stuck on an obstacle". Generous so
-                 *  the slow initial dive-bounce speed build-up isn't mistaken for a wall and aborted early. */
                 public int bounceStallLimit = 100;
 
-                /** Speed (b/s) below which a bounce tick counts toward {@link #bounceStallLimit} as "not progressing".
-                 *  Above it the stall counter resets. Set below the cruise speed but above the startup ramp's first
-                 *  ticks so a real wall (speed pinned ~0) is caught but normal flight never trips it. ~8. */
                 public double bounceStallSpeed = 8.0;
 
-                /** Look ahead along the road while bouncing: change lane around a block in the way (highway mode, if a
-                 *  clear lane with floor exists), else stop early and path around it — instead of flying into it
-                 *  (a wall hit while fall-flying costs speed, a setback loop, and can do kinetic damage). */
                 public boolean bounceLookahead = true;
 
-                /** Setbacks within {@link #bounceSetbackLoopWindowSec} that count as a setback loop (pinned against
-                 *  something the bounce keeps running into): the bot then stops and paths past it. */
                 public int bounceSetbackLoopLimit = 4;
                 public int bounceSetbackLoopWindowSec = 8;
 
-                /** Radius (blocks) to scan for a hostile mob standing in the way when the bounce stalls — piglins,
-                 *  magma cubes etc. wander onto unpaved/dug highways more than the built obsidian roads. */
                 public int bounceHostileScanRadius = 12;
 
-                /** Like {@link #bounceStallLimit} but used instead of it while a hostile is detected nearby — much
-                 *  more generous, since KillAura needs a few seconds to actually close in and land the kill. Only
-                 *  after this longer window does a mob-adjacent stall still escalate to the obstacle-pass reroute
-                 *  (covers a genuine wall that happens to have a mob near it too). */
                 public int bounceHostileFightLimit = 200;
 
-                /** InputManager priority for flight control (high so it overrides other movement). */
                 public int inputPriority = 5000;
 
-                /**
-                 * Grief-hardening for nether-highway travel — an intrinsic part of how the bot flies a highway, not a
-                 * mode you switch on. While bouncing or cruising a nether highway it actively scans the corridor ahead
-                 * and the moment it finds trouble it acts: power-flies across destroyed-but-open sections (holes /
-                 * craters / withers) instead of recovering or aborting; reroutes via the ring-road graph around
-                 * full-height blockages; tanks wither fire while it has god apples to heal back; and records what it
-                 * hits into a LOCAL grief map (no network). On clear road the scan finds nothing and the proven
-                 * e-bounce runs untouched. The per-capability flags below default on — disable one only to debug it.
-                 */
                 public NetherHardening netherHardening = new NetherHardening();
 
                 public static class NetherHardening {
-                    /** Road surface gone but the band still open -> power-fly across (level firework glide) rather than
-                     *  Baritone-recovering or aborting. Needs fireworks; falls back to the old behaviour without them. */
                     public boolean flyThroughGaps = true;
 
-                    /** Full-height blockage (wall to the ceiling) -> reroute around it via the ring-road graph. Only
-                     *  useful within {@link #ringRerouteMaxNodeDist} of a crossing; past that the local
-                     *  {@link #detourAroundWalls} descend-detour takes over. */
                     public boolean rerouteAroundWalls = true;
 
-                    /** Full-height blockage -> drop BELOW the highway band into open nether, fly the road axis past the
-                     *  blockage, then climb back up and rejoin. This is the far-out answer: it needs no ring road, no
-                     *  side highway and no loaded chunks ahead, and it flies the one layer the native seed router
-                     *  models well (grief clusters at road level, y~120, not down at the cruise altitude). */
                     public boolean detourAroundWalls = true;
 
-                    /** First detour's length along the road axis (blocks). Each further attempt DOUBLES it, because the
-                     *  bot can't see how wide the blockage is — chunks that far ahead aren't loaded — so it probes:
-                     *  fly out, climb back into the band, look; still walled -> go further. */
                     public int detourAheadBlocks = 256;
 
-                    /** Detour attempts (each double the last) before giving up on the nether route. The default reaches
-                     *  256+512+…+8192 blocks of blockage, well past any realistic grief project. */
                     public int maxDetourAttempts = 6;
 
-                    /** LAST RESORT (opt-in): when every nether bypass fails, route around the blockage through the
-                     *  OVERWORLD — portal out, fly the 8x-scaled distance, portal back in past it. Off by default
-                     *  because it costs eight times the distance in fireworks and elytra durability and needs two
-                     *  portal transitions (carry >=10 obsidian + flint & steel, or it can only use existing portals).
-                     *  Still beats a stranded bot: it makes real forward progress where the nether has no way through. */
                     public boolean overworldReroute = false;
 
-                    /** Beyond this distance from the nearest ring/radial crossing, skip the ring-road reroute entirely
-                     *  and go straight to the local detour. Snapping to a "nearest" ring that's 300k blocks away turns
-                     *  a detour into a longer trip than the one being made. */
                     public double ringRerouteMaxNodeDist = 4000.0;
 
-                    /** Record encountered hazards into the bot's LOCAL grief map. No connection is opened and nothing is
-                     *  pushed anywhere; the only egress is an explicit, opt-in export pulled by something else. */
                     public boolean recordGrief = true;
 
-                    /** Keep flying through wither fire (don't abort on totem pops) while at least this many enchanted
-                     *  golden apples remain to heal back. 0 disables the tolerance (normal totem-pop abort applies). */
                     public int witherTankGodApples = 12;
 
-                    /** Look-ahead distance (blocks) for the band corridor probe. */
                     public int probeLookAhead = 24;
 
-                    /** The probed band is [roadY - bandBelow, roadY + bandAbove]; defaults give 2b2t's y118-124 (roadY 120). */
                     public int bandBelow = 2;
                     public int bandAbove = 4;
 
-                    /** A ring-graph arc within this many blocks of a recorded hazard is treated as blocked when rerouting. */
                     public double rerouteClearance = 24.0;
 
-                    /** Reroute waypoint arrival radius (blocks). */
                     public int rerouteArriveRadius = 24;
 
-                    /** Abandon a ring reroute after this many ticks and fall back to a Baritone bypass. */
                     public int rerouteTimeoutTicks = 1200;
                 }
             }
 
-            /**
-             * AquariusMiner — AFK bulk single-block quarry miner (baked in from the standalone
-             * AquariusMiner plugin). Quarries a chunk within a Y band then spirals to the next.
-             * Read everywhere via {@code CONFIG.client.extra.aquariusMiner.*}.
-             */
             public static class AquariusMiner {
-                /**
-                 * How a finite mining area is defined (or Unlimited = infinite outward spiral). LoadedAtStart is a
-                 * one-shot capture: when a run begins it snapshots the server render-distance square around the bot
-                 * into an absolute Corners box (so it persists across a disconnect), then behaves as Corners.
-                 */
                 public enum AreaMode { Unlimited, ChunksFromStart, Corners, LoadedAtStart }
 
-                /** Where a ChunksFromStart box sits relative to the chunk the bot is in when enabled. */
                 public enum AreaAnchor { Center, Corner }
 
-                /** Mining engine: AreaClear = strip-mine the whole box (clearArea); OreSearch = tunnel/search for ore. */
                 public enum MineMode { AreaClear, OreSearch }
 
-                /** OreSearch tool/haul style: Fortune = break ore for its drops; SilkTouch = collect the ore block. */
                 public enum OreTool { Fortune, SilkTouch }
 
-                /** Whether the module is enabled on startup. */
                 public boolean enabled = false;
 
-                // --- mining engine (OreSearch) ---
-
-                /**
-                 * Which mining engine to run. AreaClear (default) = the original strip-miner: clear every block in
-                 * the box, chunk by chunk. OreSearch = drive AquariusProxy's MineProcess to search loaded chunk data
-                 * for {@link #oreTargets} and tunnel to them, leaving everything else - so you don't strip a shulker
-                 * of chunks for the ore scattered through them. Ore that would expose lava/water is skipped
-                 * automatically (stock Baritone's avoidBreaking). The area ({@link #areaMode}) and Y band
-                 * ({@link #minY}/{@link #maxY}) bound the search; storage/echest/restock all work unchanged.
-                 */
                 public MineMode mineMode = MineMode.AreaClear;
 
-                /**
-                 * OreSearch: how ore is broken and what's stored. Fortune = break the ore with a non-silk (fortune)
-                 * pickaxe and keep the DROP (e.g. raw_iron, diamond). SilkTouch = break with a silk pickaxe and keep
-                 * the ORE BLOCK itself (e.g. deepslate_diamond_ore). With {@link #oreAutoKeep} the keep/store list is
-                 * derived from this + {@link #oreTargets} automatically.
-                 */
                 public OreTool oreTool = OreTool.Fortune;
 
-                /**
-                 * OreSearch target blocks - the ores the bot searches for and tunnels to (by registry name). Default
-                 * is every vanilla ore (stone + deepslate variants) plus the nether ores and ancient debris. Editable
-                 * at runtime via the `ore` command.
-                 */
                 public List<String> oreTargets = new ArrayList<>(List.of(
                     "coal_ore", "deepslate_coal_ore",
                     "iron_ore", "deepslate_iron_ore",
@@ -1692,467 +916,171 @@ public final class Config {
                     "nether_gold_ore", "nether_quartz_ore", "ancient_debris"
                 ));
 
-                /**
-                 * OreSearch: derive the keep/store list ({@link #keepItems}) from {@link #oreTargets} + {@link #oreTool}
-                 * automatically - Fortune keeps each ore's drop (raw_iron, diamond, ...), SilkTouch keeps the ore block.
-                 * Turn off to manage the keep list yourself. Only applies in OreSearch mode; AreaClear always uses the
-                 * explicit {@link #keepItems}.
-                 */
                 public boolean oreAutoKeep = true;
 
-                /**
-                 * Lowest Y preferred for placing the field ender chest / shulker during a storage cycle (keeps it off
-                 * the bedrock floor). Best-effort: the storage spot picker prefers cells at/above this Y, but if none
-                 * is reachable nearby (the bot is mining deep) it falls back to the best available spot rather than
-                 * stalling. Default = world bottom, i.e. no constraint; raise it (e.g. -55) for deep ore runs.
-                 */
                 public int minEchestY = -64;
 
-                /**
-                 * Lowest Y level the quarry will mine (inclusive). Default sits just above bedrock
-                 * in the 1.21 deepslate layer.
-                 */
                 public int minY = -59;
 
-                /** Highest Y level the quarry will mine (inclusive). A thin band keeps holes shallow. */
                 public int maxY = -50;
 
-                // --- area ---
-
-                /**
-                 * How the mining area is bounded. Unlimited = infinite outward chunk spiral from where the
-                 * bot is when enabled. ChunksFromStart = a width x length box of chunks placed by
-                 * {@link #areaAnchor}. Corners = an explicit box between two X/Z coordinates (Y uses the
-                 * minY/maxY band). When a finite area is fully cleared the bot stores any remaining haul and
-                 * the run completes.
-                 */
                 public AreaMode areaMode = AreaMode.Unlimited;
 
-                /**
-                 * ChunksFromStart only: where the box sits relative to the start chunk. Center = the bot is
-                 * in the middle. Corner = the start chunk is a corner and the box extends in the direction
-                 * the bot is FACING (so face the area before enabling). Set width = length for a square.
-                 */
                 public AreaAnchor areaAnchor = AreaAnchor.Center;
 
-                /** ChunksFromStart only: area size along X, in chunks (1 chunk = 16 blocks). */
                 public int areaWidthChunks = 3;
 
-                /** ChunksFromStart only: area size along Z, in chunks (1 chunk = 16 blocks). */
                 public int areaLengthChunks = 3;
 
-                /** Corners only: first corner X/Z (block coords). The Y span comes from minY/maxY. */
                 public int corner1X = 0;
                 public int corner1Z = 0;
-                /** Corners only: second corner X/Z (block coords). */
                 public int corner2X = 0;
                 public int corner2Z = 0;
 
-                /** Ticks between mining drive steps / starting the next chunk (pacing, anti-spam). */
                 public int delayTicks = 4;
 
-                /** Drop "junk" items while mining so the inventory fills with keep-items only. */
                 public boolean dropJunk = true;
 
-                /** Ticks between junk-drop attempts. */
                 public int junkDropDelayTicks = 10;
 
-                /**
-                 * Drop ANYTHING that isn't deliberately retained, not just the {@link #junkItems} list. Protected
-                 * (never dropped): {@link #keepItems}, shulker boxes, the ender chest, {@link #storageItems}, tools
-                 * (damageable gear), and good food. With this on the inventory fills with keep-items only - stray
-                 * cobblestone, dirt, gravel, ores you don't keep, etc. are all tossed (mirrors the Foreman mod, which
-                 * drops anything that isn't a target/tool/food/echest/shulker). Off = legacy blacklist-only behaviour
-                 * (drop just the {@link #junkItems} below). Only applies when {@link #dropJunk} is on.
-                 */
                 public boolean dropNonKeep = true;
 
-                /**
-                 * Explicit always-drop list (in addition to {@link #dropNonKeep}'s catch-all). A keep-item is never
-                 * dropped even if it appears here - {@link #keepItems} takes precedence - so a default entry like
-                 * "tuff" is harmless once tuff is added to the keep-list.
-                 */
                 public List<String> junkItems = new ArrayList<>(List.of(
                     "cobblestone", "stone", "diorite", "granite", "andesite",
                     "gravel", "dirt", "smooth_basalt"
                 ));
 
-                /**
-                 * Also drop "risky" foods (see {@link #riskyFoods}) as junk. Normal foods (bread, cooked
-                 * meat, carrots, golden apples) are NOT in that list, so they're kept for an AutoEat module.
-                 * Only applies when {@link #dropJunk} is on.
-                 */
                 public boolean dropBadFood = true;
 
-                /**
-                 * Foods treated as junk when {@link #dropBadFood} is on: harmful-effect / teleport foods and
-                 * the (non-stackable) stews. Kept out of the main {@link #junkItems} list so it can be toggled
-                 * separately.
-                 */
                 public List<String> riskyFoods = new ArrayList<>(List.of(
                     "rotten_flesh", "spider_eye", "poisonous_potato", "pufferfish",
                     "chicken", "chorus_fruit",
                     "suspicious_stew", "mushroom_stew", "rabbit_stew", "beetroot_soup"
                 ));
 
-                /**
-                 * The items the miner keeps and stores - the haul. Everything mined that isn't on this list is
-                 * dropped (when {@link #dropNonKeep} is on), the inventory-full trigger counts only these, and
-                 * shulkers are filled with them. Default is a normal-pickaxe deepslate quarry (cobbled_deepslate +
-                 * tuff); add "deepslate" if you mine WITH silk touch. Editable at runtime via the keep command.
-                 */
                 public List<String> keepItems = new ArrayList<>(List.of(
                     "cobbled_deepslate", "tuff"
                 ));
 
-                /**
-                 * Only begin a storage cycle once the inventory is COMPLETELY packed — every keep stack at its
-                 * max count and no empty slots left — so shulkers fill with whole stacks. Turn off to use the
-                 * looser {@link #freeSlotsBeforeFull} margin instead (which can fire on partial stacks).
-                 */
                 public boolean requireFullStacks = true;
 
-                /**
-                 * Used only when {@link #requireFullStacks} is false. When the number of empty main-inventory
-                 * slots drops to this value or below, the inventory is considered full and the storage cycle
-                 * runs (or mining pauses if storage is disabled / no storage item is available).
-                 */
                 public int freeSlotsBeforeFull = 1;
 
-                // --- storage cycle ---
-                // PRIMARY model (mirrors the Foreman mod): whenever the bot carries an ENDER CHEST it is the field
-                // buffer - an empty shulker is pulled out of it, filled with the haul, and the FILLED shulker is
-                // stored back INTO the ender chest. Filled shulkers are never left on the ground or carried in the
-                // mining inventory. The settings below are only the FALLBACK for when no ender chest is carried.
-
-                /**
-                 * FALLBACK (no ender chest): when the inventory fills, place a shulker beside the bot and deposit
-                 * {@link #keepItems} into it. If false (and no ender chest), mining simply pauses when full. Ignored
-                 * when an ender chest is carried (the ender-chest buffer is used instead).
-                 */
                 public boolean storageEnabled = true;
 
-                /**
-                 * FALLBACK only (no ender chest): after depositing into the placed shulker, break it and pick it up
-                 * again (carry it) instead of leaving it behind full. Has no effect when an ender chest is carried -
-                 * there, filled shulkers always go back into the chest.
-                 */
                 public boolean breakAndCollect = false;
 
-                /**
-                 * Extra exact item names to treat as a storage container. Any "*_shulker_box" is detected
-                 * automatically; add e.g. "ender_chest" here to use one.
-                 */
                 public List<String> storageItems = new ArrayList<>();
 
-                /** Ticks between individual deposit shift-clicks (lets the inventory cache settle). */
                 public int depositDelayTicks = 2;
 
-                /**
-                 * Ticks a single storage step (place / open / close / break / pickup) may wait before the
-                 * cycle is aborted and mining pauses. 20 ticks/sec.
-                 */
                 public int storeStepTimeoutTicks = 300;
 
-                /**
-                 * Settle delay (ticks) the storage cycle waits BEFORE each rotation-driven action — placing,
-                 * opening/right-clicking, and breaking the ender chest / shulker. 2b2t's movement & rotation
-                 * anticheat is strict and the cycle otherwise fires these back-to-back (one per tick), which
-                 * desyncs the bot's position and trips "entity blocking the place position" / place timeouts.
-                 * Higher = slower but far more 2b2t-legit. 10 ticks = 0.5s; raise on a laggy/high-ping link.
-                 */
                 public int storeStepSettleTicks = 10;
 
-                /**
-                 * Break the field ender chest with a SILK-TOUCH pickaxe so it drops as an ENDER CHEST and is recovered
-                 * — not the 8 obsidian a normal/fortune pick yields (which destroys the chest). The bot picks a
-                 * silk-touch pickaxe from its inventory just for that break, then mining returns to its normal tool.
-                 * Keep a silk-touch pickaxe on the bot. If this is ON and none is found, the cycle pauses (after the
-                 * haul is already stored safely) rather than destroy the chest. Turn OFF only if you accept losing the
-                 * ender chest each cycle. Shulkers are unaffected (they drop themselves with any tool).
-                 */
                 public boolean silkTouchEchest = true;
 
-                /**
-                 * DRY-RUN diagnostic (default off). When the storage cycle opens the ender chest, log every
-                 * shulker inside it - item name, custom name, inner-stack count, and the empty/full verdict the
-                 * bot would use to pick a buffer - then ABORT without pulling or storing anything (the echest is
-                 * recovered and mining pauses). Use this to verify the server actually sends shulker contents so
-                 * the bot can tell empty buffers from your valuable full shulkers. If a full/named shulker logs
-                 * "0 inner stacks, isEmpty=true", content-reading is broken and storage is unsafe on that account.
-                 */
                 public boolean dryRunStorage = false;
 
-                /**
-                 * Safety cap: if a single chunk's clear runs this many ticks without finishing
-                 * (e.g. the box reaches into an unloaded chunk), force-advance to the next chunk.
-                 * 20 ticks/sec, so 3600 = 3 minutes.
-                 */
                 public int maxClearTicks = 3600;
 
-                /**
-                 * After a sub-box clears (or times out), VERIFY it: scan that cell for any solid blocks still
-                 * standing. A lag spike / desync can make clearArea report a box DONE (or give up on the stall
-                 * cap) with blocks left, leaving gaps. If leftovers are found, re-issue the SAME sub-box up to
-                 * {@link #clearRetries} times before moving on.
-                 */
                 public boolean verifyClears = true;
 
-                /** Max times to re-run a sub-box that still has blocks after a clear/stall (see {@link #verifyClears}). */
                 public int clearRetries = 2;
 
-                // --- mining style ---
-
-                /**
-                 * LEGIT mining (line-of-sight). On (default), the bot breaks ONLY blocks it can actually see - the
-                 * same reach/sightline the server enforces - instead of letting the quarry engine "ghost-hand" through
-                 * walls to occluded blocks. It breaks the nearest visible block and repositions when none is in view,
-                 * so a quarry mines from exposed faces inward like a player would. Turn OFF for the faster batch engine
-                 * (which can reach through blocks) when looking legit doesn't matter. Slightly slower while on.
-                 */
                 public boolean legitMine = true;
 
-                /**
-                 * Block reach (in blocks) the LEGIT miner uses to decide what it can break. LOWER keeps the bot
-                 * close to what it's mining, so broken blocks drop right next to it and get picked up as it moves
-                 * (the quarry mines from within the ore body); HIGHER lets it break from further (fewer repositions,
-                 * but drops scatter and the vacuum pass has to chase them). Vanilla interaction reach is ~4.5.
-                 * Only affects legit mining. The reposition goal tracks this so the bot always gets within reach.
-                 */
                 public double miningReach = 2.5;
 
-                /**
-                 * Let the pathfinder SPRINT while the miner is active — faster repositioning between blocks, sub-box
-                 * hops, and drop chasing. Pushed into CONFIG.client.extra.pathfinder.allowSprint on enable, restored
-                 * on disable. (The per-block DIG speed is vanilla physics — set by your pickaxe's Efficiency and any
-                 * Haste, not by this — so for faster digging give the bot an Efficiency NON-silk pickaxe.)
-                 */
                 public boolean sprint = true;
 
-                // --- drop collection ---
-
-                /**
-                 * Clear each chunk in clearBoxSize x clearBoxSize sub-boxes (full height) instead of the whole
-                 * 16x16 chunk in one go. The bot repositions between sub-boxes and walks back over the ground it
-                 * just dug, so it picks up the drops instead of leaving them on the floor to despawn. Smaller =
-                 * more thorough collection (more repositioning); 16 = the whole chunk at once (old behaviour).
-                 */
                 public int clearBoxSize = 8;
 
-                /**
-                 * Mine a bounded area in horizontal LAYERS this many blocks tall, TOP-DOWN: the bot clears this
-                 * slice across the whole area before dropping to the next, so it never tunnels one cell to minY
-                 * while the rest stands untouched. 1 = peel one block-level at a time across the area (most even,
-                 * most travel); larger = fewer full-area passes (faster) but it digs this many deep per spot first.
-                 * Set it to your full Y band (maxY-minY+1) for the old per-cell full-height behaviour. The
-                 * unbounded spiral always clears full-height per chunk (no infinite top to pre-sweep).
-                 */
                 public int layerHeight = 1;
 
-                /**
-                 * After each sub-box clears, do a VACUUM pass: walk over every kept item (in {@link #keepItems})
-                 * still lying on the ground in that box and pick it up before moving on, so nothing despawns.
-                 * Time-capped by {@link #collectMaxSeconds} and skips anything unreachable, so it can't hang.
-                 */
                 public boolean collectDrops = true;
 
-                /** Cap (seconds) on the vacuum pass per sub-box; past it, the bot gives up the stragglers and moves on. */
                 public int collectMaxSeconds = 20;
 
-                // --- deposit chests (haul filled shulkers to a base) ---
-                // Adds base trips ON TOP of the ender-chest buffer for a near-unlimited run. The buffer always
-                // stores filled shulkers back into the ender chest; with this on, once the chest fills with filled
-                // shulkers the bot hauls them to fixed DEPOSIT chests at a base, then visits a separate SUPPLY chest
-                // to restock empty shulkers. With this OFF, the run simply ends once the ender chest is packed full.
-                // Chest locations are set by command (the proxy is headless, so there is no in-world crosshair).
-
-                /** Add base-chest hauling trips on top of the ender-chest buffer (off = end the run when the chest is full). */
                 public boolean depositToChests = false;
 
-                /** DEPOSIT chest locations ("x y z" each) where FILLED shulkers are dropped off. */
                 public List<String> depositChests = new ArrayList<>();
 
-                /**
-                 * SUPPLY chest locations ("x y z" each) where EMPTY shulkers are taken from. Keep these SEPARATE
-                 * from the deposit chests. Only used when {@link #refillEmpties} is on.
-                 */
                 public List<String> supplyChests = new ArrayList<>();
 
-                // (No "deposit after N shulkers" knob: the ender chest is the field buffer, so a trip fires once it
-                // runs out of empties - the batch size is just how many empty shulkers you keep stocked / refill.)
-
-                /**
-                 * On a trip, after dropping off filled shulkers, visit a supply chest and pull a fresh batch of
-                 * empty shulkers. This is what makes a run effectively unlimited. Off = drop-offs only, and the
-                 * run ends when the empties you started with run out.
-                 */
                 public boolean refillEmpties = true;
 
-                /** How many empty shulkers to grab from a supply chest per trip. */
                 public int emptiesPerTrip = 6;
 
-                /** Don't walk to a chest farther than this many blocks (straight-line); past it the bot pauses. 0 = no limit. */
                 public int maxDepositDistance = 1024;
 
-                // --- cave handling ---
-                // Relax AquariusProxy's pathfinder fall/jump limits while the module is active so the bot drops
-                // into caves to reach blocks instead of detouring or stalling. These are pushed into
-                // CONFIG.client.extra.pathfinder.* on enable and restored on disable. Lava is still never
-                // walked/fallen into (the pathfinder costs it out). Balanced defaults; raise for more reach.
-
-                /** Master toggle for the relaxed cave movement profile below. */
                 public boolean caveHandling = true;
 
-                /** Tallest no-water drop the bot will take (pathfinder maxFallHeightNoWater; stock default 3). */
                 public int maxFallHeight = 20;
 
-                /** Allow placing a block mid-jump to bridge a parkour gap (pathfinder allowParkourPlace). */
                 public boolean allowParkourPlace = true;
 
-                /** Allow stepping diagonally downward into caves (pathfinder allowDiagonalDescend). */
                 public boolean allowDiagonalDescend = true;
 
-                /** Allow running parkour jumps across gaps (pathfinder allowParkour). Off for Balanced. */
                 public boolean allowParkour = false;
 
-                /** Allow stepping diagonally upward (pathfinder allowDiagonalAscend). Off for Balanced. */
                 public boolean allowDiagonalAscend = false;
 
-                // --- safety / lifecycle ---
-
-                /**
-                 * When the run ends — the finite area is fully cleared, or storage is exhausted (no shulkers
-                 * left / chest full) — also disconnect the bot from the server. Handy for an AFK run so it
-                 * leaves cleanly once everything is packed. Off = just stop and stay connected.
-                 */
                 public boolean autoDisconnect = false;
 
-                /** Pause mining while another (non-self) player is within {@link #playerPauseRange} blocks. */
                 public boolean pauseOnPlayer = true;
 
-                /** Range in blocks for {@link #pauseOnPlayer}. */
                 public double playerPauseRange = 48.0;
 
-                // --- tool restock ---
-
-                /**
-                 * When the bot runs out of fresh tools, run a restock cycle: place the {@link #restockSourceItem}
-                 * (an ender chest), pull out the tool-shulker (a shulker that contains a fresh tool), place it,
-                 * take a fresh tool, break and recover the shulker, put it back in the ender chest, then recover
-                 * the chest. Lets one ender-chest slot hold a whole shulker of spare pickaxes.
-                 *
-                 * SETUP: the tool-shulker must be a DIFFERENT colour from any empty loot shulkers you carry —
-                 * the bot places shulkers by item type, so a unique colour guarantees it places the right one.
-                 */
                 public boolean restockTools = false;
 
-                /** The source container the tool-shulker lives in (placed/opened during a restock). */
                 public String restockSourceItem = "ender_chest";
 
-                /** Remaining-durability threshold below which a tool is considered spent and gets restocked. */
                 public int restockBelowDurability = 60;
 
-                /** Item-name suffix identifying the tool to restock (e.g. "pickaxe", "shovel"). */
                 public String restockToolKeyword = "pickaxe";
 
-                /**
-                 * Also keep a fresh SHOVEL alongside the main restock tool, so gravel/sand mines fast instead of
-                 * being slogged through with a pickaxe. The tool-shulker must also hold spare shovels. Off, or when
-                 * {@link #restockToolKeyword} is already "shovel", this does nothing.
-                 */
                 public boolean alsoRestockShovel = true;
 
-                // --- packet sniffer (debug) ---
-                // A separate module that taps AquariusProxy's CLIENT_REGISTRY (bot <-> 2b2t): every packet to/from the
-                // server is captured into a rolling {@link #sniffBufferLines}-line buffer, dumpable on demand. Enabling
-                // it registers the codec; disabling unregisters it (zero overhead when off). See /aquariusminer sniff.
-
-                /** Master toggle for the packet sniffer. Enabling registers the client packet codec. */
                 public boolean sniffEnabled = false;
 
-                /** Also log every captured packet live as it arrives (vs. quietly filling the rolling buffer only). */
                 public boolean sniffLive = false;
 
-                /** Include the full packet contents (toString) instead of just the class name. */
                 public boolean sniffBody = false;
 
-                /** Which direction to capture: "in" (from server), "out" (to server), or "both". */
                 public String sniffDir = "both";
 
-                /** Only capture packets whose class name contains this (case-insensitive). Empty = no filter. */
                 public String sniffFilter = "";
 
-                /** Scenario template name limiting capture to a packet group (e.g. movement/combat/chunks). Empty = all. */
                 public String sniffTemplate = "";
 
-                /** The rolling buffer keeps only the most recent N captured lines (oldest evicted). */
                 public int sniffBufferLines = 250;
 
-                // --- food restock ---
-                // 2b bots keep food (golden carrots, enchanted/normal golden apples, cooked meat) in a FOOD-SHULKER
-                // inside the ender chest. The built-in AutoEat module eats it; this tops it up. When the carried food
-                // drops below {@link #minFoodOnHand} the bot cracks that food-shulker - the SAME place/open/take/break/
-                // return cycle as the tool-shulker - and refills by preference: golden carrot > enchanted golden apple
-                // > golden apple > cooked > other safe food (safety per AquariusProxy's food registry; risky foods are
-                // never taken). It triggers on COUNT, not hunger, so food is staged before AutoEat goes hungry.
-                // BEST-EFFORT: with no food-shulker in the ender chest the bot just warns and keeps mining (no pause).
-
-                /** Restock food from a FOOD-SHULKER in the ender chest when the carried food runs low. */
                 public boolean restockFood = false;
 
-                /** Trigger the food restock when the total carried (safe) food drops below this count. 1 = last bite. */
                 public int minFoodOnHand = 1;
 
-                /** Take food from the shulker until the carried (safe) food reaches this count (or the shulker empties). */
                 public int foodRestockCount = 64;
             }
 
-            /**
-             * Regear — resupply the bot from a pre-stocked "kit" shulker held in an ender chest. Places the
-             * bot's own carried ender chest (ender chests share one global inventory), or falls back to walking
-             * to a nearby placed ender chest if none is carried, pulls the named kit shulker, places + opens it,
-             * empties it into the inventory, recovers the shulker back into the ender chest, then gears up
-             * (armor + offhand totem). Read everywhere via {@code CONFIG.client.extra.regear.*}. See {@code .regear}.
-             */
-            /**
-             * A named "kit" definition shared across the gear flows. Bundles (1) WHICH shulker in the ender chest to
-             * pull (name / colour / contents / elytra-count match), (2) what to EQUIP after pulling, (3) the pull MODE
-             * (full kit, missing-only top-up, or elytra-only), and (4) the pre-flight checklist MINIMUMS the gear-up
-             * audits and tops up. Each gear flow references one profile by name (e.g. {@code regear.profile},
-             * {@code elytraPilot.flightKitProfile}, {@code elytraPilot.ebounceKitProfile}). Edit them all in one place
-             * under {@code CONFIG.client.extra.kits}.
-             */
             public static class KitProfile {
-                /** Profile id — referenced by the per-flow assignment fields (case-insensitive). */
                 public String name = "kit";
 
-                // --- which shulker to pull from the ender chest ---
-                /** Anvil-name contains-match for the kit shulker (case-insensitive). */
                 public String shulkerName = "regear";
-                /** Match by shulker COLOUR ({@link #shulkerColor}) instead of by name. */
                 public boolean matchByColor = false;
                 public String shulkerColor = "";
-                /** Match by CONTENTS (the shulker that looks most like a flight kit: has an elytra + fireworks). */
                 public boolean matchByContents = false;
-                /** Match the first shulker holding at least {@link #elytraCount} elytras (for the e-bounce resupply). */
                 public boolean matchByElytraCount = false;
                 public int elytraCount = 9;
 
-                // --- what to equip after emptying the kit ---
                 public boolean equipArmor = true;
-                /** Equip an ELYTRA into the chest slot (flight kits) instead of a chestplate. */
                 public boolean equipElytra = false;
                 public boolean offhandTotem = true;
-                /** Put the emptied shulker back into the ender chest (vs leaving it carried). */
                 public boolean returnShulker = true;
 
-                // --- pull mode ---
-                /** Elytra-only refill (e-bounce): pull FRESH elytras until the inventory holds {@link #elytraTarget},
-                 *  dump SPENT ones back; never touch worn armour. Takes precedence over the checklist below. */
                 public boolean elytraOnly = false;
                 public int elytraTarget = 9;
 
-                // --- pre-flight checklist minimums (nether-flight / spawn gear-up tops up only the deficits) ---
                 public int minArmor = 1;
                 public int minElytras = 2;
                 public int minTotems = 2;
@@ -2166,20 +1094,16 @@ public final class Config {
                 public KitProfile() {}
                 public KitProfile(String name) { this.name = name; }
 
-                /** The shipped defaults: one profile per gear flow, each matching today's hard-coded behaviour. */
                 static java.util.List<KitProfile> defaults() {
                     var list = new java.util.ArrayList<KitProfile>();
 
-                    // Spawn / combat regear: pull the whole "regear" shulker, equip a chestplate + armour + offhand totem.
                     var spawn = new KitProfile("spawn");
                     list.add(spawn);
 
-                    // Nether-flight gear-up: same shulker, but equip an ELYTRA in the chest slot; audit the flight checklist.
                     var flight = new KitProfile("flight");
                     flight.equipElytra = true;
                     list.add(flight);
 
-                    // E-bounce resupply: match by elytra count, elytra-only refill, never touch armour/totem.
                     var ebounce = new KitProfile("ebounce");
                     ebounce.matchByElytraCount = true;
                     ebounce.elytraOnly = true;
@@ -2192,448 +1116,206 @@ public final class Config {
             }
 
             public static class Regear {
-                /** Whether the module is enabled on startup. Regear is a one-shot: it runs a single cycle when enabled. */
                 public boolean enabled = false;
 
-                /** Kit profile this regear pulls (a name in {@code CONFIG.client.extra.kits}). Blank = use the legacy
-                 *  {@code kitShulkerName}/{@code matchBy*}/{@code equip*} fields below (backward-compatible). */
                 public String profile = "";
 
-                /** Custom (anvil) name identifying the kit shulker inside the ender chest. Case-insensitive contains-match. */
                 public String kitShulkerName = "regear";
 
-                /** Match the kit shulker by colour (e.g. "red", "lime") instead of by {@link #kitShulkerName}. */
                 public boolean matchByColor = false;
 
-                /** Shulker colour to match when {@link #matchByColor} is on (the dye-colour prefix of the shulker name). */
                 public String kitShulkerColor = "";
 
-                /**
-                 * Identify the kit shulker by its CONTENTS instead of name/colour: read each shulker's items (from
-                 * its CONTAINER component, no opening needed) and pick the one that looks like a flight kit. Gate:
-                 * it must contain an elytra AND fireworks; among those, the most complete kit wins, scored by the
-                 * preflight priority elytra &gt; fireworks &gt; food(egap) &gt; pickaxe(any) &gt; armour(non-chest) &gt; weapon &gt;
-                 * echest. Handles kits that weren't named, are a different colour, or are a slightly different kit.
-                 * Takes precedence over {@link #matchByColor} / {@link #kitShulkerName} when on.
-                 */
                 public boolean matchByContents = false;
 
-                /** Identify the kit shulker by ELYTRA COUNT: match the first shulker holding at least
-                 *  {@link #kitElytraCount} elytras, ignoring its name/colour/other items. For the e-bounce elytra
-                 *  resupply. Takes precedence over {@link #matchByContents} / {@link #matchByColor} / {@link #kitShulkerName}. */
                 public boolean matchByElytraCount = false;
 
-                /** Minimum elytras a shulker must hold to be the kit when {@link #matchByElytraCount} is on. */
                 public int kitElytraCount = 9;
 
-                /** Fallback only: when no ender chest is carried to place, scan this radius (blocks) for a placed one. */
                 public int echestScanRadius = 48;
 
-                /** After emptying the kit, equip the best matching armour piece into each empty armour slot. */
                 public boolean equipArmor = true;
 
-                /**
-                 * After emptying the kit, equip an ELYTRA into the chest slot (instead of a chestplate) — for
-                 * flight gear-up. The ElytraTrip pre-flight gear-up forces this on; it's off by default so a
-                 * normal combat regear still equips a chestplate.
-                 */
                 public boolean equipElytra = false;
 
-                /** After emptying the kit, move a totem of undying into the offhand (if one was in the kit). */
                 public boolean offhandTotem = true;
 
-                /** Put the emptied shulker back into the ender chest buffer (vs. leaving it carried). */
                 public boolean returnShulker = true;
 
-                /**
-                 * Fallback for when the primary kit shulker ({@link #matchByContents} / {@link #matchByColor} /
-                 * {@link #kitShulkerName}) doesn't cover everything the current gear-up still needs — including
-                 * when there's no primary kit shulker in the ender chest AT ALL, which is the common case for an
-                 * echest organised as separate single-item shulkers (an elytra shulker, a totem shulker, a
-                 * rockets shulker, ...) rather than one hand-packed kit. Either way it scans the OTHER shulkers —
-                 * a read-only peek via each one's CONTAINER component, the same trick {@link #matchByContents}
-                 * uses — for one holding a still-missing item, pulls + empties (only the missing items) + returns
-                 * it too, and repeats until satisfied or {@link #cherryPickMaxShulkers} shulkers have been tried
-                 * in total. The primary kit shulker, if one exists, is always tried first and emptied completely
-                 * exactly as before; this only widens the search when that alone didn't fully cover the need.
-                 */
                 public boolean cherryPickFallback = true;
 
-                /** Safety cap on shulkers opened via {@link #cherryPickFallback} — beyond the primary kit shulker
-                 *  when one was found, or total when there wasn't one to begin with. */
                 public int cherryPickMaxShulkers = 3;
 
-                /** Soft-pause the cycle while a non-self player is within {@link #playerPauseRange} blocks. Default
-                 *  OFF — at 2b2t spawn there's almost always someone within range, which would stall the gear-up /
-                 *  relocation indefinitely; turn it on for solo-field resupply if you want the safety pause. */
                 public boolean pauseOnPlayer = false;
                 public double playerPauseRange = 48.0;
 
-                /** One-shot: toggle the module off after a successful regear (vs. staying enabled / idle). */
                 public boolean disableWhenDone = true;
 
-                /** Ticks to wait after a rotation-driven action (place/open/break) before reading the result (2b settle). */
                 public int settleTicks = 8;
 
-                /** Ticks between paced inventory clicks while emptying the kit / returning the shulker. */
                 public int actionDelayTicks = 3;
 
-                /** Per-step timeout (ticks) before a stuck phase is retried / the cycle aborts. */
                 public int stepTimeoutTicks = 200;
 
-                // --- ghost-hand + self-kill relocation (2b2t spawn gear-up) ---
-
-                /**
-                 * Ghost-hand: open containers (ender chest / kit shulker) by sending the interaction packet directly
-                 * once within {@link #ghostReach}, skipping Baritone's line-of-sight raytrace. 2b2t doesn't enforce
-                 * LOS/strict reach, so this opens chests through walls / when a clean sightline isn't possible.
-                 */
                 public boolean ghostInteract = true;
 
-                /** Max distance (blocks) at which a ghost-hand open is attempted. Keep modest — 2b2t tolerates ~6. */
                 public double ghostReach = 6.0;
 
-                /**
-                 * Self-kill relocation (flight gear-up from a hostile spawn): if the bot is boxed in (no open sky) or
-                 * has no reachable ender chest in range, send {@code /kill} and let AutoRespawn drop it at a fresh
-                 * 2b2t spawn point; repeat until it lands somewhere with open sky AND a reachable echest, then gear
-                 * up. Default OFF — a normal Regear must NOT suicide-loop; turn on for fly-from-spawn. Needs AutoRespawn.
-                 */
                 public boolean selfKillRelocate = false;
 
-                /** Relocation "open sky" test: this many air blocks must be clear directly above the bot's head. */
                 public int relocateMinSkyClearance = 4;
 
-                /** Relocation safety cap: give up after this many self-kills without finding a good spot. */
                 public int relocateMaxAttempts = 40;
 
-                /**
-                 * Abandon-impossible-pathing: while walking to the echest, if the bot makes no progress toward it
-                 * for this many ticks (stuck in a water flow, on an isolated block, repeatedly "no path found"),
-                 * give up on this spot and self-kill to relocate instead of grinding. 100 ≈ 5s.
-                 */
                 public int relocateStuckTicks = 100;
 
-                /** Ticks to wait after a /kill for the death + AutoRespawn before re-scanning the new spot. */
                 public int relocateKillWaitTicks = 60;
             }
 
-            /**
-             * Kit Maker — mass-produce filled kit shulkers from a template + a floor-level chest layout. Reads an
-             * example kit shulker from a designated template chest, auto-discovers the surrounding ground-level
-             * containers (within {@link #scanRadius}) and classifies them by content (empty-shulker source, kit-item
-             * sources, finished-kit deposit), then loops: pull an empty shulker, gather the template's exact items
-             * (stack-count aware), fill a placed shulker to match, break + collect it, deposit it. Block-breaking is
-             * forbidden except during the harvest (break) phase. Via {@code CONFIG.client.extra.kitMaker.*}; see {@code .km}.
-             */
             public static class KitMaker {
-                /** How strictly a source/cursor item must match a template slot. */
                 public enum MatchMode { Loose, Smart, Exact }
 
-                /** Whether the module is enabled on startup. */
                 public boolean enabled = false;
 
-                /** Designated template chest holding the example kit shulker (block coords). */
                 public int templateChestX = 0;
                 public int templateChestY = 0;
                 public int templateChestZ = 0;
 
-                /** Horizontal radius (blocks) within which floor-level containers are discovered + classified. */
                 public int scanRadius = 20;
 
-                /** Accept containers with Y in [feetY - floorBandDown, feetY + floorBandUp]; reject anything lower
-                 *  (under-floor / hopper-fed source chests are NOT counted). */
                 public int floorBandDown = 1;
                 public int floorBandUp = 1;
 
-                /** Item-match strictness. Smart ignores cosmetic name/lore/durability; Exact requires identical
-                 *  components; Loose requires only the same item type. */
                 public MatchMode matchMode = MatchMode.Smart;
 
-                /** Under Smart matching, treat enchantments of different levels as equal (only the enchant TYPE matters). */
                 public boolean ignoreEnchantLevels = true;
 
-                /** Stop after this many kits. 0 = run until empty shulkers or materials run out. */
                 public int maxKits = 0;
 
-                /** Build best-effort PARTIAL kits: if the sources can't fully satisfy the template, place + fill
-                 *  whatever items are available (missing items leave their slots empty) and deposit the partial kit,
-                 *  instead of aborting the whole run. Lets a 16-item template with under-stocked sources still produce
-                 *  kits, and lets the final kit complete when a source runs dry. */
                 public boolean allowPartial = true;
 
-                /** Disconnect from the server when the run completes (clean AFK finish). */
                 public boolean autoDisconnect = false;
 
-                /** Soft-pause while a non-self player is within {@link #playerPauseRange} blocks. */
                 public boolean pauseOnPlayer = true;
                 public double playerPauseRange = 48.0;
 
-                /** Ticks to wait after a rotation-driven action (place/open/break) before reading the result. */
                 public int settleTicks = 8;
 
-                /** Ticks between world actions (open container, place). */
                 public int actionDelayTicks = 5;
 
-                /** Ticks between in-window slot clicks (gathering / filling / depositing) — lower-risk than world actions. */
                 public int fillDelayTicks = 2;
 
-                /** Ticks to wait after a place before reading the WORLD to confirm the shulker really landed. */
                 public int placeVerifyTicks = 10;
 
-                /**
-                 * Legacy single config-defined kit template (slot index → item/count/match). Superseded by the
-                 * named {@link #kits} library + {@link #activeKit}; kept for back-compat and as the fallback when
-                 * no kit is selected. Empty + no active kit = fall back to reading a placed/cached example shulker.
-                 */
                 public LinkedHashMap<String, TemplateSlot> template = new LinkedHashMap<>();
 
-                /**
-                 * Saved kit library built in the ABM control plane: name → kit definition. The module builds the
-                 * {@link #activeKit}; selecting a kit just points the builder + the run at it, so several kit designs
-                 * can be kept and re-built on demand.
-                 */
                 public LinkedHashMap<String, KitDef> kits = new LinkedHashMap<>();
 
-                /**
-                 * Which saved kit the module builds. A name present in {@link #kits} builds that kit;
-                 * {@code "__auto"} forces a physical auto-detect; empty falls back to {@link #template} then physical.
-                 */
                 public String activeKit = "";
 
-                /**
-                 * Kit captured from a physically auto-detected example during the last run (item/count + detected
-                 * enchants per slot). The dashboard reads this to "import detected kit" into the builder so a kit
-                 * discovered in-world can be edited and saved into {@link #kits}. Written automatically whenever the
-                 * module builds a template from a placed/cached example shulker.
-                 */
                 public LinkedHashMap<String, TemplateSlot> captured = new LinkedHashMap<>();
 
-                /**
-                 * Build a trailing PARTIAL kit (when {@link #allowPartial}) only if at least this fraction of the
-                 * kit's slots can actually be filled from what was gathered — so leftover scraps (a few armor + a
-                 * tool) never get counted/built as another near-empty kit. 0.30 = 30%.
-                 */
                 public double partialMinSlotFraction = 0.30;
 
-                /** A named kit in the {@link #kits} library: its slot map (slot index → item/count/match). */
                 public static class KitDef {
                     public LinkedHashMap<String, TemplateSlot> slots = new LinkedHashMap<>();
-                    /**
-                     * How the bot packages this kit: {@code "shulker"} (default) places + fills a 27-slot shulker box
-                     * per the addressable slot map, then breaks + collects it; {@code "bundle"} pulls an empty bundle
-                     * and stuffs the kit's items into it in-inventory (no place/break), honouring the bundle's weight
-                     * budget (Σ count/maxStack ≤ 1.0). Bundle kits ignore slot ordering — the slot map is read as a
-                     * flat (item, count, match) need list — and can only hold one stack-equivalent of mixed items.
-                     */
                     public String fillMode = "shulker";
                 }
 
-                /** One slot of the config-defined kit template. */
                 public static class TemplateSlot {
-                    /** Item id (no {@code minecraft:} prefix needed), e.g. {@code diamond_pickaxe}. */
                     public String item = "";
-                    /** How many of {@link #item} this slot holds (clamped to the item's real max stack at fill time). */
                     public int count = 1;
-                    /** Per-slot match override. {@link SlotMatch#Auto} uses the global {@link #matchMode}. */
                     public SlotMatch match = SlotMatch.Auto;
-                    /**
-                     * Required enchantments when {@link #match} == {@link SlotMatch#ByEnchants}: enchant ids (e.g.
-                     * {@code silk_touch}, {@code fortune}). A source item matches iff it is the same item AND carries
-                     * EVERY listed enchant (level-insensitive, extra enchants ignored) — this is what keeps a Silk
-                     * Touch pickaxe and a Fortune pickaxe as separate, independently-enforced needs.
-                     */
                     public List<String> enchants = new ArrayList<>();
-                    /** For a bundle item: what goes inside it (item + count each). The bot fills the bundle before placing it in the kit. */
                     public List<TemplateSlot> bundle = new ArrayList<>();
                 }
 
-                /**
-                 * Per-slot match strictness, independent of the global {@link #matchMode}.
-                 * <ul>
-                 *   <li>{@code Auto} — use the module's global {@link #matchMode}.</li>
-                 *   <li>{@code ByType} — same item id only (ignore all components).</li>
-                 *   <li>{@code ByEnchants} — same item id AND contains every enchant in the slot's {@code enchants}
-                 *       list (level-insensitive, robust to extra enchants). The reliable way to distinguish two
-                 *       enchanted tools of the same type (e.g. Silk Touch vs Fortune pickaxe).</li>
-                 *   <li>{@code Exact} — identical data components.</li>
-                 * </ul>
-                 */
                 public enum SlotMatch { Auto, ByType, ByEnchants, Exact }
             }
 
-            /**
-             * StashScanner — read-only stash census. Walks a region (or a DB-listed set) of storage containers,
-             * opens each, reads every shulker box's contents from its CONTAINER component (never placing a
-             * shulker), classifies it as a kit and writes a snapshot to Postgres. Movement runs with
-             * allowBreak=false / allowPlace=false; unreachable chests are skipped and logged, never forced.
-             * Requires {@code database.enabled} + {@code database.stashEnabled}. Read via
-             * {@code CONFIG.client.extra.stashScanner.*}; see {@code .ss}.
-             */
             public static class StashScanner {
                 public enum ScanMode { Region, List }
-                /** Whether the module is enabled on startup. */
                 public boolean enabled = false;
-                /** Region scan (a box around an origin) vs List scan (chests with role='storage' from the DB). */
                 public ScanMode mode = ScanMode.Region;
-                /** Dimension recorded for discovered chests. */
                 public String dimension = "minecraft:overworld";
-                /** Region-mode origin + horizontal radius (blocks). 0,0,0 origin = use the bot's feet at scan start. */
                 public int originX = 0;
                 public int originY = 0;
                 public int originZ = 0;
                 public int radius = 32;
-                /** Y band scanned around the origin/feet: [y - bandDown, y + bandUp]. */
                 public int bandDown = 3;
                 public int bandUp = 3;
-                /** Dry run: classify + record but emphasise the signature dump for catalog seeding (no withdraws ever). */
                 public boolean dryRun = true;
-                /** Default match strictness for kits whose own match_strictness is unset. */
                 public String classifyStrictnessDefault = "item_and_count";
-                /** Soft-pause while a non-self player is within {@link #playerPauseRange} blocks. */
                 public boolean pauseOnPlayer = true;
                 public double playerPauseRange = 48.0;
-                /** Ticks to wait after a rotation-driven action (open) before reading the result. */
                 public int settleTicks = 8;
-                /** Ticks between world actions (path/open). */
                 public int actionDelayTicks = 5;
-                /** Ticks between in-window reads. */
                 public int readDelayTicks = 2;
-                /** Give up pathing to a chest after this many ticks and mark it unreachable. */
                 public int reachTimeoutTicks = 200;
             }
 
-            /**
-             * OrderFiller — payment-gated order picker. Pops a paid job from Redis, routes to the reserved
-             * shulkers' chests, withdraws them (ShiftClick fix), deposits the order into its assigned outgoing
-             * chest, writes a manifest and decrements stock. Movement runs with allowBreak=false /
-             * allowPlace=false; never carries filled shulkers it can't deposit. Requires {@code database.enabled}
-             * + {@code database.stashEnabled}. Read via {@code CONFIG.client.extra.orderFiller.*}; see {@code .of}.
-             */
             public static class OrderFiller {
-                /** Whether the module is enabled on startup. */
                 public boolean enabled = false;
-                /** Dimension the stash + outgoing chests live in. */
                 public String dimension = "minecraft:overworld";
-                /** Max shulkers to carry per trip before depositing (≈ free inventory slots, with margin). */
                 public int maxShulkersPerTrip = 18;
-                /** Re-scan the stash before filling (slower, fresher stock). The scanner module must be configured. */
                 public boolean rescanBeforeFill = false;
-                /** Allow partial fills (deliver what's on hand, manifest shows the shortfall) vs all-or-nothing. */
                 public boolean allowPartial = true;
-                /** Soft-pause withdraws while a non-self player is within {@link #playerPauseRange} blocks (anti-theft). */
                 public boolean pauseOnPlayer = true;
                 public double playerPauseRange = 48.0;
-                /** Soft-hold TTL (minutes) applied to a new order while it awaits payment. */
                 public int softHoldMinutes = 15;
-                /** Discord channel id the order/manifest embeds post to ("" = the proxy's main channel). */
                 public String manifestChannelId = "";
-                /** Ticks to wait after a rotation-driven action (open) before reading the result. */
                 public int settleTicks = 8;
-                /** Ticks between world actions (path/open). */
                 public int actionDelayTicks = 5;
-                /** Ticks between in-window slot clicks (withdraw / deposit). */
                 public int fillDelayTicks = 2;
-                /** Give up pathing to a chest after this many ticks and mark it unreachable. */
                 public int reachTimeoutTicks = 200;
             }
 
-            /**
-             * Enchanter — auto-builds max-template gear in an anvil station. The bot auto-discovers the station
-             * (an anvil pillar + chests classified as the un-enchanted-gear input, enchanted-book source(s), and
-             * finished-gear output) within {@link #scanRadius} blocks, then for each base item resolves a built-in
-             * max template (sword/pickaxe/armor/bow/..., with operator-chosen {@link #variantChoices} like
-             * sword_damage=smite or tool_yield=silk_touch), computes the cheapest anvil combine order, gathers the
-             * needed books, runs the anvil ops (handling the gravity-fed anvil pillar when one shatters), and
-             * deposits the result. Read everywhere via {@code CONFIG.client.extra.enchanter.*}; see {@code .enc}.
-             */
             public static class Enchanter {
-                /** Whether the module is enabled on startup. */
                 public boolean enabled = false;
-                /** Horizontal radius (blocks, capped at 32) within which the anvil + containers are discovered. */
                 public int scanRadius = 32;
-                /** Y range (+/- the bot's feet) scanned for the anvil + containers. */
                 public int bandDown = 3;
                 public int bandUp = 3;
-                /** Per-variant-group choices, e.g. {@code sword_damage -> smite}, {@code tool_yield -> silk_touch}.
-                 *  Unset groups use the template default. Edit via {@code .enc variant <group> <choice>}. */
                 public final java.util.Map<String, String> variantChoices = new java.util.LinkedHashMap<>();
-                /** Per-family curse opt-ins, keyed {@code "family|curse"} (e.g. {@code "boots|binding" -> true}).
-                 *  Curse of Vanishing + Curse of Binding are independent toggles and are <b>NEVER on by default</b> —
-                 *  each must be explicitly enabled per family via {@code .enc curse <family> <vanishing|binding> on}.
-                 *  Vanishing is available on every family; Binding only on worn gear (armor + elytra). */
                 public final java.util.Map<String, Boolean> curseChoices = new java.util.LinkedHashMap<>();
-                /** Stop after this many items. 0 = run until the input chest is empty. */
                 public int maxItems = 0;
-                /** Throw XP bottles (pulled from an auto-discovered bottle chest) to fund the anvil costs. */
                 public boolean throwXp = true;
-                /** Top up to (this step's level cost + this) before each anvil step — staying low on the XP curve
-                 *  uses ~8x fewer bottles than banking the whole run up front. */
                 public int xpBufferLevels = 2;
-                /** Ticks between individual bottle throws (lets the orb settle + the level packet arrive). */
                 public int xpThrowSpacingTicks = 6;
-                /** Look-down pitch (degrees) when throwing a bottle, so it breaks at the bot's feet and the orbs
-                 *  are collected immediately. */
                 public float xpThrowPitch = 88.0f;
-                /** Bottles to keep carried; topped up from the XP chest before a run and when it runs dry mid-run. */
                 public int xpBottleReserve = 512;
-                /** Disconnect from the server when the run completes (clean AFK finish). */
                 public boolean autoDisconnect = false;
-                /** Soft-pause while a non-self player is within {@link #playerPauseRange} blocks. */
                 public boolean pauseOnPlayer = true;
                 public double playerPauseRange = 48.0;
-                /** Ticks between world actions (path/open/place). */
                 public int actionDelayTicks = 5;
-                /** Ticks to wait after opening a container before reading it. */
                 public int settleTicks = 10;
-                /** Ticks between in-window slot clicks (gather / place-into-anvil / take-result / deposit). */
                 public int fillDelayTicks = 4;
-                /** Ticks to wait for the server to compute the anvil output, and for a fallen anvil to settle. */
                 public int anvilSettleTicks = 10;
-                /** Give up (pause) if no replacement anvil falls into the pillar within this many ticks. */
                 public int pillarTimeoutTicks = 200;
-                /** Build without template enchants that have no book in the station, instead of pausing. */
                 public boolean skipMissing = false;
             }
-            /** Re-rolls first-level villagers by breaking and replacing their workstation until they offer a wanted trade. */
             public static class VillagerRoller {
                 public boolean enabled = false;
-                /** The job block to roll with. A lectern makes librarians (enchanted books). */
                 public String workstation = "lectern";
-                /** Wanted trades: an enchantment (lectern) or an item of a first-level trade (any workstation). */
                 public final LinkedHashMap<String, Want> wants = new LinkedHashMap<>();
-                /** Workstations to roll. Empty = every one with a villager within {@link #scanRadius}. */
                 public final ArrayList<BlockPos> stations = new ArrayList<>();
                 public int scanRadius = 6;
-                /** Villagers that got a wanted trade, by UUID. Never rolled again, and counted against {@link Want#copies}. */
                 public final LinkedHashMap<String, Found> found = new LinkedHashMap<>();
-                /** The workstation being rolled, so one that is broken when the bot stops is put back on the next start. */
                 public BlockPos current = BlockPos.ZERO;
-                /** Buy a found trade once: a villager that has traded keeps its offers even if the workstation is lost. */
                 public boolean lockTrade = true;
-                /** Leave villagers alone that already sell a max-level book, wanted or not (not for {@link #stations}). */
                 public boolean keepGoodBooks = true;
-                /** Go on to the next villager after this many rolls. 0 = no limit. */
                 public int maxRolls = 0;
-                /** 2b2t sometimes doesn't answer the click on a villager: click again after this many ticks ... */
                 public int retryTicks = 15;
-                /** ... and re-roll after this many tries without an answer. */
                 public int maxRetries = 20;
-                /** How long a villager may take to lose or take the job. */
                 public int jobTimeoutSeconds = 15;
                 public boolean pauseOnPlayer = false;
                 public double playerPauseRange = 48.0;
                 public boolean autoDisconnect = false;
-                /** Send a Discord message for every find. */
                 public boolean notifyDiscord = true;
 
                 public static class Want {
                     public boolean enabled = true;
-                    /** Lowest level to accept, 0 = the highest there is. */
                     public int level = 0;
-                    /** Most of the first input (emeralds, for a book) to accept. */
                     public int maxPrice = 64;
-                    /** How many villagers to get it on. */
                     public int copies = 1;
                 }
 
@@ -2854,38 +1536,23 @@ public final class Config {
                 public final ArrayList<PlayerEntry> ignoreList = new ArrayList<>();
             }
 
-            /** Whisper-command control: lets authorized players whisper the bot simple verbs (protect/come/goto/patrol/mine).
-             *  See {@code com.aquarius.module.impl.WhisperControl}. Authorization is RBAC when enabled, else owner-only. */
             public static class WhisperControl {
-                /** Master switch for the whisper-command handler. */
                 public boolean enabled = false;
-                /** Block radius for {@code protect}: the bot scans this sphere around you for hostile mobs to chase, and leashes within it. */
                 public int followRadius = 32;
-                /** {@code protect}: how close the bot paths to a hostile it's chasing — must be ≤ KillAura's melee reach (~3) or it never lands a hit. */
                 public int protectEngageRadius = 2;
-                /** {@code protect}: roam around you (perimeter patrol) when no hostile is near, so mobs are intercepted before they reach you, instead of standing on you. */
                 public boolean protectWander = true;
-                /** {@code protect}: how far from you the bot roams while wandering (kept well inside {@link #followRadius}). */
                 public int protectWanderRadius = 12;
-                /** {@code come} switches from walking to flying when you are farther than this (blocks). */
                 public int comeFlyThreshold = 200;
-                /** {@code protect} also enables KillAura so the bot fights what's near you. */
                 public boolean followEnablesKillAura = true;
-                /** {@code protect} also enables AutoBow so the bot shoots ranged threats (skeletons) instead of only meleeing. */
                 public boolean protectUseBow = true;
-                /** {@code protect} swaps a worn elytra for the best inventory chestplate when it enters combat range (restored on stop). */
                 public boolean protectSwapToChestplate = true;
-                /** Use out-of-band reported positions (POST /position) for come/follow when you're out of render range. */
                 public boolean useReportedPositions = true;
-                /** A reported position older than this many seconds is ignored as stale. */
                 public int reportedPosMaxAgeSeconds = 30;
-                // --- patrol preset (set via panel/command); applied to spawnPatrol on `patrol` ---
                 public boolean patrolConfigured = false;
                 public int patrolCenterX = 0;
                 public int patrolCenterY = 64;
                 public int patrolCenterZ = 0;
                 public int patrolRange = 64;
-                // --- mine preset (set via panel/command); applied to the aquariusMiner Corners box on `mine` ---
                 public boolean mineConfigured = false;
                 public int mineCorner1X = 0;
                 public int mineCorner1Z = 0;
@@ -2896,42 +1563,24 @@ public final class Config {
             }
 
             public static class AutoBow {
-                /** Master switch. When on, the bot draws+fires a bow/crossbow at hostiles in the ranged band. */
                 public boolean enabled = false;
-                public @Nullable Integer priority = null;          // input priority; defaults below KillAura so melee wins
-                /** Only engage targets at least this far away (blocks) — leaves anything closer to KillAura's melee. */
+                public @Nullable Integer priority = null;
                 public int minRange = 4;
-                /** Don't try to shoot past this (blocks); arrows past ~30b are slow and easy to dodge. */
                 public int maxRange = 32;
-                /** Ignore targets more than this many blocks above/below the bot — stops locking onto cave mobs through the floor. */
                 public int maxVerticalDistance = 6;
-                /** How close (degrees) the aim must be to the firing solution before releasing; looser = fires sooner. */
                 public double onTargetTolerance = 8.0;
-                /** Verbose state-machine logging to the console (target/charge/los/fire) for troubleshooting. */
                 public boolean debug = false;
-                /** Full-power bow draw time in ticks (vanilla = 20). TPS-scaled when {@link #tpsSync} is on. */
                 public int drawTicks = 20;
-                /** Crossbow charge time in ticks (vanilla standard = 25; quick-charge lowers it). TPS-scaled too. */
                 public int crossbowChargeTicks = 25;
-                /** Scale charge times by server TPS, like KillAura — at 10 TPS a 20-tick draw really takes ~40 wall ticks. */
                 public boolean tpsSync = true;
-                /** Lead moving targets using their estimated velocity × arrow flight time (skeletons strafe). */
                 public boolean leadTargets = true;
-                /** Aim point as a fraction of the target's height (0=feet, 1=top); ~0.6 = upper body. */
                 public double aimHeightFraction = 0.6;
-                /** Require line-of-sight to the aim point before releasing (don't fire into walls). */
                 public boolean requireLineOfSight = true;
-                /** Fire at hostile mobs (the KillAura hostile table). */
                 public boolean targetHostileMobs = true;
-                /** Also fire at players (off by default; friends/whitelist are always spared). */
                 public boolean targetPlayers = false;
-                /** Ticks to wait after a shot before drawing again. */
                 public int postShotCooldownTicks = 10;
-                /** Prefer a crossbow over a bow when both are present (instant follow-up once loaded). */
                 public boolean preferCrossbow = false;
-                /** Stay mobile while drawing — strafe/kite (combined with the aim) instead of standing still. */
                 public boolean mobileWhileEngaging = true;
-                /** Actively sidestep incoming arrows (biases the strafe toward leaving the arrow's path). */
                 public boolean dodgeArrows = true;
             }
 
@@ -3007,56 +1656,28 @@ public final class Config {
             }
 
             public static final class AirPlace {
-                // Master switch: allows the offhand-swap airplace primitive
-                // (PlayerInteractionManager#airPlaceOn) to fire. Default off for safety.
                 public boolean enabled = false;
-                // Randomize the cursor hit-vec in [0,1] on each placement (matches the captured client;
-                // a static cursor would be an easy fingerprint).
                 public boolean randomizeCursor = true;
-                // Skip a placement on any tick AutoTotem would act (health <= its threshold) so totem
-                // restoration wins the offhand. The swap-sandwich is self-restoring and atomic within a
-                // tick, so this is belt-and-suspenders for the low-HP combat-building edge case.
                 public boolean yieldToAutoTotem = true;
             }
 
             public static final class AutoPortal {
-                // Command-driven (.portal build); not auto-enabled on startup.
-                // Blocks between the bot and the portal plane (built in front, facing-derived axis).
                 public int buildDistance = 2;
-                // Ticks between successive frame-block placements (let the world/prediction settle).
                 public int placeIntervalTicks = 3;
-                // Light with a fire charge instead of flint & steel (fire charge is consumed per use).
                 public boolean useFireCharge = false;
-                // Abort the build if it runs longer than this many ticks (stuck / out of materials).
                 public int timeoutTicks = 200;
             }
 
             public static final class SixB6TAutoLogin {
-                // Walks the proxy through 6b6t's cracked-account login relay (auth lobby -> main
-                // lobby -> real world) and waits out the PicoLimbo backup server instead of treating
-                // either as "online". Only ever active when Proxy.isOn6b6t() and accountType is OFFLINE.
                 public boolean enabled = true;
-                // How many ticks to press forward for after the auth lobby teleports us to the portal
-                // (the server-facing yaw from that teleport is used as the walk direction). ~60 ticks
-                // covers the observed ~12 blocks at normal (non-sprinting) walk speed with margin.
                 public int portalWalkTicks = 60;
-                // How long to tolerate PicoLimbo (or an unrecognized mid-sequence stall) before giving
-                // up and disconnecting so AutoReconnect can retry later, once the real backend is back.
                 public int limboPatienceSeconds = 90;
             }
 
             public static final class SixB6TTpaAutoAccept {
-                // Auto-accepts "/tpa" requests on 6b6t with "/tpy <name>", but ONLY from names on
-                // this whitelist -- 6b6t delivers even player chat as a system message, so the
-                // request text alone can be spoofed by anyone typing it publicly (guarded against
-                // in SixB6TTpaRequestParser too, but the whitelist is the actual trust boundary).
                 public boolean enabled = true;
                 public final ArrayList<String> whitelist = new ArrayList<>();
-                // Suppresses answering the same requester twice for one notice that arrives as
-                // more than one system chat line (the name-sentence and the instruction-sentence).
                 public int repeatWindowMs = 3000;
-                // Paces outgoing accepts so a burst of simultaneous requests cannot look like
-                // chat-spam to 6b6t; only matters with multiple whitelisted requesters at once.
                 public int sendSpacingMs = 300;
             }
 
@@ -3122,18 +1743,8 @@ public final class Config {
                 }
                 public HashSet<String> foods = new HashSet<>();
 
-                /**
-                 * Eat a golden apple for fire protection when the bot is in lava (regardless of health/hunger),
-                 * skipped while Fire Resistance is already active. NOTE: only ENCHANTED golden apples grant Fire
-                 * Resistance (5 min); a regular golden apple only gives Absorption + Regeneration (tanks damage,
-                 * no fire immunity). Off by default.
-                 */
                 public boolean fireProtection = false;
 
-                /**
-                 * Require an ENCHANTED golden apple for {@link #fireProtection} (the only kind that grants Fire
-                 * Resistance). When false, a regular golden apple is eaten too (Absorption/Regen tank only).
-                 */
                 public boolean fireProtectionEnchantedOnly = true;
             }
 
@@ -3345,7 +1956,6 @@ public final class Config {
                 public boolean exemptProxyAccount = false;
                 public boolean itemsBlacklistEnabled = false;
                 public final HashSet<String> itemsBlacklist = new HashSet<>();
-                /** Blacklisted items: true = disconnect on possession (legacy); false = allow holding but block using/placing them. */
                 public boolean blacklistedItemDisconnect = false;
             }
         }
@@ -3437,9 +2047,7 @@ public final class Config {
         public int compressionLevel = -1;
         public boolean enabled = true;
         public final Extra extra = new Extra();
-        // RBAC (v5.0.0) — role/permission system that will replace the whitelist. Ships disabled; see docs/RBAC_DESIGN.md.
         public final com.aquarius.feature.permissions.PermissionsConfig permissions = new com.aquarius.feature.permissions.PermissionsConfig();
-        // Read-only local viewer feed for the Aquarius Bot Manager's live map / POV dashboard (loopback, off by default).
         public final com.aquarius.feature.viewer.ViewerConfig viewer = new com.aquarius.feature.viewer.ViewerConfig();
         public final Ping ping = new Ping();
         public final ServerViaVersion viaversion = new ServerViaVersion();
@@ -3669,35 +2277,18 @@ public final class Config {
             public ArrayList<String> ignoreRegex = new ArrayList<>();
         }
 
-        /**
-         * A second, <b>read-only</b> Discord channel that mirrors a curated, coord-scrubbed subset of
-         * notifications for non-admin "members". RBAC-gated: each notice and each sensitive detail carries a
-         * minimum role, the channel carries an audience role, and a notice shows iff the audience role is at
-         * least the notice's min role (sensitive fields are stripped below their threshold). It only borrows the
-         * RBAC {@code Role} lattice for classification — it works whether or not {@code permissions.enabled} is on.
-         * Ships off; commands are never accepted here (that stays the admin channel).
-         */
         public static class MembersChannel {
             public boolean enable = false;
             public String channelId = "";
-            /** Privilege tier of whoever you let view this channel in Discord. A notice/field shows iff its min role &le; this. */
             public String audienceRole = "guest";
-            // Per-notice minimum role to mirror (blank or "off" disables that notice entirely).
             public String onlineRole = "guest";
             public String offlineRole = "guest";
             public String queueRole = "guest";
             public String prioRole = "user";
             public String pearlPullRole = "guest";
             public String visualRangeRole = "user";
-            // Sensitive-detail scrub thresholds: the field is stripped unless the audience role is at least this.
             public String coordsRole = "operator";
             public String proxyIpRole = "admin";
-            /**
-             * VisualRange coordinates in the members channel: when {@code false} (default) the coordinates are always
-             * stripped from mirrored visual-range alerts, regardless of {@link #coordsRole}; when {@code true} they
-             * follow the normal {@link #coordsRole} threshold like every other notice. A hard off-switch for the one
-             * notice that exposes the bot's own location relative to nearby players.
-             */
             public boolean visualRangeCoords = false;
         }
     }
@@ -3707,9 +2298,7 @@ public final class Config {
 
         public static class Ntfy {
             public boolean enabled = false;
-            /** ntfy.sh or a self-hosted base URL, no trailing slash. */
             public String server = "https://ntfy.sh";
-            /** Only "secret" here is guessing this string - anyone who knows it can subscribe. */
             public String topic = "";
             public final NtfyEvent visualRange = new NtfyEvent(true, 5, "warning,eyes");
             public final NtfyEvent offline = new NtfyEvent(true, 4, "red_circle");
@@ -3718,9 +2307,7 @@ public final class Config {
 
             public static class NtfyEvent {
                 public boolean enabled;
-                /** ntfy priority 1 (min) - 5 (urgent). */
                 public int priority;
-                /** Comma-separated ntfy tags/emoji shortcodes. */
                 public String tags;
 
                 public NtfyEvent() {
@@ -3752,7 +2339,6 @@ public final class Config {
         public boolean tablistEnabled = true;
         public boolean playtimeEnabled = true;
         public boolean timeEnabled = true;
-        /** Provision + run the stash system tables (StashScanner / OrderFiller). Requires {@link #enabled}. */
         public boolean stashEnabled = false;
         public final Lock lock = new Lock();
 

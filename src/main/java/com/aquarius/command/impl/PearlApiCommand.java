@@ -146,7 +146,6 @@ public class PearlApiCommand extends Command {
             .title(existed ? "PP API Token Replaced" : "PP API Token Created")
             .description("Token for **" + player + "** (only works for their own pearls)."
                 + (existed ? " Their old token no longer works." : ""))
-            // Shown in the reply so the bot's Discord log (admin-only channel) keeps a record of it.
             .addField("Token", "`" + token + "`");
     }
 

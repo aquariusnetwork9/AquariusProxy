@@ -14,20 +14,12 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import static com.aquarius.Globals.CACHE;
 
-/**
- * Short-lived evidence used to blame actions on players: arm swings, the bot's own actions, crack
- * animations, break particles. Written from the network thread, read from the worker thread.
- */
 public final class Tracker {
     private static final int SWINGS_KEPT = 8;
 
-    /** entity id -> recent swing times (ring buffer) */
     private final Map<Integer, long[]> swings = new ConcurrentHashMap<>();
-    /** packed block pos -> [breakerEntityId, time] from ClientboundBlockDestruction */
     private final Map<Long, long[]> cracking = new ConcurrentHashMap<>();
-    /** packed block pos -> time of break particles (level event 2001) */
     private final Map<Long, Long> breakParticles = new ConcurrentHashMap<>();
-    /** packed block pos -> time the bot itself dug or used that block */
     private final Map<Long, Long> selfDig = new ConcurrentHashMap<>();
     private final Map<Long, Long> selfUse = new ConcurrentHashMap<>();
     public volatile long selfSwing;
@@ -44,7 +36,6 @@ public final class Tracker {
         }
     }
 
-    /** Whether the entity swung between from and to (ms). */
     public boolean swung(int entityId, boolean self, long from, long to) {
         if (self) return selfSwing >= from && selfSwing <= to;
         long[] ring = swings.get(entityId);
@@ -59,7 +50,6 @@ public final class Tracker {
         cracking.put(pack(x, y, z), new long[]{breaker, t});
     }
 
-    /** Entity id that was cracking this block within the window, or -1. */
     public int cracker(int x, int y, int z, long now, long windowMs) {
         long[] v = cracking.get(pack(x, y, z));
         if (v == null || now - v[1] > windowMs) return -1;
@@ -83,7 +73,6 @@ public final class Tracker {
         selfUse.put(pack(x, y, z), t);
     }
 
-    /** The bot dug this exact block, or used this block or a neighbour (placing goes against a face). */
     public boolean selfActed(int x, int y, int z, long now, long windowMs) {
         Long t = selfDig.get(pack(x, y, z));
         if (t != null && now - t <= windowMs) return true;
@@ -101,7 +90,6 @@ public final class Tracker {
         swings.remove(entityId);
     }
 
-    /** Drop old evidence. Called once a second. */
     public void expire(long now) {
         cracking.values().removeIf(v -> now - v[1] > 60_000);
         breakParticles.values().removeIf(t -> now - t > 10_000);
@@ -118,9 +106,6 @@ public final class Tracker {
         selfSwing = 0;
     }
 
-    // ---- snapshots -------------------------------------------------------------------------
-
-    /** Players (and the bot) whose eyes are within radius of the point, right now. */
     public static List<Cand> near(double x, double y, double z, double radius) {
         List<Cand> out = new ArrayList<>(4);
         double r2 = radius * radius;

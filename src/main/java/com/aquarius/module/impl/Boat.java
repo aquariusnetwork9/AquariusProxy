@@ -18,51 +18,34 @@ import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.BOT;
 import static com.aquarius.Globals.CACHE;
 
-/**
- * Boat — guidance layer for self-driven boats. The boat physics itself lives in {@link com.aquarius.feature.player.Bot}
- * (a server-side port of Minecraft's {@code AbstractBoat} tick); this module decides the per-tick steering input and
- * hands it to {@code Bot.submitBoatInput(...)} each tick, exactly like {@link ElytraPilot} drives the e-bounce synth.
- *
- * <p>Two modes:
- * <ul>
- *   <li><b>MANUAL</b> — hold a fixed input (forward / turn) set via {@code .boat fwd|back|left|right}. Used to
- *       validate the physics against the live server (Phase 1).</li>
- *   <li><b>GOTO</b> — steer toward an (x,z) target: turn to face it, thrust while roughly aligned, stop on arrival.
- *       First cut — depends on the MANUAL validation proving the sim tracks the server.</li>
- * </ul>
- *
- * <p>Prerequisite: the bot must already be seated in a boat (e.g. a controlling player right-clicks one). This module
- * does not mount; it only steers a boat the bot is already in.
- */
 public class Boat extends Module {
 
     public enum Mode { IDLE, MANUAL, GOTO }
 
-    private static final double MOUNT_RANGE_SQ = 8.0 * 8.0; // mount the nearest empty boat within this distance
-    private static final double ARRIVE_RADIUS = 3.0;   // within this many blocks of the target counts as arrived
-    private static final double WAYPOINT_RADIUS = 2.5; // within this many blocks of a waypoint: advance to the next
-    private static final double TURN_DEADBAND = 5.0;    // |yaw error| below this: stop steering, go straight
-    private static final double THRUST_CONE = 70.0;     // only thrust forward when within this |yaw error| of the target
-    private static final int STUCK_TICKS = 200;         // GOTO: ticks of no XZ progress before giving up
-    private static final int STUCK_REPLAN_TICKS = 50;   // ticks of no progress that force an early re-plan first
+    private static final double MOUNT_RANGE_SQ = 8.0 * 8.0;
+    private static final double ARRIVE_RADIUS = 3.0;
+    private static final double WAYPOINT_RADIUS = 2.5;
+    private static final double TURN_DEADBAND = 5.0;
+    private static final double THRUST_CONE = 70.0;
+    private static final int STUCK_TICKS = 200;
+    private static final int STUCK_REPLAN_TICKS = 50;
     private static final double STUCK_EPS_SQ = 0.5 * 0.5;
-    private static final int REPLAN_TICKS = 40;         // re-run A* at least this often (new chunks / moving target)
+    private static final int REPLAN_TICKS = 40;
 
     private Mode mode = Mode.IDLE;
-    private boolean mForward, mBack, mLeft, mRight; // MANUAL held input
-    private double targetX, targetZ;                 // GOTO final target
+    private boolean mForward, mBack, mLeft, mRight;
+    private double targetX, targetZ;
     private double lastX, lastZ;
     private int noProgressTicks;
 
-    // --- obstacle avoidance (A* over the water surface; see BoatPathfinder) ---
-    private boolean avoid = true;                    // route around land vs. steer straight at the target
-    private int planRadius = 64;                     // A* search window half-size, in blocks
-    private final ArrayDeque<double[]> waypoints = new ArrayDeque<>(); // queued {x,z} cell centres to follow
-    private int replanCooldown;                      // ticks until the next scheduled re-plan
+    private boolean avoid = true;
+    private int planRadius = 64;
+    private final ArrayDeque<double[]> waypoints = new ArrayDeque<>();
+    private int replanCooldown;
 
     @Override
     public boolean enabledSetting() {
-        return false; // command-driven; not auto-enabled on startup
+        return false;
     }
 
     @Override
@@ -113,12 +96,11 @@ public class Boat extends Module {
             return;
         }
 
-        // Stuck detection: no XZ progress (beached / walled in). Force an early re-plan before giving up entirely.
         double moveSq = (x - lastX) * (x - lastX) + (z - lastZ) * (z - lastZ);
         if (moveSq < STUCK_EPS_SQ) {
             noProgressTicks++;
             if (avoid && noProgressTicks == STUCK_REPLAN_TICKS) {
-                replanCooldown = 0; // try a fresh route around whatever we're stuck on
+                replanCooldown = 0;
             }
             if (noProgressTicks >= STUCK_TICKS) {
                 warn("No progress toward " + (int) targetX + ", " + (int) targetZ + " for "
@@ -132,20 +114,16 @@ public class Boat extends Module {
         lastX = x;
         lastZ = z;
 
-        if (!avoid) {                       // avoidance off: original behaviour — point straight at the target
+        if (!avoid) {
             steerToward(boat, targetX, targetZ);
             return;
         }
 
         int surfaceY = MathHelper.floorI(boat.getY());
-        // Re-plan on a cadence, or immediately when the next waypoint just became land (a chunk revealed it).
-        // (A failed plan leaves the queue empty; we deliberately wait out the cooldown instead of re-running A*
-        // every tick. The stuck-timer above zeroes the cooldown to retry sooner when we're genuinely blocked.)
         boolean nextStale = !waypoints.isEmpty() && isWaypointBlocked(waypoints.peek(), surfaceY);
         if (--replanCooldown <= 0 || nextStale) {
             replan(x, z, surfaceY);
         }
-        // Drop waypoints we've reached.
         double[] wp;
         while ((wp = waypoints.peek()) != null
             && (x - wp[0]) * (x - wp[0]) + (z - wp[1]) * (z - wp[1]) <= WAYPOINT_RADIUS * WAYPOINT_RADIUS) {
@@ -153,13 +131,12 @@ public class Boat extends Module {
         }
         wp = waypoints.peek();
         if (wp == null) {
-            steerToward(boat, targetX, targetZ); // no route found — head straight and rely on the stuck timer
+            steerToward(boat, targetX, targetZ);
         } else {
             steerToward(boat, wp[0], wp[1]);
         }
     }
 
-    /** Run A* from the boat to the target and load the resulting waypoints; empties the queue if no route exists. */
     private void replan(double x, double z, int surfaceY) {
         replanCooldown = REPLAN_TICKS;
         waypoints.clear();
@@ -175,15 +152,13 @@ public class Boat extends Module {
         return !BoatPathfinder.isNavigable(MathHelper.floorI(wp[0]), surfaceY, MathHelper.floorI(wp[1]));
     }
 
-    /** Turn toward (tx,tz) and thrust while roughly aligned — the shared low-level steering primitive. */
     private void steerToward(final Entity boat, double tx, double tz) {
         double dx = tx - boat.getX();
         double dz = tz - boat.getZ();
-        // MC yaw: 0 faces +Z, +yaw turns toward -X. Heading to face (dx,dz) is atan2(-dx, dz).
         double desiredYaw = Math.toDegrees(Math.atan2(-dx, dz));
         double err = wrapDegrees(desiredYaw - boat.getYaw());
-        boolean right = err > TURN_DEADBAND;   // increase yaw
-        boolean left = err < -TURN_DEADBAND;   // decrease yaw
+        boolean right = err > TURN_DEADBAND;
+        boolean left = err < -TURN_DEADBAND;
         boolean forward = Math.abs(err) < THRUST_CONE;
         BOT.submitBoatInput(forward, false, left, right);
     }
@@ -195,9 +170,6 @@ public class Boat extends Module {
         return deg;
     }
 
-    // ----- command surface -----
-
-    /** Right-click the nearest empty boat to seat the bot, and arm boat control. */
     public boolean mountNearestBoat() {
         var pc = CACHE.getPlayerCache().getThePlayer();
         if (pc == null) {
@@ -215,7 +187,7 @@ public class Boat extends Module {
         double best = Double.MAX_VALUE;
         for (var e : CACHE.getEntityCache().getEntities().values()) {
             if (e.isRemoved() || !World.isBoat(e.getEntityType())) continue;
-            if (!e.getPassengerIds().isEmpty()) continue; // already occupied
+            if (!e.getPassengerIds().isEmpty()) continue;
             double dx = e.getX() - px, dy = e.getY() - py, dz = e.getZ() - pz;
             double d = dx * dx + dy * dy + dz * dz;
             if (d < best) {
@@ -227,7 +199,6 @@ public class Boat extends Module {
             warn("No empty boat within " + (int) Math.sqrt(MOUNT_RANGE_SQ) + " blocks to mount.");
             return false;
         }
-        // Vanilla right-click on an entity sends INTERACT_AT then INTERACT; the latter seats you in a boat.
         sendClientPacketAsync(new ServerboundInteractPacket(
             nearest.getEntityId(), InteractAction.INTERACT_AT, 0f, 0f, 0f, Hand.MAIN_HAND, false));
         sendClientPacketAsync(new ServerboundInteractPacket(
@@ -261,10 +232,9 @@ public class Boat extends Module {
         lastZ = Double.NaN;
         noProgressTicks = 0;
         waypoints.clear();
-        replanCooldown = 0; // plan immediately on the next tick
+        replanCooldown = 0;
     }
 
-    /** Toggle routing around land. Off = steer straight at the target (original behaviour). */
     public void setAvoid(boolean avoid) {
         this.avoid = avoid;
         replanCooldown = 0;
@@ -275,7 +245,6 @@ public class Boat extends Module {
         return avoid;
     }
 
-    /** A* search window half-size, in blocks. Larger = routes around bigger landmasses, more CPU per plan. */
     public void setPlanRadius(int radius) {
         this.planRadius = Math.max(8, Math.min(256, radius));
         replanCooldown = 0;

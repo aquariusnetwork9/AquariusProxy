@@ -153,11 +153,6 @@ public class Embed {
         return new Embed();
     }
 
-    /**
-     * Shallow-but-safe copy: a fresh {@link #fields} list (the {@link Field} records are immutable, so sharing
-     * their references is fine) with every scalar copied. Used to produce a scrubbed mirror of an embed without
-     * mutating the original that is concurrently being sent to another channel (see {@link MembersFeed}).
-     */
     public Embed copy() {
         Embed c = new Embed();
         c.title = title;

@@ -28,31 +28,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.aquarius.Globals.*;
 
-/**
- * Material supply for {@link LitematicaBuilder}: shulkers of build blocks kept in chests (usually double chests).
- *
- * <ul>
- *   <li><b>Index</b> — open every chest in the storage area once and read what each shulker holds from its item data
- *       (no placing). Loose stacks in the chests count too.</li>
- *   <li><b>Trip</b> — work out what the next stretch of the build needs ({@code demandWindow} cells in build order),
- *       subtract what the bot already has (loose and in carried shulkers), and greedily pick the shulkers that cover
- *       the most of the rest until the carry slots are full. Empties go into the empties chest first.</li>
- *   <li><b>Unpack</b> — at the build: place a carried shulker beside the bot (airplace, opening upward), take the
- *       stacks the current stretch needs into the free slots, break it and pick it back up.</li>
- *   <li><b>Kit</b> — at the storage: a shulker the bot only needs a little from is opened right there (placed beside
- *       the bot), the stacks taken, and the shulker broken and put back in its chest — it never leaves storage, so it
- *       doesn't use a carry slot and the rest of the fleet can still get at it.</li>
- * </ul>
- * <b>Craft</b> (optional, {@code craft on}): something the bot is out of that it can craft from what it carries
- * (logs into planks, planks into stairs, ...) is crafted on the spot by AutoCrafter instead of a storage trip; a
- * trip for something the storage hasn't got fetches what it's crafted from.
- * <b>Ender chest</b> (optional, {@code echest on}): a trip brings extra whole shulkers beyond the carry limit and puts
- * them in the bot's ender chest (placed beside it, then mined back with silk touch); at the build, a shulker it
- * needs that's in the ender chest is fetched from there instead of walking back to the storage.
- * In a series (fleet) build the bots share what they've seen in the chests ({@code storage.json} in the series
- * folder): a chest one bot read is known to all, so nobody indexes the whole storage again, and when a trip can't
- * find something only the chests nobody has looked into for a minute are read again.
- */
 final class LitematicaSupply {
     enum Job { NONE, INDEX, TRIP, KIT, KITBACK, ECHEST, CRAFT, UNPACK, RETURN }
 
@@ -60,7 +35,6 @@ final class LitematicaSupply {
 
     private enum Unpack { WALK, HOLD, AIM, PLACE, SETTLE, OPEN, TAKE, CLOSE, BREAK, PICKUP }
 
-    /** One source of material in storage: a shulker (its contents) or a loose stack, at a chest slot. */
     record Src(BlockPos chest, int slot, boolean shulker, Map<String, Integer> items) {
         int total() { int n = 0; for (int v : items.values()) n += v; return n; }
     }
@@ -72,25 +46,21 @@ final class LitematicaSupply {
     private Job job = Job.NONE;
     private String status = "";
 
-    // storage index
     private final List<Src> index = new ArrayList<>();
     private final Set<BlockPos> indexed = new HashSet<>();
     private boolean indexDone = false;
     private final ArrayDeque<BlockPos> toIndex = new ArrayDeque<>();
 
-    // chest visit (index / trip)
     private @Nullable BlockPos visitPos;
     private Visit visit = Visit.GOTO;
     private int visitTicks = 0;
     private int openTries = 0;
     private @Nullable GoalNear goal;
 
-    // trip
     private final LinkedHashMap<BlockPos, List<Src>> picks = new LinkedHashMap<>();
     private boolean depositPending = false;
     private int taken = 0;
 
-    // unpack
     private Unpack un = Unpack.HOLD;
     private int unTicks = 0;
     private int unTries = 0;
@@ -99,7 +69,6 @@ final class LitematicaSupply {
     private int shulkersBefore = 0;
     private Map<String, Integer> takeNeed = new HashMap<>();
 
-    // kits (shulkers opened at the storage and put back)
     private record Kit(Map<String, Integer> sig, Map<String, Integer> want) {}
     private final Map<Src, Map<String, Integer>> kitWant = new HashMap<>();
     private final List<Kit> kitsHere = new ArrayList<>();
@@ -108,11 +77,9 @@ final class LitematicaSupply {
     private final Map<String, Integer> removed = new HashMap<>();
     private int kitTaken = 0;
 
-    // ender chest (extra shulkers kept in it)
     private enum EchestWork { DEPOSIT, FETCH }
     private boolean echestJob = false;
     private EchestWork ecWork = EchestWork.FETCH;
-    /** Filled shulkers in the bot's ender chest as of the last time it was opened. */
     private final List<Map<String, Integer>> echestKnown = new ArrayList<>();
     private final Set<Src> ecPicks = new HashSet<>();
     private final List<Map<String, Integer>> toEchest = new ArrayList<>();
@@ -122,15 +89,12 @@ final class LitematicaSupply {
     private long echestOffUntil = 0;
     private @Nullable Boolean silkWas;
 
-    // shared storage view (series fleets)
-    /** When each chest (keyed by its canonical half) was last read, by this bot or — via the shared view — the fleet. */
     private final Map<BlockPos, Long> seenAt = new HashMap<>();
     private final Map<String, BuildSeries.ChestView> outbox = new HashMap<>();
     private volatile BuildSeries.@Nullable StorageView shared;
     private final AtomicBoolean ioBusy = new AtomicBoolean();
     private long lastPullMs = 0;
     private long lastMePushMs = 0;
-    /** Shared views from before this are ignored (the storage was refilled since). */
     private long trustAfterMs = 0;
     private static final long SHARED_MAX_AGE_MS = 20 * 60_000L;
     private static final long REFRESH_AGE_MS = 60_000L;
@@ -146,7 +110,6 @@ final class LitematicaSupply {
     String status() { return job == Job.NONE ? "idle" : job + " " + status; }
     int indexedShulkers() { int n = 0; for (Src s : index) if (s.shulker()) n++; return n; }
 
-    /** Need vs have, shortfalls first, with how much of each shortfall could be crafted from what's spare. */
     static String checkReport(Map<String, Integer> need, Map<String, Integer> have, String source, String scope) {
         Map<String, Integer> spare = new HashMap<>();
         for (var e : have.entrySet()) {
@@ -183,7 +146,6 @@ final class LitematicaSupply {
         return sb.toString();
     }
 
-    /** Everything this bot knows to be in the storage (shulker contents and loose stacks), by item. Any thread. */
     Map<String, Integer> storageTotals() {
         for (int tries = 0; tries < 5; tries++) {
             try {
@@ -197,7 +159,6 @@ final class LitematicaSupply {
 
     void reset() { reset(false); }
 
-    /** {@code refilled}: the storage may have changed by hand, so what the fleet saw before now isn't trusted. */
     void reset(boolean refilled) {
         job = Job.NONE;
         index.clear();
@@ -223,10 +184,6 @@ final class LitematicaSupply {
         if (b.openContainerId() != 0) b.closeContainer();
     }
 
-    /**
-     * Something in the current layer can't be placed from loose stock. Unpack a carried shulker that has it, else go
-     * on a storage trip (indexing the storage first). False if neither can help (then: missing-material handling).
-     */
     boolean begin(BuildPlan p) {
         var cfg = CONFIG.client.extra.litematica;
         Set<String> layer = p.layerItems();
@@ -238,14 +195,13 @@ final class LitematicaSupply {
         if (cfg.craftMissing) {
             if (startCraft(p, short_)) return true;
             Map<String, Integer> ings = ingredients(p, short_, true);
-            if (!ings.isEmpty() && startUnpack(p, ings.keySet(), ings)) return true;   // what it's crafted from is in a carried shulker
+            if (!ings.isEmpty() && startUnpack(p, ings.keySet(), ings)) return true;
         }
         if (echestHas(short_) && startEchest(p, EchestWork.FETCH, short_)) return true;
         if (!indexDone) {
             startIndex(cfg);
             if (job != Job.NONE) return true;
-            if (!indexDone) return false;               // couldn't get there
-            // the fleet had already read every chest: straight on to the trip
+            if (!indexDone) return false;
         }
         if (zeroTrips >= 2) {
             zeroTrips = 0;
@@ -259,10 +215,6 @@ final class LitematicaSupply {
 
     private long lastIndexMs = 0;
 
-    /**
-     * Read again only the chests nobody (this bot or, in a fleet, any other) has looked into for a minute. False if
-     * every chest is that fresh: then the storage really hasn't got it.
-     */
     private boolean refresh(Config.Client.Extra.Litematica cfg) {
         applyShared();
         long now = System.currentTimeMillis();
@@ -278,8 +230,6 @@ final class LitematicaSupply {
         return job != Job.NONE;
     }
 
-    // ---------------------------------------------------------------- shared storage view
-
     private boolean sharing() { return b.seriesActive(); }
 
     private static String key(BlockPos c) { return c.x() + "," + c.y() + "," + c.z(); }
@@ -291,7 +241,6 @@ final class LitematicaSupply {
         catch (NumberFormatException e) { return null; }
     }
 
-    /** Push our chest reads and pull the fleet's, every few seconds, off the game thread. */
     private void shareTick() {
         if (!sharing()) return;
         long now = System.currentTimeMillis();
@@ -301,7 +250,6 @@ final class LitematicaSupply {
         Map<String, BuildSeries.ChestView> push = new HashMap<>(outbox);
         outbox.clear();
         Path dir = b.seriesDir();
-        // what this bot holds and still needs, for the fleet's material check (every 15 s is plenty)
         BuildSeries.BotView me = null;
         if (now - lastMePushMs > 15_000) {
             lastMePushMs = now;
@@ -322,14 +270,12 @@ final class LitematicaSupply {
                 if (!push.isEmpty() || meF != null) BuildSeries.writeStorage(dir, push, name, meF);
                 shared = BuildSeries.readStorage(dir);
             } catch (Exception ignored) {
-                // a busy or half-written file: next round
             } finally {
                 ioBusy.set(false);
             }
         });
     }
 
-    /** Take in the chests another bot of the fleet has read more recently than this one. */
     private void applyShared() {
         if (!sharing()) return;
         var v = shared;
@@ -352,7 +298,6 @@ final class LitematicaSupply {
         }
     }
 
-    /** The other half of a double chest, from the block state (left/right + facing); null for a single one. */
     private static @Nullable BlockPos partner(BlockPos c) {
         var bl = World.getBlock(c.x(), c.y(), c.z());
         if (!bl.name().endsWith("chest")) return null;
@@ -372,7 +317,6 @@ final class LitematicaSupply {
         return isStorageBlock(p) ? p : null;
     }
 
-    /** One position per chest: the lower (x, then z) half of a double chest. */
     private static BlockPos canonical(BlockPos c) {
         BlockPos p = partner(c);
         if (p == null) return c;
@@ -458,7 +402,6 @@ final class LitematicaSupply {
         if (startUnpack(p, want)) return true;
         if (!indexDone) { startIndex(cfg); if (job != Job.NONE) return true; if (!indexDone) return false; }
         if (startTrip(p, want)) return true;
-        // storage has none: re-read it only when nearly out (walking back for a top-up is costly), then back off
         if (loose().getOrDefault(cfg.scaffoldItem, 0) < 8 && refresh(cfg)) return true;
         scaffoldMissUntil = System.currentTimeMillis() + 300_000;
         b.warn("No {} left in storage; carrying on with what's carried (checking again in 5 min).", cfg.scaffoldItem);
@@ -467,11 +410,10 @@ final class LitematicaSupply {
 
     private long scaffoldMissUntil = 0;
 
-    /** Drive the current job one tick. False once it has finished (or given up): the builder takes over again. */
     boolean tick(BuildPlan p) {
         var cfg = CONFIG.client.extra.litematica;
         shareTick();
-        if (job != Job.NONE && b.flying()) { b.flightTick(); return true; }    // elytra leg to / from storage
+        if (job != Job.NONE && b.flying()) { b.flightTick(); return true; }
         switch (job) {
             case INDEX -> indexTick(cfg, p);
             case TRIP -> tripTick(cfg, p);
@@ -483,8 +425,6 @@ final class LitematicaSupply {
         }
         return job != Job.NONE;
     }
-
-    // ---------------------------------------------------------------- index
 
     private @Nullable BlockPos approach;
     private int approachTicks = 0;
@@ -509,11 +449,10 @@ final class LitematicaSupply {
     }
 
     private void startIndexNear(Config.Client.Extra.Litematica cfg) {
-        applyShared();                                  // what the fleet has already read needn't be opened again
+        applyShared();
         toIndex.clear();
         for (BlockPos c : storageChests(cfg)) if (!indexed.contains(c)) toIndex.add(c);
         if (toIndex.isEmpty()) { indexDone = true; lastIndexMs = System.currentTimeMillis(); job = Job.NONE; return; }
-        // nearest first, then walk the list in order of proximity to the last one
         List<BlockPos> sorted = new ArrayList<>(toIndex);
         toIndex.clear();
         BlockPos at = b.playerFeet();
@@ -562,11 +501,11 @@ final class LitematicaSupply {
             return;
         }
         Boolean r = visitTick(c -> {
-            readChest(visitPos, c);                     // marks both halves of a double chest read
+            readChest(visitPos, c);
             return true;
         });
-        if (r == null) return;                          // still visiting
-        if (!r) indexed.add(visitPos);                  // couldn't reach / open it: don't retry this round
+        if (r == null) return;
+        if (!r) indexed.add(visitPos);
         nextIndexChest();
     }
 
@@ -598,15 +537,12 @@ final class LitematicaSupply {
         if (sharing()) outbox.put(key(at), new BuildSeries.ChestView(now, b.fleetName(), chestSlots, view));
     }
 
-    // ---------------------------------------------------------------- trip
-
     private int tripsWithoutProgress = 0;
     private int lastTripDone = -1;
     private long tripsPausedUntil = 0;
 
     private boolean startTrip(BuildPlan p, Set<String> mustHave) {
         var cfg = CONFIG.client.extra.litematica;
-        // a trip that changes nothing would just be made again: after 4 in a row with nothing placed, back off
         long nowT = System.currentTimeMillis();
         if (nowT < tripsPausedUntil) return false;
         int done = p.doneCount();
@@ -619,14 +555,11 @@ final class LitematicaSupply {
             return false;
         }
         applyShared();
-        // a fleet bot plans for the whole rest of its part: one trip should cover as much of it as fits
         Map<String, Integer> need = new HashMap<>(p.upcomingDemand(b.seriesActive() ? Integer.MAX_VALUE : cfg.demandWindow));
         for (var e : loose().entrySet()) need.computeIfPresent(e.getKey(), (k, v) -> Math.max(0, v - e.getValue()));
         for (var e : carried().entrySet()) need.computeIfPresent(e.getKey(), (k, v) -> Math.max(0, v - e.getValue()));
         for (var sig : echestKnown) for (var e : sig.entrySet()) need.computeIfPresent(e.getKey(), (k, v) -> Math.max(0, v - e.getValue()));
-        // what the current layer can't do without is wanted no matter how far down the window it sits
         for (String m : mustHave) need.merge(m, 64, Math::max);
-        // something the storage hasn't got but can be crafted: fetch what it's made of instead
         Map<String, Set<String>> alt = new HashMap<>();
         if (cfg.craftMissing) {
             Map<String, Integer> stock = storageTotals();
@@ -638,13 +571,11 @@ final class LitematicaSupply {
                 alt.put(m, use.keySet());
             }
         }
-        // extra whole shulkers that go into the ender chest (each needs a free slot until then)
         int ecCap = canEchest() ? Math.max(0, Math.min(cfg.enderChestShulkers, 27 - echestKnown.size())) : 0;
         int shulkerCap = cfg.carryShulkers > 0
             ? cfg.carryShulkers - countShulkers(false)
-            : emptySlots() + countShulkers(true) - cfg.keepFreeSlots;     // empties leave before we take
+            : emptySlots() + countShulkers(true) - cfg.keepFreeSlots;
         shulkerCap = Math.max(shulkerCap, 1);
-        // loose stacks (from kits and loose chest stacks) go in the free slots; 2 stay free to open a kit shulker
         int slotCap = emptySlots() + countShulkers(true) - cfg.keepFreeSlots - 2;
         boolean kits = cfg.kitShulkers;
 
@@ -654,7 +585,6 @@ final class LitematicaSupply {
         toEchest.clear();
         int ecN = 0;
         List<Src> pool = new ArrayList<>(index);
-        // shulkers of each item left in storage: the ender chest only takes from what there's plenty of
         Map<String, Integer> copies = new HashMap<>();
         for (Src s : pool) if (s.shulker()) for (String k : s.items().keySet()) copies.merge(k, 1, Integer::sum);
         BlockPos from = b.playerFeet();
@@ -678,18 +608,16 @@ final class LitematicaSupply {
                     if (slotCap < 1) continue;
                     kit = false;
                 } else {
-                    // only a little of it is wanted: take that much at the storage and leave the shulker there
-                    // (in a fleet, nearly all of it: a whole shulker carried off is one the other bots can't use)
                     boolean little = v < s.total() * (sharing() ? 0.75 : 0.5);
                     if (kits && little && stacks <= slotCap) kit = true;
                     else if (bulk < shulkerCap) kit = false;
-                    else if (!little && ecN < ecCap && slotCap > 0 && plenty(s, copies)) kit = false;   // for the ender chest
+                    else if (!little && ecN < ecCap && slotCap > 0 && plenty(s, copies)) kit = false;
                     else if (kits && stacks <= slotCap) kit = true;
                     else continue;
                 }
-                for (String m : mustHave) if (s.items().containsKey(m)) v += 100000;   // the blocker first
+                for (String m : mustHave) if (s.items().containsKey(m)) v += 100000;
                 for (Set<String> a : alt.values()) for (String k : a) if (s.items().containsKey(k)) { v += 100000; break; }
-                v /= 1 + Math.sqrt(dist2(from, s.chest())) / 100;                      // nearer chests on ties
+                v /= 1 + Math.sqrt(dist2(from, s.chest())) / 100;
                 if (v > bestV) { bestV = v; best = s; bestKit = kit; }
             }
             if (best == null) break;
@@ -741,7 +669,6 @@ final class LitematicaSupply {
             toEchest.clear();
             return;
         }
-        // nearest remaining chest
         BlockPos best = null;
         double bd = Double.MAX_VALUE;
         for (BlockPos c : picks.keySet()) { double d = dist2(b.playerFeet(), c); if (d < bd) { bd = d; best = c; } }
@@ -755,7 +682,7 @@ final class LitematicaSupply {
             && !picks.containsKey(at);
         Boolean r = visitTick(c -> {
             if (b.inventoryBusy()) return false;
-            if (depositPending) {                                             // empties out first
+            if (depositPending) {
                 Set<String> keep = p.layerItems();
                 keep.addAll(p.upcomingDemand(CONFIG.client.extra.litematica.demandWindow).keySet());
                 int slot = b.findPlayerWindowSlot(c, st -> b.isEmptyShulker(st) && !keep.contains(b.itemName(st)));
@@ -771,7 +698,7 @@ final class LitematicaSupply {
             List<Src> here = picks.get(at);
             if (here == null || here.isEmpty()) { if (!emptiesVisit) readChest(at, c); return true; }
             Map<String, Integer> kw = kitWant.get(here.get(0));
-            if (kw != null) {                                                  // a kit: needs a slot now and its stacks later
+            if (kw != null) {
                 int wantStacks = 0;
                 for (Kit k : kitsHere) for (int v : k.want().values()) wantStacks += (v + 63) / 64;
                 if (emptyWindowSlots(c) < 2 + wantStacks) { here.remove(0); return false; }
@@ -801,14 +728,11 @@ final class LitematicaSupply {
         nextPickChest();
     }
 
-    // ---------------------------------------------------------------- kits (open at the storage, put back)
-
     private boolean handBackDone = true;
 
     private final Map<Map<String, Integer>, Boolean> craftUseCache = new HashMap<>();
     private long craftUseCacheAt = 0;
 
-    /** With crafting on: something still to be placed (and not on hand) can be crafted from these items. */
     private boolean craftsSomethingNeeded(Map<String, Integer> items, BuildPlan p) {
         var cfg = CONFIG.client.extra.litematica;
         if (!cfg.craftMissing || items.isEmpty()) return false;
@@ -829,18 +753,14 @@ final class LitematicaSupply {
         return use;
     }
 
-    // ---------------------------------------------------------------- crafting
-
     private @Nullable String craftItem;
     private int craftHadBefore = 0;
     private long craftDeadline = 0;
     private final Map<String, Long> craftFailed = new HashMap<>();
 
-    /** Build materials still needed (the rest of the part / window): crafting must not use them up. */
     private Map<String, Integer> craftKeep(BuildPlan p) {
         var cfg = CONFIG.client.extra.litematica;
         Map<String, Integer> keep = new HashMap<>(p.upcomingDemand(b.seriesActive() ? Integer.MAX_VALUE : cfg.demandWindow));
-        // what carried shulkers (and the ender chest) still hold covers that much of it: loose ones can be used up
         Map<String, Integer> stocked = new HashMap<>(carried());
         for (var sig : echestKnown) sig.forEach((k, v) -> stocked.merge(k, v, Integer::sum));
         stocked.forEach((k, v) -> keep.computeIfPresent(k, (kk, vv) -> Math.max(0, vv - v)));
@@ -850,7 +770,6 @@ final class LitematicaSupply {
 
     private boolean hasItem(String name) { return countItemNamed(name) > 0; }
 
-    /** What making {@code qty} of {@code item} would use from {@code avail} (empty if it can't be made from it). */
     private Map<String, Integer> craftInputs(BuildPlan p, String item, int qty, Map<String, Integer> avail) {
         if (!com.aquarius.feature.autocraft.RecipeBook.craftable(item)) return Map.of();
         com.aquarius.feature.autocraft.CraftPlanner.stations = hasItem("stonecutter");
@@ -862,7 +781,6 @@ final class LitematicaSupply {
         return out;
     }
 
-    /** What the short items could be crafted from that's still in carried shulkers ({@code fromCarried}), and how much. */
     private Map<String, Integer> ingredients(BuildPlan p, Set<String> items, boolean fromCarried) {
         var cfg = CONFIG.client.extra.litematica;
         Map<String, Integer> avail = new HashMap<>(loose());
@@ -883,7 +801,6 @@ final class LitematicaSupply {
         return out;
     }
 
-    /** Craft the first short item that can be made from what's loose in the inventory. */
     private boolean startCraft(BuildPlan p, Set<String> short_) {
         var cfg = CONFIG.client.extra.litematica;
         long now = System.currentTimeMillis();
@@ -928,11 +845,6 @@ final class LitematicaSupply {
         job = Job.NONE;
     }
 
-    /**
-     * Hand back what this bot is sitting on: a carried shulker it needs less than half of for the rest of its stretch
-     * (a fleet bot: its part) is opened here, the stacks it needs are taken and the shulker goes back in this chest,
-     * where the other bots can get at it. Runs at the first chest of a trip.
-     */
     private void planHandBack(BuildPlan p) {
         var cfg = CONFIG.client.extra.litematica;
         Map<String, Integer> need = new HashMap<>(p.upcomingDemand(b.seriesActive() ? Integer.MAX_VALUE : cfg.demandWindow));
@@ -940,7 +852,6 @@ final class LitematicaSupply {
         var inv = CACHE.getPlayerCache().getPlayerInventory();
         List<Map<String, Integer>> carriedSigs = new ArrayList<>();
         for (int i = 9; i <= 44; i++) if (b.isShulkerBox(inv.get(i)) && !b.isEmptyShulker(inv.get(i))) carriedSigs.add(contents(inv.get(i)));
-        // the ones most of which is wanted keep their share of the need first
         carriedSigs.sort((x, y) -> Double.compare(wantedShare(y, need), wantedShare(x, need)));
         int free = emptySlots() - 4;
         int n = 0;
@@ -977,9 +888,9 @@ final class LitematicaSupply {
     private void nextKit(BuildPlan p) {
         while (!kitsHere.isEmpty()) {
             Kit k = kitsHere.remove(0);
-            if (findShulker(k.sig()) < 0) continue;                           // didn't actually get it
+            if (findShulker(k.sig()) < 0) continue;
             BlockPos sp = unpackSpot(p);
-            if (sp == null) { kitBack.add(k.sig()); continue; }                // nowhere to open it here: back it goes
+            if (sp == null) { kitBack.add(k.sig()); continue; }
             unSig = k.sig();
             spot = sp;
             takeNeed = new HashMap<>(k.want());
@@ -1029,7 +940,6 @@ final class LitematicaSupply {
         nextPickChest();
     }
 
-    /** The unpack (or kit) is over, whichever way: a kit goes on to the next one, an unpack hands back to the builder. */
     private void unpackEnded() {
         spot = null;
         if (silkWas != null) { CONFIG.client.extra.pathfinder.preferSilkTouch = silkWas; silkWas = null; }
@@ -1044,7 +954,7 @@ final class LitematicaSupply {
         if (job == Job.KIT) {
             Map<String, Integer> post = new TreeMap<>(unSig == null ? Map.of() : unSig);
             removed.forEach((k, v) -> post.computeIfPresent(k, (kk, vv) -> vv - v > 0 ? vv - v : null));
-            if (!post.isEmpty()) kitBack.add(post);                            // an emptied one leaves with the empties
+            if (!post.isEmpty()) kitBack.add(post);
             kitTaken += unTaken;
             BuildPlan p = b.plan();
             if (p == null) { job = Job.NONE; return; }
@@ -1054,7 +964,6 @@ final class LitematicaSupply {
         job = Job.NONE;
     }
 
-    /** The chest slot holding source {@code s}: its recorded slot if unchanged, else any slot with the same thing. */
     private int matchSlot(Container c, Src s) {
         int chestSlots = Math.max(0, c.getSize() - 36);
         if (s.slot() < chestSlots && same(c.getItemStack(s.slot()), s)) return s.slot();
@@ -1071,7 +980,7 @@ final class LitematicaSupply {
         if (has.containsKey(CONFIG.client.extra.litematica.scaffoldItem)) return false;
         for (String n : has.keySet()) if (tripMust.contains(n)) return false;
         BuildPlan bp = b.plan();
-        if (bp != null && craftsSomethingNeeded(has, bp)) return false;     // logs for planks etc.: needed, just not as-is
+        if (bp != null && craftsSomethingNeeded(has, bp)) return false;
         if (b.seriesActive()) {
             BuildPlan p = b.plan();
             if (p == null) return true;
@@ -1113,11 +1022,8 @@ final class LitematicaSupply {
         return n != null && s.items().containsKey(n);
     }
 
-    // ---------------------------------------------------------------- unpack
-
     private boolean startUnpack(BuildPlan p, Set<String> mustHave) { return startUnpack(p, mustHave, Map.of()); }
 
-    /** {@code extra}: amounts wanted on top of the build's own need (what a craft is going to use). */
     private boolean startUnpack(BuildPlan p, Set<String> mustHave, Map<String, Integer> extra) {
         var cfg = CONFIG.client.extra.litematica;
         Map<String, Integer> need = new HashMap<>(p.upcomingDemand(b.seriesActive() ? Integer.MAX_VALUE : Math.min(cfg.demandWindow, 800)));
@@ -1149,7 +1055,7 @@ final class LitematicaSupply {
         if (!extra.isEmpty()) takeNeed = new HashMap<>(need);
         shulkersBefore = countShulkers(null);
         unTaken = 0;
-        un = sp != null ? Unpack.HOLD : Unpack.WALK;     // standing in the middle of the build: step off it first
+        un = sp != null ? Unpack.HOLD : Unpack.WALK;
         unTicks = 0;
         unTries = 0;
         goal = null;
@@ -1229,7 +1135,7 @@ final class LitematicaSupply {
                 Container c = b.openContainer();
                 if (b.openContainerId() != 0 && c != null && c.getSize() - 36 == 27) { step(Unpack.TAKE); return; }
                 if (unTicks == 2 || unTicks % 20 == 0) {
-                    if (unTicks > OPEN_TIMEOUT * 2) { step(Unpack.BREAK); return; }    // give up taking; get it back
+                    if (unTicks > OPEN_TIMEOUT * 2) { step(Unpack.BREAK); return; }
                     BOT.getInteractions().ghostUseItemOn(sp.x(), sp.y(), sp.z(), Direction.UP, Hand.MAIN_HAND);
                 }
             }
@@ -1239,11 +1145,11 @@ final class LitematicaSupply {
                 if (b.openContainerId() == 0 || c == null) { step(Unpack.BREAK); return; }
                 if (echestJob) { echestWork(c); return; }
                 int chestSlots = c.getSize() - 36;
-                if (emptyWindowSlots(c) <= (cfg.craftMissing && job == Job.UNPACK ? 3 : 1)) {   // crafting needs room to work in
+                if (emptyWindowSlots(c) <= (cfg.craftMissing && job == Job.UNPACK ? 3 : 1)) {
                     int spare = stashable(c);
                     boolean room = false;
                     for (int i = 0; i < chestSlots; i++) if (c.getItemStack(i) == Container.EMPTY_STACK) { room = true; break; }
-                    if (spare >= 0 && room && job != Job.KIT) { b.shiftClick(c, spare); return; }   // never stash in a shulker that goes back
+                    if (spare >= 0 && room && job != Job.KIT) { b.shiftClick(c, spare); return; }
                     step(Unpack.CLOSE);
                     return;
                 }
@@ -1268,7 +1174,7 @@ final class LitematicaSupply {
             case BREAK -> {
                 if (!placedHere(sp)) { step(Unpack.PICKUP); return; }
                 if (unTicks == 1 || (!BARITONE.isActive() && unTicks % 40 == 0)) {
-                    if (echestJob && silkWas == null) {                                // the ender chest only drops itself to silk touch
+                    if (echestJob && silkWas == null) {
                         silkWas = CONFIG.client.extra.pathfinder.preferSilkTouch;
                         CONFIG.client.extra.pathfinder.preferSilkTouch = true;
                     }
@@ -1299,7 +1205,6 @@ final class LitematicaSupply {
     private void step(Unpack s) { un = s; unTicks = 0; }
 
     private int unTaken = 0;
-    /** Spots a shulker wouldn't place on lately: not tried again for a minute. */
     private final Map<BlockPos, Long> badSpots = new HashMap<>();
     private final Map<Map<String, Integer>, Long> futile = new HashMap<>();
 
@@ -1316,7 +1221,6 @@ final class LitematicaSupply {
         return -1;
     }
 
-    /** Look at what the shulker is placed against: the floor's top face, else the spot's own top (airplace). */
     private boolean aimSpot(BlockPos sp) {
         if (topFace(sp.x(), sp.y() - 1, sp.z()) && !LitematicaBuilder.interactive(sp.x(), sp.y() - 1, sp.z()))
             return look(sp.x() + 0.5, sp.y(), sp.z() + 0.5);
@@ -1326,10 +1230,8 @@ final class LitematicaSupply {
     private void fail(String why) {
         b.warn(echestJob ? "Ender chest use failed: {}." : "Shulker unpack failed: {}.", why);
         if (echestJob) echestOffUntil = System.currentTimeMillis() + 60_000;
-        // don't come straight back to the same shulker: that loops every few seconds when the cause doesn't go away
         if (job == Job.UNPACK && unSig != null) futile.put(unSig, System.currentTimeMillis());
         if (b.openContainerId() != 0) b.closeContainer();
-        // a placed shulker must not be left behind
         BlockPos sp = spot;
         if (sp != null && placedHere(sp) && un != Unpack.BREAK) {
             step(Unpack.BREAK);
@@ -1338,7 +1240,6 @@ final class LitematicaSupply {
         unpackEnded();
     }
 
-    /** Just outside the build's footprint, on the side nearest the bot, at the bot's height. */
     private GoalNear offBuildGoal(BuildPlan p) {
         double px = CACHE.getPlayerCache().getX(), pz = CACHE.getPlayerCache().getZ();
         int cx = (int) Math.floor(px), cz = (int) Math.floor(pz);
@@ -1356,7 +1257,6 @@ final class LitematicaSupply {
         return new GoalNear(best[0], y, best[1], 2);
     }
 
-    /** An air cell beside the bot at foot level with air above (the lid opens up), not part of the build. */
     private @Nullable BlockPos unpackSpot(BuildPlan p) {
         if (!BOT.isOnGround()) return null;
         BlockPos f = b.playerFeet();
@@ -1367,11 +1267,11 @@ final class LitematicaSupply {
         badSpots.values().removeIf(t -> now - t > 60_000);
         for (int[] d : dirs) {
             BlockPos c = new BlockPos(f.x() + d[0], f.y(), f.z() + d[1]);
-            if (badSpots.containsKey(c) || otherPlayerNear(c, 2.5)) continue;   // another bot would pick the shulker up
+            if (badSpots.containsKey(c) || otherPlayerNear(c, 2.5)) continue;
             if (!World.getBlock(c.x(), c.y(), c.z()).isAir() || !World.getBlock(c.x(), c.y() + 1, c.z()).isAir()) continue;
             if (p.at(c.x(), c.y(), c.z()) != null || p.at(c.x(), c.y() + 1, c.z()) != null) continue;
             if (World.getBlock(c.x(), c.y() - 1, c.z()).name().contains("hopper")) continue;
-            if (c.x() + 1 > px - 0.3 && c.x() < px + 0.3 && c.z() + 1 > pz - 0.3 && c.z() < pz + 0.3) continue;   // own hitbox
+            if (c.x() + 1 > px - 0.3 && c.x() < px + 0.3 && c.z() + 1 > pz - 0.3 && c.z() < pz + 0.3) continue;
             if (topFace(c.x(), c.y() - 1, c.z()) && !LitematicaBuilder.interactive(c.x(), c.y() - 1, c.z()) && dropsStay(c)) return c;
         }
         return null;
@@ -1413,9 +1313,6 @@ final class LitematicaSupply {
         return false;
     }
 
-    // ---------------------------------------------------------------- ender chest
-
-    /** Ender chest use is on, and the bot has one and a silk-touch pickaxe to get it back. */
     private boolean canEchest() {
         if (!CONFIG.client.extra.litematica.useEnderChest || System.currentTimeMillis() < echestOffUntil) return false;
         var inv = CACHE.getPlayerCache().getPlayerInventory();
@@ -1430,7 +1327,6 @@ final class LitematicaSupply {
         return ec && silk;
     }
 
-    /** At least 3 more shulkers of everything in {@code s} stay in storage after it's taken (for the other bots). */
     private static boolean plenty(Src s, Map<String, Integer> copies) {
         for (String k : s.items().keySet()) if (copies.getOrDefault(k, 0) - 1 < 3) return false;
         return true;
@@ -1463,7 +1359,6 @@ final class LitematicaSupply {
         return true;
     }
 
-    /** One step inside the open ender chest: put the trip's extra shulkers in, or take out what's needed. */
     private void echestWork(Container c) {
         if (b.inventoryBusy()) return;
         int n = Math.max(0, c.getSize() - 36);
@@ -1501,7 +1396,7 @@ final class LitematicaSupply {
                 double v = 0;
                 for (var e : items.entrySet()) v += Math.min(e.getValue(), need.getOrDefault(e.getKey(), 0));
                 for (String m : fetchMust) if (items.containsKey(m)) v += 100000;
-                if (cap <= 0 && v < 100000) continue;                  // over the carry limit: only for what's blocking
+                if (cap <= 0 && v < 100000) continue;
                 if (v > bestV) { bestV = v; best = i; }
             }
             if (best >= 0) {
@@ -1512,7 +1407,6 @@ final class LitematicaSupply {
                 return;
             }
         }
-        // full up but still blocked: swap out a carried shulker the current layer doesn't need
         if (!fetchMust.isEmpty() && room && (!slotFree || cap <= 0)) {
             Set<String> layer = p.layerItems();
             int slot = b.findPlayerWindowSlot(c, st -> {
@@ -1544,8 +1438,6 @@ final class LitematicaSupply {
         return n;
     }
 
-    // ---------------------------------------------------------------- chest visit
-
     private void beginVisit(BlockPos c) {
         visitPos = c;
         visit = Visit.GOTO;
@@ -1554,7 +1446,6 @@ final class LitematicaSupply {
         goal = null;
     }
 
-    /** Walk to, open, work in and close {@link #visitPos}. null while in progress; true done; false unreachable. */
     private @Nullable Boolean visitTick(java.util.function.Predicate<Container> work) {
         BlockPos c = visitPos;
         if (c == null) return false;
@@ -1601,8 +1492,6 @@ final class LitematicaSupply {
         return null;
     }
 
-    // ---------------------------------------------------------------- storage scope
-
     private List<BlockPos> storageChests(Config.Client.Extra.Litematica cfg) {
         int x1, y1, z1, x2, y2, z2;
         if (cfg.storageSet) {
@@ -1624,7 +1513,7 @@ final class LitematicaSupply {
                 for (int y = y1; y <= y2; y++) {
                     BlockPos c = new BlockPos(x, y, z);
                     if (!isStorageBlock(c)) continue;
-                    if (p != null && p.at(x, y, z) != null) continue;           // part of the build
+                    if (p != null && p.at(x, y, z) != null) continue;
                     if (c.equals(empties)) continue;
                     out.add(c);
                 }
@@ -1642,8 +1531,6 @@ final class LitematicaSupply {
             new BlockPos(c.x(), c.y(), c.z() + 1), new BlockPos(c.x(), c.y(), c.z() - 1));
     }
 
-    // ---------------------------------------------------------------- inventory helpers
-
     private Map<String, Integer> contents(@Nullable ItemStack shulker) {
         Map<String, Integer> m = new TreeMap<>();
         for (ItemStack in : b.containerContents(shulker)) {
@@ -1654,7 +1541,6 @@ final class LitematicaSupply {
         return m;
     }
 
-    /** Loose (not in shulkers) item counts in the inventory. */
     Map<String, Integer> loose() {
         Map<String, Integer> m = new HashMap<>();
         var inv = CACHE.getPlayerCache().getPlayerInventory();
@@ -1667,7 +1553,6 @@ final class LitematicaSupply {
         return m;
     }
 
-    /** Item counts inside carried shulkers. */
     Map<String, Integer> carried() {
         Map<String, Integer> m = new HashMap<>();
         var inv = CACHE.getPlayerCache().getPlayerInventory();
@@ -1679,7 +1564,6 @@ final class LitematicaSupply {
         return m;
     }
 
-    /** Carried shulkers: empty ones ({@code true}), filled ones ({@code false}), or all ({@code null}). */
     private int countShulkers(@Nullable Boolean empty) {
         int n = 0;
         var inv = CACHE.getPlayerCache().getPlayerInventory();
@@ -1712,7 +1596,6 @@ final class LitematicaSupply {
         return n;
     }
 
-    /** A hotbar slot to bring the shulker into: an empty one, else 7 (0/6/8 are the pathfinder's tool + scaffold). */
     private static int freeHotbarButton() {
         var inv = CACHE.getPlayerCache().getPlayerInventory();
         for (int s = 36; s <= 44; s++) if (inv.get(s) == Container.EMPTY_STACK) return s - 36;

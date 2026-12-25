@@ -12,10 +12,6 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * What a schematic holds besides block states: sign text, item frames, water sources. Positions are relative to the
- * schematic's minimum corner, like {@link Schematic.BlockEntry}.
- */
 public record SchematicExtras(List<Sign> signs, List<Frame> frames, List<Water> water, List<Water> others) {
     public static final SchematicExtras EMPTY = new SchematicExtras(List.of(), List.of(), List.of(), List.of());
 
@@ -26,7 +22,6 @@ public record SchematicExtras(List<Sign> signs, List<Frame> frames, List<Water> 
 
     public record Sign(int x, int y, int z, Side front, Side back, boolean waxed) {}
 
-    /** facing: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east (the block it hangs on is the opposite way). */
     public record Frame(int x, int y, int z, int facing, @Nullable String item, int rotation, boolean glow) {}
 
     public record Water(int x, int y, int z) {}
@@ -88,7 +83,6 @@ public record SchematicExtras(List<Sign> signs, List<Frame> frames, List<Water> 
         return new Side(List.copyOf(lines), color, num(t, "has_glowing_text") != 0);
     }
 
-    /** Plain text of a stored text component: a JSON string, a plain string, or an NBT compound/list. */
     public static String text(Tag t) {
         if (t instanceof StringTag s) {
             String v = s.getValue();

@@ -47,10 +47,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import static com.aquarius.Globals.CACHE;
 
-/**
- * Everything about entities: players coming and going, gear, poses, items dropped and picked up, projectiles,
- * hits, kills, totems, pets, item frames, armor stands, crystals and other notable entities.
- */
 public final class EntityWatcher {
     private static final Set<String> PROJECTILES = Set.of(
         "ender_pearl", "arrow", "spectral_arrow", "trident", "snowball", "egg", "potion", "splash_potion",
@@ -66,18 +62,14 @@ public final class EntityWatcher {
     private final ExplosionWatcher explosions;
     private final WorldWatcher world;
 
-    /** players in view: entity id -> sighting (network thread writes, worker reads) */
     private final Map<Integer, Sighting> sightings = new ConcurrentHashMap<>();
     private final Map<Integer, Use> using = new ConcurrentHashMap<>();
-    /** victim entity id -> last hit by a player */
     private final Map<Integer, Hit> lastHit = new ConcurrentHashMap<>();
     private final Map<Integer, Long> deaths = new ConcurrentHashMap<>();
     private final Map<Integer, String> pearlOwners = new ConcurrentHashMap<>();
     private final Map<Integer, PendingItem> pendingItems = new ConcurrentHashMap<>();
     private final Map<Integer, Long> flightStart = new ConcurrentHashMap<>();
-    /** entity id -> when it came into view (the proxy cache does not keep this) */
     private final Map<Integer, Long> spawnTimes = new ConcurrentHashMap<>();
-    // worker thread only
     private final Map<String, Fight> fights = new HashMap<>();
     private final Map<String, Integer> totemPops = new HashMap<>();
     private final Set<UUID> seenOnce = new HashSet<>();
@@ -136,8 +128,6 @@ public final class EntityWatcher {
             deathDrops.clear();
         });
     }
-
-    // ================================================================ network thread
 
     public void onAnimate(ClientboundAnimatePacket p) {
         Animation a = p.getAnimation();
@@ -238,7 +228,7 @@ public final class EntityWatcher {
                 if (!Names.isEmpty(after)) world.mapInFrame(Names.mapId(after), e.getX(), e.getY(), e.getZ(), dim);
                 if (Names.isEmpty(before) && Names.isEmpty(after)) continue;
                 if (!Names.isEmpty(before) && !Names.isEmpty(after) && Names.describe(before).equals(Names.describe(after))) continue;
-                if (justAppeared(id, now)) continue; // initial contents of a frame that just came into view
+                if (justAppeared(id, now)) continue;
                 List<Cand> cands = Tracker.near(e.getX(), e.getY(), e.getZ(), hub.cfg().reach + 2);
                 double fx = e.getX(), fy = e.getY(), fz = e.getZ();
                 hub.later(150, () -> frameChanged(type, before, after, dim, fx, fy, fz, now, cands));
@@ -317,7 +307,6 @@ public final class EntityWatcher {
         }
     }
 
-    /** Data arriving within 0.8 s of the spawn packet is the entity's initial state, not a change. */
     private boolean justAppeared(int id, long now) {
         Long t = spawnTimes.get(id);
         return t != null && now - t < 800;
@@ -330,7 +319,7 @@ public final class EntityWatcher {
         boolean stand = w.type().equals("armor_stand");
         if (!w.player() && !stand) return;
         Sighting s = sightings.get(id);
-        if (w.player() && (s == null || !s.finalized)) return; // first equipment after coming into view = snapshot
+        if (w.player() && (s == null || !s.finalized)) return;
         long now = System.currentTimeMillis();
         String dim = Names.dimension();
         Map<EquipmentSlot, ItemStack> before = w.equipment();
@@ -473,8 +462,6 @@ public final class EntityWatcher {
             .msg(w.name() + ": " + sound)));
     }
 
-    // ================================================================ worker thread
-
     private void playerSeen(int id, String dim) {
         Sighting s = sightings.get(id);
         if (s == null) return;
@@ -538,7 +525,7 @@ public final class EntityWatcher {
             case "egg" -> "threw an egg";
             default -> "threw a " + type.replace('_', ' ');
         };
-        if (type.equals("firework_rocket") && !hub.rateLimit("fw|" + owner.name(), 10_000)) return; // elytra boosting
+        if (type.equals("firework_rocket") && !hub.rateLimit("fw|" + owner.name(), 10_000)) return;
         if ((type.equals("arrow") || type.equals("snowball") || type.equals("egg")) && !hub.rateLimit(type + "|" + owner.name(), 3000)) return;
         hub.emit(SentryEvent.of(Category.PROJECTILES, "projectile", now).at(dim, x, y, z)
             .by(owner.confirmed("projectile spawn packet names its owner")).put("projectile", type)
@@ -559,7 +546,7 @@ public final class EntityWatcher {
         Attribution a = Attributor.blame(hub.tracker, cands, x, y + 0.5, z, now, hub.cfg().reach, 1500, 300);
         boolean placed = a.confidence() == Confidence.HIGH || a.confidence() == Confidence.MEDIUM;
         if (type.equals("end_crystal") && a.known()) explosions.crystalPlacers.put(id, a);
-        if (!placed && entityUuid != null && !seenOnce.add(entityUuid)) return; // already reported this session
+        if (!placed && entityUuid != null && !seenOnce.add(entityUuid)) return;
         StringBuilder detail = new StringBuilder();
         if (e != null) {
             Object item = Who.meta(e, 8);
@@ -597,7 +584,7 @@ public final class EntityWatcher {
         if (w.type().equals("end_crystal")
             && explosions.claim(dim, (int) Math.floor(w.x()), (int) Math.floor(w.y()), (int) Math.floor(w.z()), now)) return;
         Attribution a = Attributor.blame(hub.tracker, cands, w.x(), w.y() + 0.5, w.z(), now, hub.cfg().reach, 1200, 200);
-        if (!(a.confidence() == Confidence.HIGH || a.confidence() == Confidence.MEDIUM)) return; // probably just left view
+        if (!(a.confidence() == Confidence.HIGH || a.confidence() == Confidence.MEDIUM)) return;
         String what = w.type().replace('_', ' ');
         hub.emit(SentryEvent.of(Category.ENTITIES, "entity_broken", now).at(dim, w.x(), w.y(), w.z()).by(a)
             .put("entity", w.type()).msg(a.who() + " broke " + article(what) + what));
@@ -622,7 +609,6 @@ public final class EntityWatcher {
     }
 
     private void itemAppeared(PendingItem pi, ItemStack stack, UUID entityUuid) {
-        // items dropped by a player appear 0.3 below their eyes, inside their body column
         Cand dropper = null;
         double best = Double.MAX_VALUE;
         for (Cand c : pi.cands()) {
@@ -702,7 +688,7 @@ public final class EntityWatcher {
             type = "eat";
             verb = "ate " + item;
         } else if (item.equals("bow") || item.equals("crossbow") || item.equals("trident") || item.equals("nothing") || item.equals("air")) {
-            return; // arrows and tridents are logged as projectiles
+            return;
         } else if (item.equals("shield")) {
             if (!hub.rateLimit("shield|" + s.name, 30_000)) return;
             type = "shield";
@@ -735,7 +721,7 @@ public final class EntityWatcher {
             if (Names.isEmpty(o) && Names.isEmpty(n)) continue;
             String od = Names.describe(o), nd = Names.describe(n);
             if (od.equals(nd)) continue;
-            if (!Names.isEmpty(o) && !Names.isEmpty(n) && Names.itemName(o).equals(Names.itemName(n))) continue; // same item, wear changed
+            if (!Names.isEmpty(o) && !Names.isEmpty(n) && Names.itemName(o).equals(Names.itemName(n))) continue;
             String slotName = slot.name().toLowerCase(Locale.ROOT).replace('_', ' ');
             if (stand) {
                 Attribution a = Attributor.blame(hub.tracker, cands, w.x(), w.y() + 1, w.z(), now, hub.cfg().reach, 1500, 300);
@@ -746,7 +732,7 @@ public final class EntityWatcher {
             }
             if (slot == EquipmentSlot.OFF_HAND
                 && (Names.itemName(n).equals("totem_of_undying") || Names.itemName(o).equals("totem_of_undying"))
-                && !hub.rateLimit("offhand|" + w.name(), 30_000)) continue; // totem refills in fights
+                && !hub.rateLimit("offhand|" + w.name(), 30_000)) continue;
             String msg;
             if (Names.isEmpty(o)) msg = w.name() + " equipped " + nd + " (" + slotName + ")";
             else if (Names.isEmpty(n)) msg = w.name() + " took off " + od + " (" + slotName + ")";
@@ -758,10 +744,9 @@ public final class EntityWatcher {
     }
 
     private void hit(Who attacker, Who victim, String weapon, String dim, long now) {
-        if (attacker.self() && !hub.cfg().logSelf) return; // the bot's own fights (e.g. a mob farm) are not tracked
+        if (attacker.self() && !hub.cfg().logSelf) return;
         boolean ordinaryMob = !victim.player() && victim.name().equals(victim.type()) && !TAMABLE.contains(victim.type());
         if (ordinaryMob) {
-            // players farming or fighting mobs: one log-only line per attacker and mob type per minute, no fight tracking
             if (!hub.rateLimit("mobhit|" + attacker.name() + "|" + victim.type(), 60_000)) return;
             hub.emit(SentryEvent.of(Category.COMBAT, "attack", now).at(dim, victim.x(), victim.y(), victim.z())
                 .by(attacker.confirmed("damage packet names the attacker")).put("victim", victim.type()).put("weapon", weapon)
@@ -791,7 +776,6 @@ public final class EntityWatcher {
         f.last = now;
     }
 
-    /** Once a second: close fights that went quiet. */
     public void tick(long now) {
         for (Iterator<Fight> it = fights.values().iterator(); it.hasNext(); ) {
             Fight f = it.next();

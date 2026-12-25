@@ -20,30 +20,13 @@ import java.util.List;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
 
-/**
- * Discord interactive panel for the trip planner. Two views, toggled by a button (state in
- * {@code CONFIG.client.extra.elytraPilot.tripPanelRouteView}):
- *
- * <ul>
- *   <li><b>Trip</b> — the simple coord/dimension trip: dimension dropdown, typed X/Y/Z + radius modals,
- *       highways / gear-up / start-on-connect toggles, Launch / Cancel.</li>
- *   <li><b>Route builder</b> — manage saved multi-leg routes end-to-end: a route dropdown (select to edit),
- *       New (modal), Add ride / Add fly leg (modal accepting {@code DIR dist} or {@code netherX netherZ}),
- *       Remove last leg, Delete, and Launch. The selected route is {@code tripPanelRoute}.</li>
- * </ul>
- *
- * <p>All controls mutate {@code CONFIG.client.extra.elytraPilot.*} directly (the config IS the panel state).
- * Posted with {@code /fly panel}; shared plumbing lives in {@link DiscordPanel}.
- */
 public final class TripPanel extends DiscordPanel {
 
     private static final String PREFIX = "trip:";
-    // simple-trip controls
     private static final String DIM = "trip:dim", COORDS = "trip:coords", RADIUS = "trip:radius",
         HIGHWAYS = "trip:highways", GEARUP = "trip:gearup", STARTCONN = "trip:startconn",
         LAUNCH = "trip:launch", CANCEL = "trip:cancel", ROUTES = "trip:routes",
         MODAL = "trip:coordsmodal", RADIUSMODAL = "trip:radiusmodal";
-    // route-builder controls
     private static final String RSEL = "trip:rsel", RNEW = "trip:rnew", RADDRIDE = "trip:raddride",
         RADDFLY = "trip:raddfly", RDELLEG = "trip:rdelleg", RDEL = "trip:rdel", RLAUNCH = "trip:rlaunch",
         REND = "trip:rend", ROWDEST = "trip:rowdest", RBACK = "trip:rback",
@@ -51,8 +34,6 @@ public final class TripPanel extends DiscordPanel {
         ROWDESTMODAL = "trip:rowdestmodal";
 
     @Override protected String prefix() { return PREFIX; }
-
-    // ---------------------------------------------------------------- render
 
     @Override
     protected Embed embed() {
@@ -167,8 +148,6 @@ public final class TripPanel extends DiscordPanel {
         return rows;
     }
 
-    // ---------------------------------------------------------------- modals
-
     private Modal coordsModal() {
         var c = CONFIG.client.extra.elytraPilot;
         TextInput x = TextInput.create("trip:x", TextInputStyle.SHORT).setRequired(true)
@@ -187,7 +166,7 @@ public final class TripPanel extends DiscordPanel {
             .setValue(String.valueOf(CONFIG.client.extra.elytraPilot.spawnRegionRadius))
             .setPlaceholder("blocks from 0,0; beyond this, route via the nether (e.g. 100000)").build();
         return Modal.create(RADIUSMODAL, "Overworld-direct radius")
-            .addComponents(Label.of("Radius (blocks from 0,0)", r))   // ≤45 chars: Discord rejects longer modal labels
+            .addComponents(Label.of("Radius (blocks from 0,0)", r))
             .build();
     }
 
@@ -196,7 +175,7 @@ public final class TripPanel extends DiscordPanel {
             .setPlaceholder("route name, e.g. base-a").build();
         return Modal.create(RNEWMODAL, "New Route")
             .addComponents(Label.of("Name", name))
-            .build();   // creates an overworld route; flip with 🔀 Ending, set landing with 🎯 OW dest
+            .build();
     }
 
     private Modal owDestModal() {
@@ -227,13 +206,10 @@ public final class TripPanel extends DiscordPanel {
         return b.build();
     }
 
-    // ---------------------------------------------------------------- interaction handlers
-
     @Override
     protected boolean onButton(ButtonInteractionEvent e) {
         var c = CONFIG.client.extra.elytraPilot;
         switch (e.getComponentId()) {
-            // --- simple trip view ---
             case COORDS -> { e.replyModal(coordsModal()).queue(); return false; }
             case RADIUS -> { e.replyModal(radiusModal()).queue(); return false; }
             case HIGHWAYS -> c.tripUseHighways = !c.tripUseHighways;
@@ -241,7 +217,7 @@ public final class TripPanel extends DiscordPanel {
             case STARTCONN -> c.tripStartOnConnect = !c.tripStartOnConnect;
             case ROUTES -> c.tripPanelRouteView = true;
             case LAUNCH -> {
-                c.tripActiveRoute = "";          // the Launch button runs the panel-configured coord trip, not a route
+                c.tripActiveRoute = "";
                 c.tripActive = true;
                 MODULE.get(ElytraTrip.class).syncEnabledFromConfig();
                 e.getChannel().sendMessage("🚀 Trip launched to " + c.tripTargetX + ", " + c.tripTargetY + ", "
@@ -251,7 +227,6 @@ public final class TripPanel extends DiscordPanel {
                 c.tripActive = false;
                 MODULE.get(ElytraTrip.class).syncEnabledFromConfig();
             }
-            // --- route builder view ---
             case RBACK -> c.tripPanelRouteView = false;
             case RNEW -> { e.replyModal(newRouteModal()).queue(); return false; }
             case RADDRIDE -> {
@@ -334,7 +309,7 @@ public final class TripPanel extends DiscordPanel {
         if (RNEWMODAL.equals(e.getModalId())) {
             String name = e.getValue("trip:rname").getAsString().trim();
             if (name.isEmpty()) { e.reply("Name is required.").setEphemeral(true).queue(); return false; }
-            c.tripRoutes.put(name, new Route(name, false, 0, 64, 0, new ArrayList<>()));   // overworld by default
+            c.tripRoutes.put(name, new Route(name, false, 0, 64, 0, new ArrayList<>()));
             c.tripPanelRoute = name;
             return true;
         }
@@ -375,10 +350,6 @@ public final class TripPanel extends DiscordPanel {
         return false;
     }
 
-    // ---------------------------------------------------------------- helpers
-
-    /** Parse a leg destination field: {@code "<DIR> <dist>"} (heading from the route's running tail) or
-     *  {@code "<netherX> <netherZ>"} (absolute). Returns the endpoint nether {x,z}, or null if unparseable. */
     private static int[] parseLegDest(Route r, String s) {
         String[] t = s.trim().split("\\s+");
         if (t.length != 2) return null;

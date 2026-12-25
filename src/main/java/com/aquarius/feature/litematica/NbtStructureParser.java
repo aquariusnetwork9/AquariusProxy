@@ -10,11 +10,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Reads vanilla structure-block {@code .nbt} files (gzipped, named NBT): a {@code size} list, a {@code palette}
- * list of block states, and a sparse {@code blocks} list of {@code {state, pos[x,y,z]}}. Coordinates are already
- * 0-based from the structure's minimum corner, so the mapping to {@link Schematic} is direct.
- */
 public final class NbtStructureParser {
     private NbtStructureParser() {}
 
@@ -77,7 +72,6 @@ public final class NbtStructureParser {
             blocks, skipped, Schematic.tally(blocks), extras.build());
     }
 
-    /** Block-state properties of a palette entry ({@code Properties: {facing: "north", ...}}). */
     static java.util.Map<String, String> readProps(CompoundTag entry) {
         CompoundTag p = entry.getCompoundTag("Properties");
         if (p == null) return java.util.Map.of();

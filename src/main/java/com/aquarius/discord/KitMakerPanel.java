@@ -18,12 +18,6 @@ import java.util.List;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
 
-/**
- * Discord interactive panel for {@link KitMaker}: a match-mode dropdown (loose / smart / exact), toggle buttons
- * (ignore-enchant-levels, pause-player, auto-dc), a template-chest modal (x/y/z), a scan-settings modal (radius +
- * floor band + max kits), and Run / Stop. All controls mutate {@code CONFIG.client.extra.kitMaker.*} directly.
- * Posted with {@code .km panel}; shared plumbing lives in {@link DiscordPanel}.
- */
 public final class KitMakerPanel extends DiscordPanel {
 
     private static final String PREFIX = "km:";

@@ -53,7 +53,6 @@ public class AutoCrafter extends AbstractFieldModule {
 
     private State state = State.IDLE;
     private int step, timer, attempts;
-    /** Server inventory-update count when the current wait began (-1 = not waiting on the server). */
     private long awaitFrom = -1;
     private boolean paused, complete;
     private String doneReason = "stopped";
@@ -78,14 +77,11 @@ public class AutoCrafter extends AbstractFieldModule {
     private int srcIdx;
     private final Map<String, Integer> original = new HashMap<>();
     private final java.util.Set<String> touched = new java.util.HashSet<>();
-    /** Containers the bot pulled ingredients from this run: leftovers go back to these first. */
     private final java.util.LinkedHashSet<BlockPos> pulledFrom = new java.util.LinkedHashSet<>();
-    /** Which chests each item was pulled from, so leftovers go back to their own chest, not just any we opened. */
     private final Map<String, java.util.LinkedHashSet<BlockPos>> pulledItemFrom = new HashMap<>();
     private int returnPass;
     private int cycles, crafted, noProgress;
     private @Nullable BlockPos placedShulker;
-    // ingredients packed in shulkers inside a source chest: unpacked when the loose stock doesn't cover the shortfall
     private final ShulkerUnpack unpack = new ShulkerUnpack();
     private @Nullable BlockPos unpackSrc;
     private final java.util.Set<String> unpackFor = new java.util.HashSet<>();
@@ -231,8 +227,6 @@ public class AutoCrafter extends AbstractFieldModule {
         if (notReady()) return;
         if (state == State.IDLE || complete || paused) return;
         if (timer > 0) {
-            // a wait inside a window ends one tick after the server answered (an inventory packet)
-            // (only with a window open: a placed block's item count can change before the block shows up)
             if (awaitFrom >= 0 && windowState() && openContainerId() != 0
                 && CACHE.getPlayerCache().getInventoryCache().serverUpdates() > awaitFrom) {
                 awaitFrom = -1;
@@ -246,7 +240,6 @@ public class AutoCrafter extends AbstractFieldModule {
         awaitFrom = timer > 0 ? u0 : -1;
     }
 
-    /** States that wait on container windows (where an inventory packet is the server's answer). */
     private boolean windowState() {
         return switch (state) {
             case SCAN, GATHER, UNPACK, TABLE, CRAFT, DEPOSIT, RETURN, SHULKER_GET, SHULKER_FILL, GRID, STATION, REPAIR, RECOLOR -> true;
@@ -254,7 +247,6 @@ public class AutoCrafter extends AbstractFieldModule {
         };
     }
 
-    /** Ticks to wait after clicks whose result the client already predicted: about one round trip. */
     private static int predictedWait() {
         long ping;
         try { ping = com.aquarius.Proxy.getInstance().getClient().getPing(); } catch (Exception e) { ping = 100; }
@@ -289,8 +281,6 @@ public class AutoCrafter extends AbstractFieldModule {
             default -> { }
         }
     }
-
-    // ---------------------------------------------------------------- item helpers
 
     private static int stackSize(String name) {
         if (name.startsWith("banner:")) return 16;
@@ -412,8 +402,6 @@ public class AutoCrafter extends AbstractFieldModule {
         return l;
     }
 
-    // ---------------------------------------------------------------- scan
-
     private void tickScan() {
         var cfg = CONFIG.client.extra.autoCrafter;
         switch (step) {
@@ -428,7 +416,6 @@ public class AutoCrafter extends AbstractFieldModule {
                 }
                 sources.clear(); snapshot.clear(); scanQueue.clear();
                 if (cfg.useSources) {
-                    // placed shulker boxes (a storage wall) are sources too; the one it placed itself to fill is not
                     for (BlockPos p : findBlocks(r, pf.y() - cfg.bandDown, pf.y() + cfg.bandUp,
                             n -> isContainerBlockName(n) || n.endsWith("shulker_box"))) {
                         if (p.equals(outputPos) || p.equals(placedShulker)) continue;
@@ -462,7 +449,7 @@ public class AutoCrafter extends AbstractFieldModule {
                 }
                 closeContainer();
                 scanQueue.remove(0);
-                step = 1; timer = 1;     // the next chest opens right away
+                step = 1; timer = 1;
             }
         }
     }
@@ -474,13 +461,10 @@ public class AutoCrafter extends AbstractFieldModule {
 
     private boolean isTable(BlockPos p) { return World.getBlock(p.x(), p.y(), p.z()).name().equals("crafting_table"); }
 
-    // ---------------------------------------------------------------- select + plan
-
     private int destHave(String item) {
         String o = CONFIG.client.extra.autoCrafter.output;
         int inv = countTargetIn(invStacks(), item, !o.equals("inventory"));
         if (o.equals("inventory")) return inv;
-        // into a chest: what's carried counts only if it was made this run (the bot's own pickaxe isn't output)
         inv = Math.max(0, inv - original.getOrDefault(item, 0));
         List<ItemStack> out = outputPos == null ? List.of() : snapshot.getOrDefault(outputPos, List.of());
         return inv + countTargetIn(out, item, true);
@@ -505,7 +489,6 @@ public class AutoCrafter extends AbstractFieldModule {
         return room - countTargetIn(invStacks(), item, false);
     }
 
-    /** What the source chests hold: loose stacks plus what's packed in shulkers in them (unpacked when needed). */
     private Map<String, Integer> sourceCounts() {
         Map<String, Integer> m = new HashMap<>();
         for (BlockPos p : sources) for (ItemStack s : snapshot.getOrDefault(p, List.of())) {
@@ -526,7 +509,7 @@ public class AutoCrafter extends AbstractFieldModule {
                 if (got >= short_) break outer;
                 if (plain(s) && matchesName(s, e.getKey())) got += s.getAmount();
                 else if (isFilledShulker(s)) for (ItemStack in : containerContents(s))
-                    if (plain(in) && matchesName(in, e.getKey())) got += Math.min(in.getAmount(), short_ - got);   // exact takes
+                    if (plain(in) && matchesName(in, e.getKey())) got += Math.min(in.getAmount(), short_ - got);
             }
             pulls.put(e.getKey(), got);
         }
@@ -610,8 +593,6 @@ public class AutoCrafter extends AbstractFieldModule {
             int room = destRoom(item);
             if (need <= 0) continue;
             if (room <= 0) { why.append(item).append(": output is full; "); full = true; continue; }
-            // template copies (1 template in, 2 out): the copies in the source chests come along and end up in the
-            // output too, so only the rest are made; when the chests already hold enough, there is nothing to copy
             int borrow = 0;
             if (RecipeBook.copiesItself(item)) {
                 borrow = sourceCounts().getOrDefault(item, 0);
@@ -631,7 +612,7 @@ public class AutoCrafter extends AbstractFieldModule {
             pullNeed.clear();
             Map<String, Integer> invNow = invCounts();
             for (var ce : p.consumed().entrySet()) if (ce.getValue() > invNow.getOrDefault(ce.getKey(), 0)) pullNeed.put(ce.getKey(), ce.getValue());
-            if (borrow > 0) pullNeed.merge(item, invNow.getOrDefault(item, 0) + borrow, Math::max);   // every source copy comes along
+            if (borrow > 0) pullNeed.merge(item, invNow.getOrDefault(item, 0) + borrow, Math::max);
             touched.addAll(p.consumed().keySet());
             for (CraftPlanner.Step s : p.steps) if (!s.recipe().out().equals(item)) touched.add(s.recipe().out());
             info("AutoCrafter: {} x{} -> {} craft steps{}, pulling {}.", item, p.produced, p.steps.size(),
@@ -655,8 +636,6 @@ public class AutoCrafter extends AbstractFieldModule {
         go(State.WAIT);
     }
 
-    // ---------------------------------------------------------------- gather
-
     private void tickGather() {
         var cfg = CONFIG.client.extra.autoCrafter;
         switch (step) {
@@ -665,7 +644,6 @@ public class AutoCrafter extends AbstractFieldModule {
                 while (srcIdx < sources.size() && !hasNeeded(snapshot.getOrDefault(sources.get(srcIdx), List.of()))) srcIdx++;
                 if (srcIdx >= sources.size()) {
                     if (openContainerId() != 0) closeContainer();
-                    // the loose stock is used up: unpack a shulker that holds what's still short
                     BlockPos sp = shulkerSourceFor(shortfall());
                     if (sp != null) { unpackSrc = sp; go(State.UNPACK); return; }
                     if (++replans > 5) { abort("sources changed under the plan (missing " + shortfall() + ")"); return; }
@@ -692,7 +670,6 @@ public class AutoCrafter extends AbstractFieldModule {
                 snapshot.put(sources.get(srcIdx), live);
                 Map<String, Integer> shortNow = shortfall();
                 if (shortNow.isEmpty()) { closeContainer(); step = 0; timer = cfg.actionDelayTicks; return; }
-                // every needed stack this chest holds in one burst (the click budget spaces them if needed)
                 Map<String, Integer> stillShort = new HashMap<>(shortNow);
                 int free = 0;
                 for (int i = invStart(c); i <= invEnd(c); i++) if (!real(c.getItemStack(i))) free++;
@@ -717,7 +694,6 @@ public class AutoCrafter extends AbstractFieldModule {
                     timer = predictedWait();
                     return;
                 }
-                // nothing pullable here (or no room): fall through to the one-stack path, which reports it
                 for (int i = 0; i < invStart(c); i++) {
                     ItemStack s = c.getItemStack(i);
                     if (!plain(s)) continue;
@@ -738,7 +714,6 @@ public class AutoCrafter extends AbstractFieldModule {
         }
     }
 
-    /** A source chest holding a shulker with something still short (from what was last read there), or null. */
     private @Nullable BlockPos shulkerSourceFor(Map<String, Integer> sh) {
         if (sh.isEmpty()) return null;
         for (BlockPos p : sources) for (ItemStack s : snapshot.getOrDefault(p, List.of())) {
@@ -753,8 +728,6 @@ public class AutoCrafter extends AbstractFieldModule {
         for (int i = 0; i < invStart(c); i++) l.add(c.getItemStack(i));
         return l;
     }
-
-    // ---------------------------------------------------------------- unpack a shulker of ingredients
 
     private void tickUnpack() {
         var cfg = CONFIG.client.extra.autoCrafter;
@@ -779,7 +752,6 @@ public class AutoCrafter extends AbstractFieldModule {
                 if (c == null || openContainerId() == 0) { step = 0; return; }
                 snapshot.put(src, chestHalf(c));
                 Map<String, Integer> sh = shortfall();
-                // the shulker covering the most of what's short
                 int best = -1, bestN = 0;
                 for (int i = 0; i < invStart(c); i++) {
                     ItemStack s = c.getItemStack(i);
@@ -860,8 +832,6 @@ public class AutoCrafter extends AbstractFieldModule {
         return false;
     }
 
-    // ---------------------------------------------------------------- crafting table
-
     private void tickTable() {
         var cfg = CONFIG.client.extra.autoCrafter;
         switch (step) {
@@ -894,8 +864,6 @@ public class AutoCrafter extends AbstractFieldModule {
             }
         }
     }
-
-    // ---------------------------------------------------------------- craft
 
     private void submit(InventoryAction... actions) {
         INVENTORY.submit(InventoryActionRequest.builder().owner(this).actions(actions)
@@ -1013,8 +981,6 @@ public class AutoCrafter extends AbstractFieldModule {
                     int d = batch - (real(gs) ? gs.getAmount() : 0);
                     need += d;
                 }
-                // a whole source stack into each empty cell it doesn't overfill: 2 clicks a cell, and a full
-                // grid of 64s crafts a whole stack at once (a drag over 9 cells only puts 7 in each)
                 List<InventoryAction> whole = new ArrayList<>();
                 java.util.Set<Integer> used = new java.util.HashSet<>();
                 for (int g : cells) {
@@ -1025,7 +991,7 @@ public class AutoCrafter extends AbstractFieldModule {
                         if (used.contains(i) || !plain(w) || !matchesName(w, item)) continue;
                         if (w.getAmount() <= batch && w.getAmount() > pickAmt) { pickAmt = w.getAmount(); pick = i; }
                     }
-                    if (pick == -1 || pickAmt * 2 < batch) continue;   // only stacks that fill most of the cell
+                    if (pick == -1 || pickAmt * 2 < batch) continue;
                     used.add(pick);
                     whole.add(new ClickItem(cid, pick, ClickItemAction.LEFT_CLICK));
                     whole.add(new ClickItem(cid, g, ClickItemAction.LEFT_CLICK));
@@ -1047,7 +1013,6 @@ public class AutoCrafter extends AbstractFieldModule {
                     }
                 } else {
                     if (cells.size() > best) cells = cells.subList(0, best);
-                    // even one cell gets a drag: its merge is predicted right
                     for (InventoryAction a : SpreadItems.evenly(cid, cells)) acts.add(a);
                 }
                 acts.add(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
@@ -1182,8 +1147,6 @@ public class AutoCrafter extends AbstractFieldModule {
         }
     }
 
-    // ---------------------------------------------------------------- deposit (chest)
-
     private Predicate<ItemStack> depositPred() {
         String o = CONFIG.client.extra.autoCrafter.output;
         String t = target;
@@ -1212,15 +1175,12 @@ public class AutoCrafter extends AbstractFieldModule {
                 for (int i = 0; i < invStart(c); i++) l.add(c.getItemStack(i));
                 snapshot.put(outputPos, l);
                 Predicate<ItemStack> pred = depositPred();
-                // only what this run made goes in: as many of the target as the bot carried at the start stay
-                // (its own pickaxe is not output)
                 int allow = Integer.MAX_VALUE;
                 if (cfg.output.equals("chest")) {
                     int carried = 0;
                     for (int i = invStart(c); i <= invEnd(c); i++) if (pred.test(c.getItemStack(i))) carried += c.getItemStack(i).getAmount();
                     allow = carried - original.getOrDefault(target, 0);
                 }
-                // all outputs in one burst, as many as the chest's empty slots take (merges come on top)
                 int emptyTop = 0;
                 for (int i = 0; i < invStart(c); i++) if (!real(c.getItemStack(i))) emptyTop++;
                 List<InventoryAction> puts = new ArrayList<>();
@@ -1262,8 +1222,6 @@ public class AutoCrafter extends AbstractFieldModule {
         }
         return false;
     }
-
-    // ---------------------------------------------------------------- shulker filling
 
     private void tickShulkerGet() {
         var cfg = CONFIG.client.extra.autoCrafter;
@@ -1404,14 +1362,11 @@ public class AutoCrafter extends AbstractFieldModule {
         } else timer = cfg.clickDelayTicks + 1;
     }
 
-    // ---------------------------------------------------------------- return leftovers + pick up the table
-
     private void tickReturn() {
         var cfg = CONFIG.client.extra.autoCrafter;
         switch (step) {
             case 0 -> {
                 if (!cfg.useSources || sources.isEmpty() || !hasExcess()) { go(State.TABLE_PICKUP); return; }
-                // the chests the ingredients came from first, so leftovers go back where they were
                 List<BlockPos> order = new ArrayList<>();
                 for (BlockPos b : pulledFrom) if (sources.contains(b)) order.add(b);
                 for (BlockPos b : sources) if (!order.contains(b)) order.add(b);
@@ -1419,7 +1374,6 @@ public class AutoCrafter extends AbstractFieldModule {
                 srcIdx = 0; step = 1; returnPass = 0;
             }
             case 1 -> {
-                // first pass: each leftover only into a chest it came from; second pass: anywhere with room
                 if (srcIdx >= sources.size() && returnPass == 0 && hasExcess()) { returnPass = 1; srcIdx = 0; }
                 if (srcIdx >= sources.size() || !hasExcess()) { if (openContainerId() != 0) closeContainer(); go(State.TABLE_PICKUP); return; }
                 BlockPos src = sources.get(srcIdx);
@@ -1521,8 +1475,6 @@ public class AutoCrafter extends AbstractFieldModule {
             go(State.DONE);
         } else timer = cfg.clickDelayTicks + 1;
     }
-
-    // ---------------------------------------------------------------- banners
 
     private @Nullable BannerDesign design(String key) {
         String name = key.substring(key.indexOf(':') + 1);
@@ -1879,8 +1831,6 @@ public class AutoCrafter extends AbstractFieldModule {
         submit(new ResultClick(0));
         timer = cfg.settleTicks;
     }
-
-    // ---------------------------------------------------------------- special recipes
 
     private static final List<String> SPECIAL_PREFIX = List.of("firework:", "map:", "book:", "dyed:", "pot:", "tipped:", "trim:", "mapzoom:", "maplock:", "potion:", "repair:", "recolor:");
 
@@ -2270,8 +2220,6 @@ public class AutoCrafter extends AbstractFieldModule {
         timer = cfg.settleTicks;
     }
 
-    // ---------------------------------------------------------------- stations: stonecutter, smithing table, cartography table
-
     private int stonecutterButton(String input, String out) {
         ItemData in = ItemRegistry.REGISTRY.get(input);
         ItemData o = ItemRegistry.REGISTRY.get(out);
@@ -2415,8 +2363,6 @@ public class AutoCrafter extends AbstractFieldModule {
                 ClickItemAction.LEFT_CLICK, carried, new it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap<>());
         }
     }
-
-    // ---------------------------------------------------------------- repair-combining (2x2 grid, unenchanted gear only)
 
     private @Nullable String repairKind;
     private final List<String> repairDrop = new ArrayList<>();
@@ -2640,8 +2586,6 @@ public class AutoCrafter extends AbstractFieldModule {
         for (var e : now.entrySet()) ex += Math.max(0, e.getValue() - repairOrig.getOrDefault(e.getKey(), 0));
         return ex;
     }
-
-    // ---------------------------------------------------------------- shulker recolouring (2x2 grid; contents and name are kept)
 
     private @Nullable String recolorColor;
     private int recolorPhase, recolorLeft, recolorDone, recolorBefore, recolorDyeOrig, recolorDyeCrafts;
@@ -2917,8 +2861,6 @@ public class AutoCrafter extends AbstractFieldModule {
         }
     }
 
-    // ---------------------------------------------------------------- brewing
-
     private boolean isWaterBottle(@Nullable ItemStack st) { return matchesName(st, "potion") && potionId(st) == 0; }
 
     private List<CraftPlanner.Req> brewReqs(List<String> path, String form, int k, int waterHave) {
@@ -3170,9 +3112,6 @@ public class AutoCrafter extends AbstractFieldModule {
         return n;
     }
 
-    // ---------------------------------------------------------------- status / dry run
-
-    /** Stopped on a problem (needs a person), as opposed to finished. */
     public boolean isPausedOnProblem() { return paused; }
 
     public String statusLine() {

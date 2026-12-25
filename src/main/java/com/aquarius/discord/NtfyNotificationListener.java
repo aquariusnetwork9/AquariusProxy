@@ -13,12 +13,6 @@ import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.EVENT_BUS;
 import static com.github.rfresh2.EventConsumer.of;
 
-/**
- * Ntfy counterpart to {@link NotificationEventListener} - a much smaller subset of events
- * (visual range + connection state), gated entirely by {@link com.aquarius.util.config.Config.Notifications.Ntfy}.
- * Kept as its own listener rather than folded into the Discord one so the two notification paths
- * stay independently toggleable and neither depends on the other being configured.
- */
 public class NtfyNotificationListener {
     public static final NtfyNotificationListener INSTANCE = new NtfyNotificationListener();
 

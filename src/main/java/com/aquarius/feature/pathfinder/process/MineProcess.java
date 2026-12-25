@@ -38,13 +38,11 @@ public final class MineProcess extends BaritoneProcessHelper implements IBariton
     private int tickCount;
     private boolean initialScanCompleted;
 
-    // optional constraints set by mineConstrained() (the AquariusMiner ore-search engine). The plain mine(...)
-    // entry points leave these cleared, so the `pathfinder mine` command is unaffected.
-    private boolean xzBounded;          // restrict targets/exploration to [bMinX..bMaxX] x [bMinZ..bMaxZ]
-    private boolean yBounded;           // restrict targets to the [bMinY..bMaxY] band
+    private boolean xzBounded;
+    private boolean yBounded;
     private int bMinX, bMaxX, bMinZ, bMaxZ, bMinY, bMaxY;
-    private Boolean silkPref;           // null = global preferSilkTouch; FALSE = non-silk (fortune); TRUE = silk
-    private boolean exhausted;          // bounded scan found no in-bounds target -> box done (module ends the run)
+    private Boolean silkPref;
+    private boolean exhausted;
 
     public MineProcess(Baritone baritone) {
         super(baritone);
@@ -184,8 +182,6 @@ public final class MineProcess extends BaritoneProcessHelper implements IBariton
         // we don't know any ore locations at the moment
         if (!initialScanCompleted) return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
         if (xzBounded) {
-            // scan-only ore search: never wander outside the box. Scan is settled with no in-bounds target
-            // left -> the box is exhausted. Latch it and stop; the AquariusMiner drive ends/finishes the run.
             exhausted = true;
             cancel();
             return null;
@@ -218,7 +214,7 @@ public final class MineProcess extends BaritoneProcessHelper implements IBariton
         List<BlockPos> dropped = droppedItemsScan();
         List<BlockPos> locs = searchWorld(context, filter, 64, already, blacklist, dropped);
         locs.addAll(dropped);
-        if (xzBounded || yBounded) locs.removeIf(p -> !inConstraints(p)); // drop targets/drops outside the box+band
+        if (xzBounded || yBounded) locs.removeIf(p -> !inConstraints(p));
         knownOreLocations = locs;
         this.initialScanCompleted = true;
     }
@@ -305,13 +301,6 @@ public final class MineProcess extends BaritoneProcessHelper implements IBariton
         return mine(0, blocks);
     }
 
-    /**
-     * AquariusMiner ore-search entry point. Like {@link #mineByName} but constrained to an optional XZ box
-     * ({@code xzBox}) and Y band ({@code yBand}), with an explicit silk/fortune tool preference
-     * ({@code silk}: null = global, FALSE = non-silk/fortune, TRUE = silk). With an XZ box this is a
-     * scan-only search - it mines every in-box target then {@link #isExhausted() reports the box exhausted}
-     * (no wandering out). The plain {@code mine(...)} callers are unaffected (constraints stay cleared).
-     */
     public PathingRequestFuture mineConstrained(boolean xzBox, int minX, int maxX, int minZ, int maxZ,
                                                 boolean yBand, int minY, int maxY,
                                                 Boolean silk, String... blockNames) {
@@ -320,15 +309,14 @@ public final class MineProcess extends BaritoneProcessHelper implements IBariton
             Block b = BlockRegistry.REGISTRY.get(name);
             if (b != null) blockList.add(b);
         }
-        PathingRequestFuture f = mine(0, new BlockOptionalMetaLookup(blockList)); // resets the constraint fields below
+        PathingRequestFuture f = mine(0, new BlockOptionalMetaLookup(blockList));
         this.xzBounded = xzBox; this.bMinX = minX; this.bMaxX = maxX; this.bMinZ = minZ; this.bMaxZ = maxZ;
         this.yBounded = yBand;  this.bMinY = minY; this.bMaxY = maxY;
         this.silkPref = silk;
-        this.exhausted = false; // a genuinely new search starts un-exhausted (mine() leaves the prior value intact)
+        this.exhausted = false;
         return f;
     }
 
-    /** True once a bounded scan found no in-bounds target left (the box is mined out). Reset by the next mine(). */
     public boolean isExhausted() {
         return exhausted;
     }
@@ -514,11 +502,6 @@ public final class MineProcess extends BaritoneProcessHelper implements IBariton
 //            rescan(new ArrayList<>(), new CalculationContext());
 //        }
         this.initialScanCompleted = false;
-        // clear any prior ore-search constraints (mineConstrained re-applies them right after this returns),
-        // so plain mine(...) / cancel() always run unbounded with the global tool preference. NOTE: exhausted is
-        // deliberately NOT reset here - the bounded "box mined out" signal is raised by updateGoal() and then
-        // cancel()s (which routes back through this method), so it must survive the cancel for the miner to read
-        // it. mineConstrained() clears it when a genuinely new search starts.
         this.xzBounded = false;
         this.yBounded = false;
         this.silkPref = null;

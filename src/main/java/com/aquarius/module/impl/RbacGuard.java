@@ -23,15 +23,6 @@ import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.PERMISSIONS;
 
-/**
- * RBAC action enforcement: drops a connected player's chat / movement / interaction packets when their resolved
- * subject lacks {@code action.chat} / {@code action.move} / {@code action.interact}. This is the role→action half
- * of the permission system (the connect-level gating lives in the login handler).
- *
- * <p>Mirrors {@link ActionLimiter}'s pattern (active-predicate codec over a per-session set) but decides from the
- * subject's permissions instead of global config. A no-op by default — every role that can connect (user+) already
- * has movement and chat; this only bites a custom-restricted assignment. Enabled exactly when RBAC is on.
- */
 public class RbacGuard extends Module {
 
     public record Restriction(boolean denyMove, boolean denyChat, boolean denyInteract) {

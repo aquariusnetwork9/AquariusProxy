@@ -61,7 +61,7 @@ class WhitelistMigrationTest {
     void alreadyAssignedSubjectsAreSkipped() {
         var cfg = new PermissionsConfig();
         var wl = entry("Steve");
-        cfg.users.put(wl.getUuid(), new UserAssignment("Steve", "admin"));   // pre-existing, must not be downgraded
+        cfg.users.put(wl.getUuid(), new UserAssignment("Steve", "admin"));
 
         var result = WhitelistMigration.run(List.of(wl), List.of(), cfg, true);
 
@@ -79,7 +79,7 @@ class WhitelistMigrationTest {
 
         assertEquals(1, result.controlAdded());
         assertEquals(0, result.spectateAdded());
-        assertEquals(1, result.skipped());   // the spectator pass skips the already-planned UUID
+        assertEquals(1, result.skipped());
         assertEquals(1, cfg.users.size());
         UserAssignment ua = cfg.users.get(both.getUuid());
         assertEquals("user", ua.role);

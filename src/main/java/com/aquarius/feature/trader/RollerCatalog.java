@@ -12,22 +12,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * What a villager fresh in its job can offer, from the vanilla 1.21.4 trade tables. A first-level villager picks two
- * different trades out of its list; a librarian's list is paper, a bookshelf and one random enchanted book.
- */
 @NullMarked
 public final class RollerCatalog {
     private RollerCatalog() {}
 
     public static final String LECTERN = "lectern";
 
-    /** Not in the {@code tradeable} tag, so no librarian ever sells them. */
     private static final Set<String> NEVER_SOLD = Set.of("soul_speed", "swift_sneak", "wind_burst");
-    /** Tag {@code double_trade_price}, as far as librarians sell them. */
     private static final Set<String> DOUBLE_PRICE = Set.of("mending", "frost_walker", "binding_curse", "vanishing_curse");
 
-    /** One workstation: the profession it gives (as named in VillagerTrader) and each first-level trade, by the item that tells it apart. */
     public record Job(String profession, List<String> trades) {}
 
     private static final Map<String, Job> JOBS = new LinkedHashMap<>();
@@ -50,7 +43,6 @@ public final class RollerCatalog {
     public static Map<String, Job> jobs() { return JOBS; }
     public static @Nullable Job job(String workstation) { return JOBS.get(workstation); }
 
-    /** Enchantments librarians sell, by name. */
     public static List<EnchantmentData> books() {
         List<EnchantmentData> out = new ArrayList<>();
         for (var e : EnchantmentRegistry.REGISTRY.getLoadedRegistry().getIdMap().values()) if (!NEVER_SOLD.contains(e.name())) out.add(e);
@@ -64,29 +56,25 @@ public final class RollerCatalog {
 
     public static boolean isCurse(String enchantment) { return enchantment.endsWith("_curse"); }
 
-    /** Cheapest price in emeralds of a book of this level. */
     public static int minPrice(String enchantment, int level) {
         return Math.min(64, (2 + 3 * level) * (DOUBLE_PRICE.contains(enchantment) ? 2 : 1));
     }
 
-    /** Dearest price in emeralds of a book of this level. */
     public static int maxPrice(String enchantment, int level) {
         return Math.min(64, (6 + 13 * level) * (DOUBLE_PRICE.contains(enchantment) ? 2 : 1));
     }
 
-    /** Chance that one fresh librarian sells this book at {@code minLevel} or better for at most {@code maxPrice}. */
     public static double bookOdds(EnchantmentData e, int minLevel, int maxPrice) {
         double levels = 0;
         int factor = DOUBLE_PRICE.contains(e.name()) ? 2 : 1;
         for (int l = Math.max(1, minLevel); l <= e.maxLevel(); l++) {
-            int steps = 5 + 10 * l, fit = 0;     // the price is 2 + random(steps) + 3 * level, doubled for some, 64 at most
+            int steps = 5 + 10 * l, fit = 0;
             for (int r = 0; r < steps; r++) if (Math.min(64, (2 + r + 3 * l) * factor) <= maxPrice) fit++;
             levels += (double) fit / steps;
         }
         return 2.0 / 3 / books().size() * levels / e.maxLevel();
     }
 
-    /** Chance that a fresh villager of this job has the trade (it picks two of the list). The amount is not looked at. */
     public static double itemOdds(String workstation, String item) {
         Job job = JOBS.get(workstation);
         return job == null || !job.trades.contains(item) ? 0 : Math.min(1, 2.0 / job.trades.size());

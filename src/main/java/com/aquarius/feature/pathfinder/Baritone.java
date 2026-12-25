@@ -82,8 +82,8 @@ public class Baritone implements Pathfinder {
     private double lastTeleportX = Double.NaN;
     private double lastTeleportY = Double.NaN;
     private double lastTeleportZ = Double.NaN;
-    private static final double TELEPORT_DEDUP_EPSILON = 0.05;    // blocks; a resend within this of the last correction isn't a NEW one
-    private static final long TELEPORT_STARVATION_CAP_MS = 3000L; // never withhold a tick longer than this no matter how dense the corrections
+    private static final double TELEPORT_DEDUP_EPSILON = 0.05;
+    private static final long TELEPORT_STARVATION_CAP_MS = 3000L;
     private final IngamePathRenderer ingamePathRenderer = new IngamePathRenderer();
 
     public Baritone() {
@@ -301,21 +301,11 @@ public class Baritone implements Pathfinder {
         lastTeleportX = x;
         lastTeleportY = y;
         lastTeleportZ = z;
-        // A resend of essentially the same position isn't a new correction to settle for. A dense, unbroken stream of
-        // these (observed live: identical coords resent 2-3x/sec, indefinitely) used to keep re-arming this timer
-        // before it could ever elapse, permanently starving onClientBotTick() of ticks -- so Baritone could compute a
-        // path but never actually drive it, deadlocked forever even once the position had genuinely settled.
+        // The server can resend the same position endlessly; resetting on those would never let the bot move again.
         if (!sameAsLast) teleportDelayTimer.reset();
         elytraProcess.onPlayerPosRotate();
     }
 
-    /**
-     * True once it's safe for {@link #onClientBotTick} to actually tick (and therefore move the bot): either the
-     * normal per-teleport cooldown has elapsed, or -- regardless of how densely corrections keep arriving --
-     * {@link #TELEPORT_STARVATION_CAP_MS} has passed since the last tick we were allowed to take. Baritone's whole
-     * purpose here is often to move the bot OUT of a stuck situation, so a resend storm must never be able to
-     * withhold ticking from it indefinitely.
-     */
     private boolean teleportGateOpen() {
         if (teleportDelayTimer.tick(CONFIG.client.extra.pathfinder.teleportDelayMs, false)) {
             teleportStarvationTimer.reset();

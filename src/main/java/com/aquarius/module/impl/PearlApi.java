@@ -5,7 +5,6 @@ import com.aquarius.module.api.Module;
 
 import static com.aquarius.Globals.CONFIG;
 
-/** Runs the PearlPlus web API (for the PearlPlus client mod) while {@code pearlPlus.webApi.enabled} is on. */
 public class PearlApi extends Module {
     private final PearlApiServer server = new PearlApiServer();
 

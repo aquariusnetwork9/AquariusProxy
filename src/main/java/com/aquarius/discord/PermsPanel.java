@@ -26,17 +26,6 @@ import java.util.UUID;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
 
-/**
- * Discord interactive panel for the RBAC system ({@code CONFIG.server.permissions}) — the simplified, Discord-shaped
- * counterpart to the {@code /perms} command and the (fuller) ProxyBridge mod GUI. Lets an admin, from chat:
- * toggle RBAC + the HTTP API, add/bulk-assign users (modal), pick a user from a dropdown and set their role, toggle
- * capability presets ({@code group.*}) on/off like checkboxes, issue (shown once, ephemerally) / revoke API tokens,
- * flip their connect mode (control ⇄ spectate), and remove them.
- *
- * <p>All controls mutate the config directly (the config IS the panel state); the only extra state is the in-memory
- * {@link #selected} user being edited, kept on this singleton (ephemeral UI state, not persisted). Owner-gated and
- * prefix-routed by {@link DiscordPanel}. Posted with {@code /perms panel}.
- */
 public final class PermsPanel extends DiscordPanel {
 
     private static final String PREFIX = "perms:";
@@ -50,7 +39,6 @@ public final class PermsPanel extends DiscordPanel {
     private static final String[] ROLE_NAMES = {"guest", "user", "operator", "admin"};
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    /** UUID of the user currently being edited in the panel (in-memory UI state only). */
     private UUID selected;
 
     @Override protected String prefix() { return PREFIX; }
@@ -65,8 +53,6 @@ public final class PermsPanel extends DiscordPanel {
         MODULE.get(RbacGuard.class).syncEnabledFromConfig();
         MODULE.get(RbacApiServer.class).syncEnabledFromConfig();
     }
-
-    // ---------------------------------------------------------------- render
 
     @Override
     protected Embed embed() {
@@ -140,8 +126,6 @@ public final class PermsPanel extends DiscordPanel {
         return rows;
     }
 
-    // ---------------------------------------------------------------- modal
-
     private Modal addModal() {
         TextInput names = TextInput.create("perms:names", TextInputStyle.PARAGRAPH).setRequired(true)
             .setPlaceholder("usernames, comma- or newline-separated (bulk-assign supported)").build();
@@ -164,8 +148,6 @@ public final class PermsPanel extends DiscordPanel {
             .addComponents(Label.of("Bind host", host), Label.of("Port", port), Label.of("Rate limit / token", rpm))
             .build();
     }
-
-    // ---------------------------------------------------------------- interaction handlers
 
     @Override
     protected boolean onButton(ButtonInteractionEvent e) {
@@ -197,7 +179,7 @@ public final class PermsPanel extends DiscordPanel {
                 ua.tokens.add(PermissionManager.sha256Hex(plaintext));
                 e.reply("🎫 Token for **" + ua.name + "** (shown once — store it now):\n`" + plaintext + "`")
                     .setEphemeral(true).queue();
-                return false;   // ephemeral secret; the token count refreshes on the next render
+                return false;
             }
             case REVOKE -> {
                 UserAssignment ua = selectedUser();
@@ -244,7 +226,7 @@ public final class PermsPanel extends DiscordPanel {
                 UserAssignment ua = selectedUser();
                 if (ua == null) return false;
                 String perm = "group." + e.getValues().get(0);
-                if (!ua.grants.remove(perm)) ua.grants.add(perm);   // toggle: present → remove, absent → add
+                if (!ua.grants.remove(perm)) ua.grants.add(perm);
                 return true;
             }
             default -> { return false; }
@@ -305,8 +287,6 @@ public final class PermsPanel extends DiscordPanel {
             + (local ? "Localhost-only." : "⚠ Exposed beyond localhost — firewall/VPN the port.")).queue();
         return true;
     }
-
-    // ---------------------------------------------------------------- helpers
 
     private static UserAssignment findByName(final String name) {
         for (UserAssignment ua : cfg().users.values()) {

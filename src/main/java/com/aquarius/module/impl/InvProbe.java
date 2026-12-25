@@ -64,32 +64,12 @@ import java.util.function.Supplier;
 import static com.aquarius.Globals.CACHE;
 import static com.github.rfresh2.EventConsumer.of;
 
-/**
- * Inventory probe: measures how fast a server takes inventory clicks, container opens and crafting, standing still
- * next to chests. Every run is checked against the server's own view of the window: the chest is closed and opened
- * again (the server then sends the whole window) and compared slot by slot with what the clicks should have done.
- * Used to line the Grim rig up with 2b2t and to pick AutoCrafter / KitMaker paces.
- *
- * <ul>
- *   <li><b>scan</b>: open every chest/barrel in reach once, list what is in it (and the open time).</li>
- *   <li><b>shift|swap|pickup &lt;x y z&gt; &lt;rate&gt;</b>: move the chest's stacks into the inventory and back with
- *       shift-clicks, hotbar-key swaps or pick-up/put-down pairs at a click rate: {@code eN} = one click every N
- *       ticks, {@code N} = N clicks a tick, {@code all} = every click in one tick.</li>
- *   <li><b>sweep &lt;x y z&gt;</b>: the three kinds at rising rates, stopping a kind at its first miss.</li>
- *   <li><b>recipe &lt;output&gt; &lt;n&gt; &lt;gap&gt;</b>: n recipe-book clicks at the crafting table, one every gap
- *       ticks; how many the server takes.</li>
- *   <li><b>craft &lt;input&gt; &lt;stack|recipe|drag&gt; [rounds]</b>: reversible block crafts (iron ingots to blocks and
- *       back...) at the table, crafts per second for each way of filling the grid.</li>
- * </ul>
- * Items the clicks move are always moved back; nothing is crafted that is not uncrafted again.
- */
 public class InvProbe extends AbstractFieldModule {
     private static volatile boolean armed;
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final Path RESULTS = Path.of("invprobe-results.txt");
     private static final double REACH = 4.5;
 
-    /** Reversible pairs: input (9 make one block) -> block. */
     static final Map<String, String> PAIRS = new LinkedHashMap<>();
     static {
         String[][] p = {
@@ -106,12 +86,10 @@ public class InvProbe extends AbstractFieldModule {
     @Override
     public boolean enabledSetting() { return armed; }
 
-    // ------------------------------------------------------------------ packet observation (netty thread)
     private final AtomicInteger inSlot = new AtomicInteger(), inContent = new AtomicInteger(), inOpen = new AtomicInteger();
     private final AtomicInteger inClose = new AtomicInteger(), inGhost = new AtomicInteger(), inGrid = new AtomicInteger();
     private final AtomicInteger outClicks = new AtomicInteger(), outRecipe = new AtomicInteger();
     private volatile long lastInNs, lastOpenNs;
-    /** Packet trace while a click run is active (dumped when a run misses). */
     private final java.util.concurrent.ConcurrentLinkedQueue<String> trace = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private volatile boolean tracing;
     private void tr(String s) { if (tracing && trace.size() < 400) trace.add("t" + tick + " " + s); }
@@ -179,8 +157,6 @@ public class InvProbe extends AbstractFieldModule {
         return c != null && c.getContainerId() != 0 && c.getType() == ContainerType.CRAFTING;
     }
 
-    // ------------------------------------------------------------------ runner
-    /** One unit of work, run every tick until it returns true. */
     private interface Step { boolean run(); }
 
     private final ArrayDeque<Step> steps = new ArrayDeque<>();
@@ -194,7 +170,6 @@ public class InvProbe extends AbstractFieldModule {
     public List<String> results() { return results; }
     public boolean busy() { return armed && (current != null || !steps.isEmpty()); }
 
-    /** Start a job (a list of steps). Null if started, else why not. */
     private @Nullable String startJob(String what, List<Step> job) {
         if (busy()) return "A probe is already running (" + status + "); invprobe stop first";
         if (!Proxy.getInstance().isConnected()) return "Not connected";
@@ -276,7 +251,6 @@ public class InvProbe extends AbstractFieldModule {
         try { return (int) Proxy.getInstance().getClient().getPing(); } catch (Exception e) { return -1; }
     }
 
-    // ------------------------------------------------------------------ shadow window (our own prediction)
     private ItemStack @Nullable [] shadow;
     private @Nullable ItemStack shadowCursor;
     private int shadowSize;
@@ -322,7 +296,6 @@ public class InvProbe extends AbstractFieldModule {
         Proxy.getInstance().getClient().send(p);
     }
 
-    /** Shift-click predicted on the shadow with the client's own quick-move rules. */
     private void clickShift(int slot) {
         ItemStack[] sh = Objects.requireNonNull(shadow);
         if (empty(sh[slot])) return;
@@ -335,7 +308,6 @@ public class InvProbe extends AbstractFieldModule {
             ShiftClickItemAction.LEFT_CLICK, Container.EMPTY_STACK, changed));
     }
 
-    /** Left click: pick up a whole stack onto an empty cursor, or put the whole cursor down on an empty slot. */
     private void clickLeft(int slot) {
         ItemStack[] sh = Objects.requireNonNull(shadow);
         Int2ObjectMap<ItemStack> changed = new Int2ObjectArrayMap<>();
@@ -347,7 +319,6 @@ public class InvProbe extends AbstractFieldModule {
             ClickItemAction.LEFT_CLICK, copy(shadowCursor), changed));
     }
 
-    /** Hotbar-key swap of a window slot with hotbar slot k (0-8). */
     private void clickSwap(int slot, int k) {
         ItemStack[] sh = Objects.requireNonNull(shadow);
         int hot = shadowSize - 9 + k;
@@ -361,7 +332,6 @@ public class InvProbe extends AbstractFieldModule {
             MoveToHotbarAction.from(k), Container.EMPTY_STACK, changed));
     }
 
-    /** Left-drag the cursor evenly over {@code slots} (begin, one add per slot, end) - what AutoCrafter does. */
     private void clickSpread(List<Integer> slots) {
         ItemStack[] sh = Objects.requireNonNull(shadow);
         ItemStack cur = Objects.requireNonNull(shadowCursor);
@@ -386,21 +356,18 @@ public class InvProbe extends AbstractFieldModule {
             SpreadItemAction.LEFT_MOUSE_END_DRAG, copy(shadowCursor), changed));
     }
 
-    /** Shift-click without a prediction (crafting results): a bumped state id asks the server for the whole window. */
     private void clickShiftUnpredicted(int slot) {
         Container c = Objects.requireNonNull(openContainer());
         send(new ServerboundContainerClickPacket(cid(), c.getStateId() + 1, slot, ContainerActionType.SHIFT_CLICK_ITEM,
             ShiftClickItemAction.LEFT_CLICK, Container.EMPTY_STACK, new Int2ObjectArrayMap<>()));
     }
 
-    // ------------------------------------------------------------------ rate
-    /** Parsed rate: perTick clicks every {@code every} ticks; all = everything in one tick. */
     public record Rate(int perTick, int every, boolean all, String label) {
         public static @Nullable Rate parse(String s) {
             s = s.toLowerCase(java.util.Locale.ROOT);
             try {
                 if (s.equals("all")) return new Rate(Integer.MAX_VALUE, 1, true, "all");
-                if (s.contains("x")) {                       // NxM = N clicks every M ticks
+                if (s.contains("x")) {
                     String[] nm = s.split("x", 2);
                     int n = Integer.parseInt(nm[0]), m = Integer.parseInt(nm[1]);
                     return n >= 1 && n <= 200 && m >= 1 && m <= 400 ? new Rate(n, m, false, n + "/" + m + "t") : null;
@@ -414,7 +381,6 @@ public class InvProbe extends AbstractFieldModule {
         }
     }
 
-    // ------------------------------------------------------------------ generic steps
     private Step waitTicks(int n) {
         long[] until = {-1};
         return () -> {
@@ -425,7 +391,6 @@ public class InvProbe extends AbstractFieldModule {
 
     private Step note(Supplier<String> s) { return () -> { record(s.get()); return true; }; }
 
-    /** Open the container at {@code pos}; records the ms from the click to the server's open-screen packet. */
     private Step openAt(BlockPos pos, @Nullable List<Long> openMs) {
         return new Step() {
             long clickedTick = -1, clickNs;
@@ -435,12 +400,12 @@ public class InvProbe extends AbstractFieldModule {
                     if (openContainerId() != 0) { closeContainer(); return false; }
                     openSeen = inOpen.get();
                     clickNs = System.nanoTime();
-                    openGhost(pos);   // direct use-on packet: no pathing, no Baritone hotbar shuffling
+                    openGhost(pos);
                     clickedTick = tick;
                     return false;
                 }
                 if (inOpen.get() > openSeen && openContainerId() != 0) {
-                    if (tick - clickedTick < 2) return false;          // let the contents packet land
+                    if (tick - clickedTick < 2) return false;
                     if (openMs != null) openMs.add((lastOpenNs - clickNs) / 1_000_000L);
                     return true;
                 }
@@ -461,8 +426,6 @@ public class InvProbe extends AbstractFieldModule {
         };
     }
 
-    // ------------------------------------------------------------------ click runs
-    /** Measured result of one click run. */
     private final class Run {
         final String kind, phase;
         final Rate rate;
@@ -473,10 +436,6 @@ public class InvProbe extends AbstractFieldModule {
         Run(String kind, String phase, Rate rate) { this.kind = kind; this.phase = phase; this.rate = rate; }
     }
 
-    /**
-     * Send {@code plan} (one Runnable per click, predicted on the shadow) at {@code rate}, then wait until the server
-     * has gone quiet: 10 ticks after the last click and no inventory packet for 5 ticks (max 100 ticks).
-     */
     private Step clickRun(Run run, Supplier<List<Runnable>> planner) {
         return new Step() {
             List<Runnable> plan;
@@ -522,7 +481,6 @@ public class InvProbe extends AbstractFieldModule {
         };
     }
 
-    /** Slots where the cached window differs from the shadow (after a reopen: the server's view). */
     private int mismatches(boolean log) {
         Container c = openContainer();
         ItemStack[] sh = shadow;
@@ -555,7 +513,6 @@ public class InvProbe extends AbstractFieldModule {
         return totals(arr, mouseStack());
     }
 
-    /** Compare the reopened window with the shadow and write the run's line. */
     private Step verify(Run run, List<Run> sink) {
         return () -> {
             int mm = mismatches(true);
@@ -582,7 +539,6 @@ public class InvProbe extends AbstractFieldModule {
     private boolean missed;
     private @Nullable Run liveRun;
 
-    // ------------------------------------------------------------------ public entry points
     private static boolean isStorage(String n) { return n.equals("chest") || n.equals("trapped_chest") || n.equals("barrel"); }
 
     private static double eyeDist(BlockPos p) {
@@ -609,7 +565,6 @@ public class InvProbe extends AbstractFieldModule {
         return new BlockPos(c.x() + dx, c.y(), c.z() + dz);
     }
 
-    /** Every chest/barrel within reach, one per double chest, nearest first. */
     private static List<BlockPos> storageInReach() {
         List<BlockPos> out = new ArrayList<>();
         Set<BlockPos> seen = new HashSet<>();
@@ -660,11 +615,9 @@ public class InvProbe extends AbstractFieldModule {
         return null;
     }
 
-    /** One out-and-back run of a kind at a rate. */
     private List<Step> roundTrip(BlockPos pos, String kind, Rate rate, List<Run> sink) {
         List<Step> job = new ArrayList<>();
         Run out = new Run(kind, "out", rate), back = new Run(kind, "back", rate);
-        // pairs (from, to) remembered between the out and the back run
         List<int[]> moved = new ArrayList<>();
         int[] hot = {-1};
         job.add(openAt(pos, null));
@@ -680,7 +633,6 @@ public class InvProbe extends AbstractFieldModule {
         return job;
     }
 
-    /** Chest stacks that may move into the inventory without merging into the bot's own stacks. */
     private List<Integer> movableChestSlots(int limit) {
         ItemStack[] sh = Objects.requireNonNull(shadow);
         Set<Integer> playerIds = new HashSet<>();
@@ -696,7 +648,7 @@ public class InvProbe extends AbstractFieldModule {
     private List<Integer> emptyPlayerSlots() {
         ItemStack[] sh = Objects.requireNonNull(shadow);
         List<Integer> out = new ArrayList<>();
-        for (int i = topSlots(); i < shadowSize - 9; i++) if (empty(sh[i])) out.add(i);   // main inventory only
+        for (int i = topSlots(); i < shadowSize - 9; i++) if (empty(sh[i])) out.add(i);
         return out;
     }
 
@@ -740,7 +692,6 @@ public class InvProbe extends AbstractFieldModule {
         ItemStack[] sh = Objects.requireNonNull(shadow);
         switch (kind) {
             case "shift" -> {
-                // every inventory stack of an item that came out of the chest goes back (the bot never had those)
                 for (int i = topSlots(); i < shadowSize; i++) {
                     if (empty(sh[i]) || !movedIds.contains(sh[i].getId())) continue;
                     int s = i;
@@ -764,10 +715,8 @@ public class InvProbe extends AbstractFieldModule {
         return plan;
     }
 
-    /** Item ids the last "out" shift run took from the chest. */
     private final Set<Integer> movedIds = new HashSet<>();
 
-    /** The window before the most recent "out" shift run (to tell what came from the chest). */
     private ItemStack @Nullable [] outStart;
 
     public @Nullable String startRoundTrip(BlockPos pos, String kind, Rate rate) {
@@ -780,10 +729,9 @@ public class InvProbe extends AbstractFieldModule {
         return startJob(kind + " " + rate.label() + " at " + pos, job);
     }
 
-    /** Remember the window before the out run so the back run knows which inventory stacks came from the chest. */
     private List<Step> withOutStart(List<Step> job) {
         List<Step> out = new ArrayList<>();
-        out.add(job.get(0));                                   // openAt
+        out.add(job.get(0));
         out.add(() -> { snapshot(); outStart = shadow.clone(); return true; });
         out.addAll(job.subList(1, job.size()));
         return out;
@@ -801,7 +749,6 @@ public class InvProbe extends AbstractFieldModule {
             for (String r : ladder) {
                 Rate rate = Objects.requireNonNull(Rate.parse(r));
                 List<Step> trip = withOutStart(roundTrip(pos, kind, rate, sink));
-                // skip the rest of this kind once a run missed
                 job.add(() -> { if (missed) stopKind[0] = true; return true; });
                 for (Step s : trip) job.add(() -> stopKind[0] || s.run());
                 job.add(waitTicks(30));
@@ -811,11 +758,6 @@ public class InvProbe extends AbstractFieldModule {
         return startJob("sweep at " + pos + " " + kinds, job);
     }
 
-    // ------------------------------------------------------------------ burst (exact click counts)
-    /**
-     * n hotbar-key swaps of one chest stack with an empty hotbar slot, at a rate (an even n leaves everything where
-     * it was). Run after a quiet spell, it shows how many clicks the server takes in a short window before it acts.
-     */
     public @Nullable String startBurst(BlockPos pos, int n, Rate rate, int quietTicks) {
         String bad = checkTarget(pos);
         if (bad != null) return bad;
@@ -843,11 +785,8 @@ public class InvProbe extends AbstractFieldModule {
         return startJob("burst " + clicks + " @" + rate.label() + " at " + pos, job);
     }
 
-    // ------------------------------------------------------------------ take / put back (test materials)
-    /** Item ids taken with {@code take}: put back only these. */
     private final Set<Integer> takenIds = new HashSet<>();
 
-    /** Shift up to {@code stacks} stacks of item from the chest into the inventory, one click every 2 ticks. */
     public @Nullable String startTake(BlockPos pos, String item, int stacks) {
         String bad = checkTarget(pos);
         if (bad != null) return bad;
@@ -872,7 +811,6 @@ public class InvProbe extends AbstractFieldModule {
         return startJob("take " + stacks + " " + d.name() + " from " + pos, job);
     }
 
-    /** Shift every stack of the items taken with {@code take} back into the chest. */
     public @Nullable String startPutBack(BlockPos pos, @Nullable String item) {
         String bad = checkTarget(pos);
         if (bad != null) return bad;
@@ -904,7 +842,6 @@ public class InvProbe extends AbstractFieldModule {
         return startJob("put back into " + pos, job);
     }
 
-    // ------------------------------------------------------------------ crafting table tests
     private static @Nullable BlockPos tableInReach() {
         int bx = (int) Math.floor(CACHE.getPlayerCache().getX()), by = (int) Math.floor(CACHE.getPlayerCache().getY()), bz = (int) Math.floor(CACHE.getPlayerCache().getZ());
         BlockPos best = null;
@@ -938,7 +875,6 @@ public class InvProbe extends AbstractFieldModule {
         return -1;
     }
 
-    /** Recipe-book display id for output made from input, or -1 if the bot's recipe book doesn't have it. */
     static int recipeId(String output, String input) {
         ItemData o = ItemRegistry.REGISTRY.get(output), in = ItemRegistry.REGISTRY.get(input);
         if (o == null || in == null) return -1;
@@ -971,8 +907,6 @@ public class InvProbe extends AbstractFieldModule {
         return sb.toString();
     }
 
-    /** Count of an item on the bot: the open window's inventory part when a window is open (the plain inventory
-     *  cache only catches up after it closes), else the inventory. */
     private int countInv(int itemId) {
         int n = 0;
         Container c = openContainer();
@@ -990,7 +924,6 @@ public class InvProbe extends AbstractFieldModule {
         return n;
     }
 
-    /** Window slots (10-45 in a crafting table) holding item, biggest stacks first. */
     private List<Integer> windowSlotsOf(int itemId) {
         ItemStack[] sh = Objects.requireNonNull(shadow);
         List<Integer> out = new ArrayList<>();
@@ -999,7 +932,6 @@ public class InvProbe extends AbstractFieldModule {
         return out;
     }
 
-    /** Wait until the server answered a crafting click (a whole-window packet or grid slots), or a timeout. */
     private Step waitAnswer(AtomicInteger counter, int[] base, int timeoutTicks) {
         long[] t = {-1};
         return () -> {
@@ -1008,7 +940,6 @@ public class InvProbe extends AbstractFieldModule {
         };
     }
 
-    /** Shift every grid slot (1-9) that still holds something back into the inventory, predicted. */
     private Step clearGrid() {
         return new Step() {
             long since = -1;
@@ -1072,11 +1003,6 @@ public class InvProbe extends AbstractFieldModule {
         return startJob("recipe " + output + " x" + n + " gap " + gap, job);
     }
 
-    /**
-     * Reversible craft benchmark at the table: input -> block for {@code rounds} rounds, then every block back. Modes:
-     * stack (a full stack into each grid cell by pick-up/put-down), recipe (recipe-book click with max), drag (the cursor
-     * spread over the cells, like AutoCrafter). Each round ends with a shift-click on the result.
-     */
     public @Nullable String startCraft(String input, String mode, int rounds) {
         String block = PAIRS.get(input);
         if (block == null) return "Pick an input from: " + PAIRS.keySet();
@@ -1087,8 +1013,6 @@ public class InvProbe extends AbstractFieldModule {
         if (have < 9 && haveBlocks == 0) return "Need " + input + " (9+) or " + block + " in the inventory";
         int ridUp = recipeId(block, input), ridDown = recipeId(input, block);
         if (mode.equals("recipe") && (ridUp < 0 || ridDown < 0)) return "The recipe book lacks " + block + " <-> " + input;
-        // first the direction the bot holds more of (limited to `rounds`), then everything back, so the bot ends
-        // with what it started with
         boolean firstUp = have >= 9 && have >= haveBlocks * 9;
         List<Step> job = new ArrayList<>();
         job.add(openAt(table, null));
@@ -1114,7 +1038,6 @@ public class InvProbe extends AbstractFieldModule {
         return startJob("craft " + input + " <-> " + block + " " + mode + " x" + rounds, job);
     }
 
-    /** Counts the rounds that did something (took more than one tick). */
     private Step counted(Step inner, int[] counter) {
         boolean[] first = {true};
         return () -> {
@@ -1125,7 +1048,6 @@ public class InvProbe extends AbstractFieldModule {
         };
     }
 
-    /** One craft round; a no-op when there is nothing left to craft in that direction. */
     private Step craftRound(boolean up, String mode, int inId, int blId, int rid, int[] done) {
         return new Step() {
             int phase;
@@ -1149,7 +1071,7 @@ public class InvProbe extends AbstractFieldModule {
                             case "recipe" -> send(new ServerboundPlaceRecipePacket(cid(), rid, true));
                             case "stack" -> {
                                 if (up) {
-                                    if (slots.size() < 9) {           // not 9 stacks: fall back to one drag
+                                    if (slots.size() < 9) {
                                         clickLeft(slots.get(0));
                                         clickSpread(List.of(1, 2, 3, 4, 5, 6, 7, 8, 9));
                                         if (!empty(shadowCursor)) clickLeft(slots.get(0));
@@ -1161,7 +1083,7 @@ public class InvProbe extends AbstractFieldModule {
                                     clickLeft(1);
                                 }
                             }
-                            default -> {                              // drag
+                            default -> {
                                 clickLeft(slots.get(0));
                                 if (up) clickSpread(List.of(1, 2, 3, 4, 5, 6, 7, 8, 9));
                                 else clickLeft(1);
@@ -1171,7 +1093,7 @@ public class InvProbe extends AbstractFieldModule {
                         phase = mode.equals("recipe") ? 1 : 2;
                         return false;
                     }
-                    case 1 -> {                                       // wait for the server to fill the grid
+                    case 1 -> {
                         Container c = openContainer();
                         boolean filled = c != null && !empty(c.getItemStack(0));
                         if (!filled && (System.nanoTime() - t) / 1_000_000L < 2000) return false;
@@ -1191,7 +1113,6 @@ public class InvProbe extends AbstractFieldModule {
                         return false;
                     }
                     case 4 -> {
-                        // leftovers in the grid go back
                         snapshot();
                         boolean any = false;
                         for (int g = 1; g <= 9; g++) if (!empty(shadow[g])) { clickShift(g); any = true; }

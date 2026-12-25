@@ -17,11 +17,6 @@ import static com.aquarius.Globals.MODULE;
 import static com.aquarius.command.brigadier.ToggleArgumentType.getToggle;
 import static com.aquarius.command.brigadier.ToggleArgumentType.toggle;
 
-/**
- * Configures {@link WhisperControl} — the handler that lets authorized players whisper the bot verbs
- * (protect / come / goto / patrol / mine / stop). Sets the toggles and the patrol/mine presets, posts the Discord
- * panel, and exposes {@code goto <x> <y> <z>} so the ProxyBridge mod can drive movement over the HTTP API (off-chat).
- */
 public class WhisperControlCommand extends Command {
 
     @Override
@@ -105,7 +100,6 @@ public class WhisperControlCommand extends Command {
                 .then(argument("z", integer()).executes(c -> {
                     int x = getInteger(c, "x"), y = getInteger(c, "y"), z = getInteger(c, "z");
                     String status = MODULE.get(WhisperControl.class).goTo(x, y, z);
-                    // deliberately do NOT echo the coordinates back: this is the off-chat path the mod uses
                     c.getSource().getEmbed().title("Whisper control goto").description(status);
                 })))))
             .then(literal("whisper")

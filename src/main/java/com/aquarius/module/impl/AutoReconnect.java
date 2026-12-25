@@ -111,8 +111,7 @@ public class AutoReconnect extends Module {
         LOGIN_FAILED,
         AUTH_REQUIRED,
         MAX_PT_DISCONNECT,
-        // A pitstop/goal logout schedules its OWN relogin (on its own timer) via scheduleAutoReconnect —
-        // so the auto-reconnect handler must not fire a second reconnect here with the wrong delay.
+        // Schedules its own relogin.
         PITSTOP_DISCONNECT
     );
 

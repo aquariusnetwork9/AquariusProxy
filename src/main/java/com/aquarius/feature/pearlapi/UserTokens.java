@@ -15,10 +15,6 @@ import java.util.regex.Pattern;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE_LOG;
 
-/**
- * Per-user API tokens. Each token is bound to one Minecraft username and may only
- * view/load that player's pearls. Only SHA-256 hashes are kept in the config.
- */
 public final class UserTokens {
     public static final Pattern MC_NAME = Pattern.compile("^[A-Za-z0-9_]{1,16}$");
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -26,7 +22,6 @@ public final class UserTokens {
 
     private UserTokens() { }
 
-    /** Who a request is authenticated as. playerName == null means master/admin (any player). */
     public record Identity(String playerName) {
         public boolean isMaster() { return playerName == null; }
         public String rateLimitKey() { return isMaster() ? "master" : "user:" + playerName.toLowerCase(Locale.ROOT); }
@@ -35,7 +30,6 @@ public final class UserTokens {
         }
     }
 
-    /** Returns the identity for a raw Authorization header value, or null if it is not valid. */
     public static Identity authenticate(String header) {
         if (header == null) return null;
         String token = header.trim();
@@ -66,7 +60,6 @@ public final class UserTokens {
         return null;
     }
 
-    /** Creates (or replaces) the token for a player and returns the plaintext token. Shown once only. */
     public static String issue(String playerName) {
         String token = newToken();
         var user = new PearlPlus.WebApi.ApiUser();
@@ -79,14 +72,9 @@ public final class UserTokens {
         return token;
     }
 
-    /**
-     * Tokens are 7 characters from an alphabet without look-alikes (no 0/O, 1/l/I): 57^7, about 2 trillion.
-     * That is short enough to type, so brute force is stopped by the global failed-auth limit in PPApiServer.
-     */
     public static final int TOKEN_LENGTH = 7;
     private static final String ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 
-    /** A fresh random token that does not collide with the master token or any existing user token. */
     public static String newToken() {
         while (true) {
             StringBuilder sb = new StringBuilder(TOKEN_LENGTH);
@@ -102,14 +90,12 @@ public final class UserTokens {
         }
     }
 
-    /** Removes a player's token. Returns false if they had none. */
     public static boolean revoke(String playerName) {
         synchronized (LOCK) {
             return CONFIG.client.extra.pearlPlus.webApi.users.remove(playerName.toLowerCase(Locale.ROOT)) != null;
         }
     }
 
-    /** Epoch millis the player's current token was issued, or 0 if they have none. */
     public static long issuedAt(String playerName) {
         synchronized (LOCK) {
             PearlPlus.WebApi.ApiUser user = CONFIG.client.extra.pearlPlus.webApi.users.get(playerName.toLowerCase(Locale.ROOT));

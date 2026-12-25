@@ -112,7 +112,6 @@ public final class Brewing {
         return switch (item) { case "splash_potion" -> "splash"; case "lingering_potion" -> "lingering"; case "potion" -> "potion"; default -> null; };
     }
 
-    /** Every ingredient sequence from water to {@code potion}, shortest first. */
     public static List<List<String>> paths(String potion) {
         List<List<String>> out = new ArrayList<>();
         if (potion.equals("water")) { out.add(List.of()); return out; }
@@ -132,7 +131,6 @@ public final class Brewing {
         }
     }
 
-    /** Stage names ("form/potion") a bottle passes through for the given ingredient path and final form. */
     public static List<String> stages(List<String> path, String form) {
         List<String> st = new ArrayList<>();
         String cur = "water";

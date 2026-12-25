@@ -5,14 +5,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/**
- * A structured, read-only snapshot of the RBAC config for the read API ({@code perms export}) — the clean JSON the
- * ProxyBridge mod GUI consumes instead of scraping human-formatted command output. Serializes 1:1 via Gson (record
- * component names are the JSON keys).
- *
- * <p><b>Security:</b> exposes only the token <i>count</i> per user, never the token hashes — the snapshot is safe to
- * hand to any admin-authorized API caller without leaking credential material.
- */
 public record PermissionsSnapshot(
     boolean enabled,
     Api api,
@@ -37,7 +29,7 @@ public record PermissionsSnapshot(
                 ua.role,
                 new ArrayList<>(ua.grants),
                 new ArrayList<>(ua.denies),
-                ua.tokens.size(),                 // count only — never the hashes
+                ua.tokens.size(),
                 ua.connectMode,
                 ua.pearlScope));
         }

@@ -29,7 +29,6 @@ import static java.util.Objects.requireNonNullElse;
 public final class MovementHelper {
     private MovementHelper() {}
 
-    /** Position veto a running job can install (e.g. the Litematica builder: never break a finished build block). */
     @FunctionalInterface
     public interface BreakVeto { boolean veto(int x, int y, int z); }
     public static volatile BreakVeto BREAK_VETO = null;
@@ -127,10 +126,6 @@ public final class MovementHelper {
         if (block.isAir()) {
             return YES;
         }
-        // A bubble column is water — you move freely THROUGH it (the up/down push is applied by the core sim in
-        // Bot.tryCheckInsideBlocks, and the column climb/descend has dedicated moves). It must be walk-through, or
-        // every MovementBubbleAscend is COST_INF (its "block above must be passable" check sees the next column
-        // block as impassable) and the bot can never enter or ride a column.
         if (block == BlockRegistry.BUBBLE_COLUMN) {
             return YES;
         }
@@ -169,8 +164,6 @@ public final class MovementHelper {
             }
             return YES;
         }
-        // Signs (standing/wall/hanging) have no collision — you walk straight through them. They're commonly used to
-        // hold back a water column (so it doesn't flood), so the bot MUST be able to path through a sign to enter/exit.
         if (block.name().endsWith("_sign")) {
             return YES;
         }
@@ -666,12 +659,6 @@ public final class MovementHelper {
         switchToBestToolFor(b, new ToolSet(), CONFIG.client.extra.pathfinder.preferSilkTouch);
     }
 
-    /**
-     * AutoTool honoring an explicit silk preference: {@code null} = default (global preferSilkTouch);
-     * {@code FALSE} = restrict to a NON-silk tool (fortune ore mining - keep the drops); {@code TRUE} =
-     * restrict to a SILK-touch tool (collect the ore block). Falls back to the normal best tool when the
-     * requested kind isn't carried, so a misconfigured loadout never stalls the break.
-     */
     public static void switchToBestToolFor(Block b, Boolean requireSilk) {
         if (requireSilk == null) {
             switchToBestToolFor(b);
@@ -682,7 +669,7 @@ public final class MovementHelper {
         }
         ToolSet ts = new ToolSet();
         int hotbarSlotId = requireSilk ? ts.getBestSilkSlot(b) : ts.getBestNonSilkSlot(b);
-        if (hotbarSlotId < 0) hotbarSlotId = ts.getBestSlot(b, requireSilk); // requested kind absent -> best available
+        if (hotbarSlotId < 0) hotbarSlotId = ts.getBestSlot(b, requireSilk);
         INVENTORY.submit(InventoryActionRequest.builder()
             .owner(BARITONE)
             .actions(new SetHeldItem(hotbarSlotId))
@@ -862,20 +849,12 @@ public final class MovementHelper {
         return BlockStateInterface.getBlock(blockStateId) == BlockRegistry.BUBBLE_COLUMN;
     }
 
-    /**
-     * True if this is an upward bubble column ({@code drag=false}, formed over soul sand): it pushes
-     * entities up. The physics that actually drives the rise lives in {@code Bot.tryCheckInsideBlocks}.
-     */
     public static boolean isBubbleColumnUp(int blockStateId) {
         if (!isBubbleColumn(blockStateId)) return false;
         Boolean drag = World.getBlockStateProperty(blockStateId, BlockStateProperties.DRAG);
         return drag != null && !drag;
     }
 
-    /**
-     * True if this is a downward bubble column ({@code drag=true}, formed over a magma block): it
-     * pulls entities down toward the (damaging) magma at its base.
-     */
     public static boolean isBubbleColumnDown(int blockStateId) {
         if (!isBubbleColumn(blockStateId)) return false;
         Boolean drag = World.getBlockStateProperty(blockStateId, BlockStateProperties.DRAG);

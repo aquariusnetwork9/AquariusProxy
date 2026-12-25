@@ -59,7 +59,6 @@ public class Authenticator {
     public MinecraftProtocol login()  {
         if (CONFIG.authentication.accountType == OFFLINE) {
             AUTH_LOG.warn("Using offline account: '{}'. Offline accounts will not receive user support.", CONFIG.authentication.username);
-            // matches UserAuthTask's offline UUID convention so identity is stable across reconnects
             var offlineUuid = Objects.requireNonNullElseGet(CONFIG.authentication.offlineUUID,
                 () -> UUID.nameUUIDFromBytes(("OfflinePlayer:" + CONFIG.authentication.username).getBytes()));
             return createMinecraftProtocol(new MinecraftProfile(offlineUuid, CONFIG.authentication.username), null, null);

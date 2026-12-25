@@ -6,24 +6,15 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 
 import static com.aquarius.Globals.BLOCK_DATA;
 
-/**
- * "Can the bot still walk out?" — a flood fill over the space it can stand in, from its feet, to anywhere outside the
- * build's footprint or above its top. Moves: walk to a neighbour, step up one, drop down up to 4, and pillar straight
- * up where there's headroom (the pathfinder scaffolds). Used to refuse a placement that would close the bot in (the
- * last gap in a wall it's standing behind, the roof over it), and to tell when it already is boxed in.
- */
 public final class EscapeCheck {
     private EscapeCheck() {}
 
     private static final int MAX_NODES = 40_000;
-    /** Longest drop counted as a way out (the pathfinder's maxFallHeight default; a scaffold pillar under a
-     *  roof-like build is often taller than 4). */
     private static final int MAX_DROP = 8;
 
-    /** True if, with an extra solid block at (bx,by,bz) (none if {@code withBlock} is false), the bot is closed in. */
     public static boolean trapped(BuildPlan p, int fx, int fy, int fz, boolean withBlock, int bx, int by, int bz) {
         int minX = p.minX() - 1, maxX = p.maxX() + 1, minZ = p.minZ() - 1, maxZ = p.maxZ() + 1, topY = p.maxY() + 1;
-        if (fx < minX || fx > maxX || fz < minZ || fz > maxZ || fy > topY) return false;     // already outside
+        if (fx < minX || fx > maxX || fz < minZ || fz > maxZ || fy > topY) return false;
         LongOpenHashSet seen = new LongOpenHashSet();
         ArrayDeque<Long> q = new ArrayDeque<>();
         long start = BuildPlan.key(fx, fy, fz);
@@ -31,23 +22,23 @@ public final class EscapeCheck {
         q.add(start);
         int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
         while (!q.isEmpty()) {
-            if (seen.size() > MAX_NODES) return false;                                      // big open space
+            if (seen.size() > MAX_NODES) return false;
             long k = q.poll();
             int x = (int) (k >> 38), z = (int) ((k << 26) >> 38), y = (int) ((k << 52) >> 52);
-            if (x < minX || x > maxX || z < minZ || z > maxZ || y > topY) return false;     // out
+            if (x < minX || x > maxX || z < minZ || z > maxZ || y > topY) return false;
             boolean head2 = !solid(x, y + 2, z, withBlock, bx, by, bz);
             for (int[] d : dirs) {
                 int nx = x + d[0], nz = z + d[1];
                 if (standable(nx, y, nz, withBlock, bx, by, bz)) {
-                    int ly = y;                                                             // drop down
+                    int ly = y;
                     for (int i = 0; i < MAX_DROP && !solid(nx, ly - 1, nz, withBlock, bx, by, bz); i++) ly--;
-                    if (!solid(nx, ly - 1, nz, withBlock, bx, by, bz)) continue;                 // too far down
+                    if (!solid(nx, ly - 1, nz, withBlock, bx, by, bz)) continue;
                     visit(nx, ly, nz, seen, q);
                 } else if (head2 && standable(nx, y + 1, nz, withBlock, bx, by, bz)) {
-                    visit(nx, y + 1, nz, seen, q);                                          // step up
+                    visit(nx, y + 1, nz, seen, q);
                 }
             }
-            if (head2) visit(x, y + 1, z, seen, q);                                         // pillar up
+            if (head2) visit(x, y + 1, z, seen, q);
         }
         return true;
     }

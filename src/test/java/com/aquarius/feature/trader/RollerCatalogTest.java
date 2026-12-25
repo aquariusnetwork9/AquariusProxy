@@ -28,7 +28,7 @@ class RollerCatalogTest {
         var mending = RollerCatalog.book("mending");
         double any = RollerCatalog.bookOdds(mending, 1, 64);
         assertEquals(2.0 / 3 / 39, any, 1e-9);
-        assertEquals(any / 15, RollerCatalog.bookOdds(mending, 1, 10), 1e-9);   // one of 15 prices
+        assertEquals(any / 15, RollerCatalog.bookOdds(mending, 1, 10), 1e-9);
         assertEquals(0, RollerCatalog.bookOdds(mending, 1, 9), 1e-9);
         assertEquals(any / 5, RollerCatalog.bookOdds(RollerCatalog.book("sharpness"), 5, 64), 1e-9);
         assertEquals(2.0 / 3, RollerCatalog.itemOdds("fletching_table", "stick"), 1e-9);

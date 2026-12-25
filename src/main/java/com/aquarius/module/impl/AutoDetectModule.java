@@ -480,7 +480,7 @@ public class AutoDetectModule extends Module {
     private BlockPosition blockPositionOf(Entity entity) {
         return new BlockPosition(
                 (int) Math.floor(entity.getX()),
-                (int) Math.round(entity.getY()), // Replaced floor with round, since in rare cases the pearl Y location was wrong.
+                (int) Math.round(entity.getY()),
                 (int) Math.floor(entity.getZ())
         );
     }

@@ -15,12 +15,6 @@ import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.command.brigadier.ToggleArgumentType.getToggle;
 import static com.aquarius.command.brigadier.ToggleArgumentType.toggle;
 
-/**
- * Manage the named kit profiles ({@code CONFIG.client.extra.kits}) — the one place every gear flow's "kit" is
- * defined: which shulker to pull, what to equip, the pull mode, and the flight-checklist contents. Flows point at a
- * profile by name via their own commands ({@code regear profile}, {@code fly flightkit}, {@code fly ebouncekit}).
- * The full field set is also directly editable in config.json.
- */
 public class KitCommand extends Command {
     @Override
     public CommandUsage commandUsage() {

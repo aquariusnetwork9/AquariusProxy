@@ -15,27 +15,11 @@ import static com.aquarius.Globals.BOT;
 import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.INPUTS;
 
-/**
- * Placement probe: measures what a server accepts, standing still, with the builder's own airplace. Used to line the
- * Grim test rig up with 2b2t.
- *
- * <ul>
- *   <li><b>reach</b>: one block at a time at rising distances (eyes to the nearest point of the block), farthest
- *       first, 3 s apart so violation levels decay — the farthest that still sticks is the server's limit.</li>
- *   <li><b>rot &lt;degrees&gt;</b>: 4 blocks about 3 away, placed while looking that many degrees beside them
- *       (Grim RotationPlace).</li>
- *   <li><b>face</b>: 3 blocks clicking the face that points away from the bot (Grim PositionPlace).</li>
- *   <li><b>rate &lt;ticks&gt; [jump]</b>: a wall two blocks in front (up to 27), one place every n ticks with the
- *       look sent the same tick and no waiting; {@code jump} alternates the ends so every place turns far.</li>
- * </ul>
- * Only plain air cells with nothing delicate (water, redstone, doors...) next to them are used. Placed blocks stay.
- */
 final class PlaceProbe {
     private final LitematicaBuilder b;
 
     PlaceProbe(LitematicaBuilder b) { this.b = b; }
 
-    /** One probe place: the cell, the face clicked, the click point, the look (yaw/pitch, possibly off on purpose). */
     private record Target(BlockPos pos, Direction face, float cx, float cy, float cz, double dist, double closest,
                           float yaw, float pitch, String note) {}
 
@@ -58,7 +42,6 @@ final class PlaceProbe {
         mode = Mode.NONE;
     }
 
-    /** Null if started, else why not. {@code arg} = rate ticks / rot degrees; {@code flag} = "jump" for rate. */
     @Nullable String start(String kind, String item, int arg, String flag) {
         ItemData it = ItemRegistry.REGISTRY.get(item.replace("minecraft:", ""));
         if (it == null) return "Unknown item " + item;
@@ -73,11 +56,11 @@ final class PlaceProbe {
         step = 0;
         double ex = CACHE.getPlayerCache().getX(), ey = CACHE.getPlayerCache().getY() + 1.62, ez = CACHE.getPlayerCache().getZ();
         float yaw = CACHE.getPlayerCache().getYaw();
-        int ax = 0, az = 0;                                  // facing axis, rounded to a cardinal
+        int ax = 0, az = 0;
         double r = Math.toRadians(yaw);
         double fx = -Math.sin(r), fz = Math.cos(r);
         if (Math.abs(fx) > Math.abs(fz)) ax = fx > 0 ? 1 : -1; else az = fz > 0 ? 1 : -1;
-        int lx = -az, lz = ax;                               // lateral axis
+        int lx = -az, lz = ax;
         int bx = (int) Math.floor(ex), bz = (int) Math.floor(ez), eyeY = (int) Math.floor(ey);
 
         List<Target> cands = new ArrayList<>();
@@ -96,7 +79,6 @@ final class PlaceProbe {
                     }
                     if (best != null && Math.abs(best.closest() - w) < 0.06) targets.add(best);
                 }
-                // farthest first: a nearer probe block would sit in the line of sight to a farther one
                 targets.sort((x, y) -> Double.compare(y.closest(), x.closest()));
                 spacing = 60;
                 mode = Mode.SINGLE;
@@ -107,7 +89,7 @@ final class PlaceProbe {
                     if (targets.size() >= count) break;
                     if (t.closest() < 2.5 || t.closest() > 3.6) continue;
                     if (targets.stream().anyMatch(o -> Math.abs(o.pos().x() - t.pos().x()) + Math.abs(o.pos().y() - t.pos().y())
-                        + Math.abs(o.pos().z() - t.pos().z()) < 2)) continue;     // spread out
+                        + Math.abs(o.pos().z() - t.pos().z()) < 2)) continue;
                     Target u = aim(t.pos(), ex, ey, ez, kind.equals("face"), kind.equals("rot") ? arg : 0);
                     if (u != null) targets.add(u);
                 }
@@ -118,14 +100,14 @@ final class PlaceProbe {
                 gap = kind.equals("multi") ? 1 : Math.max(1, arg);
                 perTick = kind.equals("multi") ? Math.max(1, arg) : 1;
                 List<Target> wall = new ArrayList<>();
-                for (int dist = 2; dist <= 3 && wall.size() < 12; dist++) {   // 2 in front, else 3 (2 used up)
+                for (int dist = 2; dist <= 3 && wall.size() < 12; dist++) {
                     wall.clear();
                     for (int dy = -2; dy <= 1; dy++) for (int l = -4; l <= 4; l++) {
                         Target t = aim(new BlockPos(bx + ax * dist + lx * l, eyeY + dy, bz + az * dist + lz * l), ex, ey, ez, false, 0);
                         if (t != null && t.closest() <= 4.3) wall.add(t);
                     }
                 }
-                if (flag.equals("jump")) {                    // left end, right end, left+1, right-1, ...
+                if (flag.equals("jump")) {
                     int i = 0, j = wall.size() - 1;
                     while (i <= j) { targets.add(wall.get(i++)); if (i <= j) targets.add(wall.get(j--)); }
                 } else targets.addAll(wall);
@@ -145,10 +127,6 @@ final class PlaceProbe {
         "redstone", "repeater", "comparator", "observer", "piston", "rail", "tripwire", "string", "kelp", "seagrass", "bubble",
         "soul_sand", "magma", "chest", "shulker", "barrel", "hopper", "sign", "bed", "torch", "lantern", "portal"};
 
-    /**
-     * Plain air cell only. Clicks the face toward the bot at its point nearest the eyes (or, {@code backFace}, the
-     * centre of the face pointing away); looks at the click point, {@code yawOff} degrees beside it.
-     */
     private static @Nullable Target aim(BlockPos p, double ex, double ey, double ez, boolean backFace, int yawOff) {
         if (World.getBlockStateId(p.x(), p.y(), p.z()) != 0) return null;
         int[][] n6 = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
@@ -164,7 +142,6 @@ final class PlaceProbe {
         else if (Math.abs(dz) >= Math.abs(dy)) face = dz > 0 ? Direction.SOUTH : Direction.NORTH;
         else face = dy > 0 ? Direction.UP : Direction.DOWN;
         if (backFace) face = opposite(face);
-        // click point on that face: nearest point to the eyes (inset a little), or the face centre for the back face
         double px, py, pz;
         if (backFace) {
             px = p.x() + 0.5 + face.x() * 0.5; py = p.y() + 0.5 + face.y() * 0.5; pz = p.z() + 0.5 + face.z() * 0.5;
@@ -175,7 +152,7 @@ final class PlaceProbe {
         }
         double tx = px - ex, ty = py - ey, tz = pz - ez;
         double dist = Math.sqrt(tx * tx + ty * ty + tz * tz);
-        if (backFace) {                                      // look at the block centre (the back face can't be seen)
+        if (backFace) {
             tx = p.x() + 0.5 - ex; ty = p.y() + 0.5 - ey; tz = p.z() + 0.5 - ez;
         }
         float yaw = (float) Math.toDegrees(Math.atan2(-tx, tz)) + yawOff;
@@ -216,7 +193,6 @@ final class PlaceProbe {
         if (mode == Mode.SINGLE) singleTick(); else rateTick();
     }
 
-    // single: hold, look (until the server has it), place with the look held, check 30 ticks later, rest `spacing`
     private void singleTick() {
         if (idx >= targets.size()) { finishSingle(); return; }
         Target t = targets.get(idx);
@@ -270,7 +246,6 @@ final class PlaceProbe {
         mode = Mode.NONE;
     }
 
-    // rate: hold, then one look+place every `gap` ticks; count what stuck 40 ticks after the last
     private int sent = 0, waitAfter = 0, perTick = 1, batches = 0;
 
     private void rateTick() {
@@ -282,7 +257,7 @@ final class PlaceProbe {
         if (step == 1) {
             if (idx >= targets.size()) { step = 2; waitAfter = 0; return; }
             Target t = targets.get(idx);
-            boolean lk = look(t);                            // one look per tick: at the first block of this tick's batch
+            boolean lk = look(t);
             if (ticks < gap) return;
             if (!b.ensureHeld(itemId)) return;
             if (!lk) { if (ticks > gap + 40) { idx++; ticks = 0; } return; }

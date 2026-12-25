@@ -7,17 +7,11 @@ import java.util.zip.CRC32;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 
-/**
- * Minimal truecolor (8-bit RGB) PNG encoder. Deliberately avoids {@code java.awt}/{@code ImageIO} so it stays
- * native-image friendly and dependency-free — the viewer map is tiny (a few hundred px square) so a hand-rolled
- * single-IDAT, filter-none encoder is plenty.
- */
 final class PngEncoder {
     private static final byte[] SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
 
     private PngEncoder() {}
 
-    /** Encodes a row-major {@code width*height*3} RGB buffer as a PNG. */
     static byte[] encodeRgb(int width, int height, byte[] rgb) {
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -26,14 +20,13 @@ final class PngEncoder {
             ByteArrayOutputStream ihdr = new ByteArrayOutputStream();
             writeInt(ihdr, width);
             writeInt(ihdr, height);
-            ihdr.write(8);   // bit depth
-            ihdr.write(2);   // color type 2 = truecolor RGB
-            ihdr.write(0);   // compression: deflate
-            ihdr.write(0);   // filter method 0
-            ihdr.write(0);   // no interlace
+            ihdr.write(8);
+            ihdr.write(2);
+            ihdr.write(0);
+            ihdr.write(0);
+            ihdr.write(0);
             writeChunk(out, "IHDR", ihdr.toByteArray());
 
-            // Raw image data: each scanline prefixed with filter byte 0 (none).
             ByteArrayOutputStream raw = new ByteArrayOutputStream();
             for (int y = 0; y < height; y++) {
                 raw.write(0);

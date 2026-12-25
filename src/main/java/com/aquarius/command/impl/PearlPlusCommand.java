@@ -28,13 +28,11 @@ import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE_LOG;
 
 public class PearlPlusCommand extends Command {
-    /** {@code load} is a pull (pearl.pull); everything else manages pearls/settings (pearl.manage). */
     @Override
     public String requiredPermission(final List<String> commandPath) {
         return commandPath.contains("load") ? "pearl.pull" : "pearl.manage";
     }
 
-    /** A pearl.pull-only subject may only load their OWN pearl; pearl.manage may load anyone's. */
     private static boolean mayLoadFor(final CommandContext ctx, final String targetName) {
         if (!PERMISSIONS.isEnabled()) return true;
         final var subject = ctx.getSource().resolveSubject(ctx);

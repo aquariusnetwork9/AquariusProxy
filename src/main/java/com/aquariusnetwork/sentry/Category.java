@@ -1,8 +1,5 @@
 package com.aquariusnetwork.sentry;
 
-/**
- * Every logged event belongs to one category. Each category can be logged or not, and alerted or not.
- */
 public enum Category {
     BLOCKS("Blocks broken, placed, replaced; planting, tilling, buckets", true, true, false),
     CONTAINERS("Chests, barrels, shulkers, ender chests opened and closed", true, true, false),
@@ -29,7 +26,6 @@ public enum Category {
     public final String description;
     public final boolean defaultLog;
     public final boolean defaultAlert;
-    /** Alert even when alerts are limited to zones (the event has no meaningful zone). */
     public final boolean alertsIgnoreZones;
 
     Category(String description, boolean defaultLog, boolean defaultAlert, boolean alertsIgnoreZones) {

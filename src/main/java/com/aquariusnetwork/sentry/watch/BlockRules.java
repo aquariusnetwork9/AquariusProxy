@@ -2,7 +2,6 @@ package com.aquariusnetwork.sentry.watch;
 
 import java.util.Set;
 
-/** Name-based rules for block changes. Names are registry names without the namespace. */
 public final class BlockRules {
     private BlockRules() {}
 
@@ -20,7 +19,6 @@ public final class BlockRules {
         "pale_hanging_moss", "creaking_heart", "resin_clump", "leaf_litter", "firefly_bush"
     );
 
-    /** Blocks that fall: they vanish and reappear without anyone doing anything. */
     private static final Set<String> FALLING = Set.of(
         "sand", "red_sand", "gravel", "anvil", "chipped_anvil", "damaged_anvil", "dragon_egg",
         "suspicious_sand", "suspicious_gravel"
@@ -32,13 +30,11 @@ public final class BlockRules {
         "crimson_fungus", "warped_fungus", "brown_mushroom", "red_mushroom", "chorus_flower", "mangrove_propagule"
     );
 
-    /** State changes on these mean "something touched it"; with nobody in sight they become sensor events. */
     private static final Set<String> SENSOR_EXACT = Set.of(
         "tripwire", "tripwire_hook", "sculk_sensor", "calibrated_sculk_sensor", "sculk_shrieker", "lever", "target",
         "lectern", "bell", "jukebox", "cake", "respawn_anchor", "composter", "chiseled_bookshelf", "end_portal_frame"
     );
 
-    /** Blocks that change on their own all the time (fluids, fire, crops, leaves...). */
     public static boolean noise(String n) {
         return NATURAL.contains(n) && !MAYBE_NATURAL.contains(n) || n.endsWith("_leaves") || n.startsWith("attached_")
             || n.equals("melon_stem") || n.equals("pumpkin_stem");
@@ -47,11 +43,6 @@ public final class BlockRules {
     private static final Set<String> MAYBE_NATURAL = Set.of(
         "grass_block", "dirt", "mycelium", "farmland", "melon", "pumpkin", "ice", "glow_lichen", "cauldron");
 
-    /**
-     * Blocks that the world can create by itself (lava+water, grass spreading, concrete hardening, copper ageing,
-     * melons growing) but that players also place and break. Without evidence, only breaks of these are kept,
-     * and only inside zones.
-     */
     public static boolean maybeNatural(String n) {
         return MAYBE_NATURAL.contains(n) || n.endsWith("_concrete")
             || n.contains("copper") && (n.startsWith("exposed_") || n.startsWith("weathered_") || n.startsWith("oxidized_"))
@@ -70,7 +61,6 @@ public final class BlockRules {
         return n.equals("water") || n.equals("lava");
     }
 
-    /** Blocks whose state change is worth reporting as an interaction or sensor trigger. */
     public static boolean sensor(String n) {
         return SENSOR_EXACT.contains(n) || n.endsWith("_door") || n.endsWith("_trapdoor") || n.endsWith("_fence_gate")
             || n.endsWith("_pressure_plate") || n.endsWith("_button") || n.endsWith("_candle") || n.equals("candle")
@@ -79,7 +69,6 @@ public final class BlockRules {
             || n.equals("beehive") || n.equals("bee_nest") || n.equals("crafter") || n.equals("vault");
     }
 
-    /** Sensors that matter even with nobody around (things that need a body or a hand). */
     public static boolean presenceSensor(String n) {
         return n.equals("tripwire") || n.equals("tripwire_hook") || n.endsWith("_pressure_plate") || n.contains("sculk_sensor")
             || n.equals("sculk_shrieker") || n.endsWith("_door") || n.endsWith("_trapdoor") || n.endsWith("_fence_gate")

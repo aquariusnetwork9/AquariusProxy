@@ -276,11 +276,6 @@ final class LitematicaSeries {
         return null;
     }
 
-    /**
-     * Material check for the parts not done yet: what they need against what the fleet has seen in the storage
-     * ({@code storage.json}, else {@code local}), and how much of a shortfall could be crafted from what's spare.
-     * Runs off the game thread; the result is logged and written to check.txt in the series folder.
-     */
     @Nullable String check(java.util.Map<String, Integer> local) {
         if (!active()) return "No series selected.";
         if (!toolBusy.compareAndSet(false, true)) return "Another tool is running (" + toolStatus + ")";
@@ -293,7 +288,6 @@ final class LitematicaSeries {
                 java.util.Map<String, Integer> need = new java.util.TreeMap<>();
                 java.util.Map<String, Integer> have = new java.util.TreeMap<>();
                 var view = BuildSeries.readStorage(dir());
-                // a part a bot is on counts with what that bot says it still needs; the bots' holdings count as stock
                 long now = System.currentTimeMillis();
                 java.util.Map<Integer, BuildSeries.BotView> onPart = new java.util.HashMap<>();
                 int botsSeen = 0;
@@ -342,7 +336,7 @@ final class LitematicaSeries {
     @Nullable String resetClaims() {
         try {
             Files.deleteIfExists(dir().resolve(BuildSeries.CLAIMS));
-            Files.deleteIfExists(dir().resolve(BuildSeries.STORAGE));   // the fleet's storage view starts over too
+            Files.deleteIfExists(dir().resolve(BuildSeries.STORAGE));
             CONFIG.client.extra.litematica.seriesPart = -1;
             allDone = false;
             return null;
@@ -350,8 +344,6 @@ final class LitematicaSeries {
             return e.getMessage();
         }
     }
-
-    // ---------------------------------------------------------------- split / convert tools
 
     String toolStatus() {
         return toolBusy.get() ? "busy: " + toolStatus : toolStatus;

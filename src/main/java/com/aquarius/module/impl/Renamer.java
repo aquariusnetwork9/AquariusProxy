@@ -160,8 +160,6 @@ public class Renamer extends AbstractFieldModule {
         }
     }
 
-    // ---------------------------------------------------------------- rules
-
     public static @Nullable String ruleFor(String item) {
         var rules = CONFIG.client.extra.renamer.rules;
         String n = rules.get(item);
@@ -220,8 +218,6 @@ public class Renamer extends AbstractFieldModule {
         int max = CONFIG.client.extra.renamer.maxItems;
         return max > 0 && renamed >= max;
     }
-
-    // ---------------------------------------------------------------- scan
 
     private void tickScan() {
         var cfg = CONFIG.client.extra.renamer;
@@ -300,8 +296,6 @@ public class Renamer extends AbstractFieldModule {
         go(State.PICK);
     }
 
-    // ---------------------------------------------------------------- pick next action
-
     private void tickPick() {
         if (openContainerId() != 0) { closeContainer(); timer = CONFIG.client.extra.renamer.actionDelayTicks; return; }
         if (!reachedMax() && findInInv(this::pulledToRename) != -1) { go(State.ANVIL); return; }
@@ -354,8 +348,6 @@ public class Renamer extends AbstractFieldModule {
         }
     }
 
-    // ---------------------------------------------------------------- gather
-
     private void tickGather() {
         var cfg = CONFIG.client.extra.renamer;
         if (srcPos == null) { go(State.PICK); return; }
@@ -395,8 +387,6 @@ public class Renamer extends AbstractFieldModule {
             }
         }
     }
-
-    // ---------------------------------------------------------------- xp bottles
 
     private void tickBottles() {
         var cfg = CONFIG.client.extra.renamer;
@@ -504,8 +494,6 @@ public class Renamer extends AbstractFieldModule {
         else { useBottle(false); throwState = 0; }
         return false;
     }
-
-    // ---------------------------------------------------------------- anvil
 
     private boolean anvilPresent() {
         return anvilPos != null && World.getBlock(anvilPos.x(), anvilPos.y(), anvilPos.z()).name().endsWith("anvil");
@@ -620,8 +608,6 @@ public class Renamer extends AbstractFieldModule {
         }
     }
 
-    // ---------------------------------------------------------------- deposit
-
     private void tickDeposit() {
         var cfg = CONFIG.client.extra.renamer;
         switch (step) {
@@ -662,8 +648,6 @@ public class Renamer extends AbstractFieldModule {
         }
         return false;
     }
-
-    // ---------------------------------------------------------------- status
 
     public String statusLine() {
         String base = complete || paused || state == State.IDLE ? result : state.name().toLowerCase() + (working != null ? " " + working : "");

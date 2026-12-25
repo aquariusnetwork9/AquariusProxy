@@ -2,7 +2,6 @@ package com.aquariusnetwork.sentry.core;
 
 import com.aquariusnetwork.sentry.SentryPlugin;
 
-/** Thin wrapper so code can log before/without the plugin logger (tests). */
 public final class Log {
     private Log() {}
 

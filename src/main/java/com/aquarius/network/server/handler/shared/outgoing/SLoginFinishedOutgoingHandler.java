@@ -69,7 +69,6 @@ public class SLoginFinishedOutgoingHandler implements PacketHandler<ClientboundL
 
             final AuthorizationState authState;
             if (CONFIG.server.permissions.enabled) {
-                // RBAC replaces the whitelist: only assigned subjects connect, gated by connect.control/spectate.
                 final AuthorizationState rbac = resolveRbacAuth(clientGameProfile, requestedAuthState);
                 if (rbac == null) {
                     authFailDisconnect(session, clientGameProfile);
@@ -152,11 +151,6 @@ public class SLoginFinishedOutgoingHandler implements PacketHandler<ClientboundL
         EVENT_BUS.postAsync(new NonWhitelistedPlayerConnectedEvent(clientGameProfile, session.getRemoteAddress()));
     }
 
-    /**
-     * RBAC auth decision (used when {@code permissions.enabled}). Returns the granted {@link AuthorizationState},
-     * or {@code null} to deny the connection. Honors the subject's {@code connectMode} spectate preference and the
-     * transfer-cookie request, gated by {@code connect.control}/{@code connect.spectate}.
-     */
     private AuthorizationState resolveRbacAuth(final GameProfile profile, final AuthorizationState requested) {
         final var subject = PERMISSIONS.resolve(profile.getId(), profile.getName());
         if (!PERMISSIONS.canConnect(subject)) return null;

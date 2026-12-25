@@ -9,18 +9,6 @@ import java.util.Locale;
 import static com.aquarius.Globals.CLIENT_LOG;
 import static com.aquarius.Globals.EVENT_BUS;
 
-/**
- * Classifies which leg of 6b6t's login relay the proxy is on, and tracks the PicoLimbo backup
- * -server holding pattern. Pure state + classification, mirroring {@link com.aquarius.feature.queue.Queue}'s
- * shape -- {@link com.aquarius.module.impl.SixB6TAutoLogin} owns the actual reactions (sending
- * "/login", walking through the portal, giving up and disconnecting after too long in limbo).
- *
- * Classification is dimension-count based, from a live packet capture of a cracked-account login
- * (2026-08): the auth lobby declares 2 dimensions ({@code [the_end, overworld]}, gamemode
- * ADVENTURE), the intermediate main lobby declares 1 ({@code [overworld]}, ADVENTURE), and the
- * real survival world declares all 3. PicoLimbo isn't distinguishable by dimension count -- it
- * only reveals itself in chat -- so it's caught separately via {@link #onSystemChat}.
- */
 public final class SixB6TJoin {
     private static final List<String> PICO_LIMBO_MARKERS = List.of(
         "backup server", "while 6b6t is starting", "while the server is starting"

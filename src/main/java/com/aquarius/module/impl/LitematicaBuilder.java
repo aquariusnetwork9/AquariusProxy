@@ -52,34 +52,12 @@ import static com.aquarius.Globals.INVENTORY;
 import static com.aquarius.Globals.MODULE;
 import static com.github.rfresh2.EventConsumer.of;
 
-/**
- * Litematica auto-builder (v2). Loads a {@code .litematic} / {@code .nbt} schematic and rebuilds it block for block,
- * in the schematic's exact block states.
- *
- * <p><b>Order:</b> layer by layer from the bottom, each layer swept from one corner ({@link BuildPlan}).
- *
- * <p><b>Placing:</b> every block is airplaced (2b2t allows it) into its cell. {@link PlacementSolver} works out the
- * face, cursor and look direction that give the target state (stairs facing, slab half, log axis, ...); the bot turns
- * (one tick) then places. After a short settle the cell is checked: right state = done; right block in the wrong
- * state = broken and retried with the next way of placing it (the way that worked is remembered per state); a
- * right-click property (door open, repeater delay) is set by clicking the placed block.
- *
- * <p><b>Climbing:</b> the bot places whatever is in reach; for anything out of reach it paths to within reach with the
- * pathfinder, which walks on the finished layers and — where there is no floor — pillars / bridges with the scaffold
- * block (only that item is allowed as throwaway, and the pathfinder may never break a finished build block). Scaffold
- * left in and around the build box is removed when the build is done.
- *
- * <p><b>Out of material:</b> restock from nearby containers; when nothing has it, pause and alert with what's missing,
- * or (setting) keep going and report the gaps. A paused build offers {@code litematica skip <n>}: skip the next n
- * missing blocks and carry on.
- */
 public class LitematicaBuilder extends AbstractFieldModule {
 
     public enum Phase { IDLE, BUILD, RESTOCK, SUPPLY, EXTRAS, MISSING, PAUSED, CLEANUP, COMPLETE, RETURN }
 
     private enum RestockPhase { FIND, PATH, OPEN, WITHDRAW, CLOSE }
 
-    /** Steps of one placement. */
     private enum Step { SELECT, ROTATE, PLACE, SETTLE, TOGGLE, BREAK }
 
     public static final String WP_GROUP = "litematica.blocks";
@@ -102,7 +80,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
     private boolean placingPushed = false;
     private @Nullable Set<String> savedThrowaway;
 
-    // current placement
     private @Nullable Placement current;
     private List<Recipe> recipes = List.of();
     private int recipeIdx = 0;
@@ -111,18 +88,15 @@ public class LitematicaBuilder extends AbstractFieldModule {
     private int clicksDone = 0;
     private int attempts = 0;
     private int turns = 0;
-    // cells that came out in the wrong state once: placed with a single look (no separate facing turn) from then on
     private final Set<Placement> singleLook = new HashSet<>();
     private final Map<Placement, Integer> breaks = new java.util.HashMap<>();
     private final Set<Placement> trapRefused = new HashSet<>();
-    private final Set<Long> strays = new HashSet<>();          // misplaced blocks to break in cleanup
+    private final Set<Long> strays = new HashSet<>();
     private int clearTicks = 0;
-    // cells skipped because no spot to place them from was found: retried once when the rest is done
     private final Set<Placement> unreachableSkipped = new HashSet<>();
     private boolean secondPassDone = false;
     private boolean escaping = false;
     private long escapeRetryMs = 0;
-    // pipelined placing (fastPlace): sent places waiting for the server's answer -> tick sent; budget like 2b2t's
     private final Map<Placement, Integer> fastPending = new java.util.LinkedHashMap<>();
     private final Map<Placement, String> fastHow = new java.util.HashMap<>();
     private final Map<Placement, Integer> fastFails = new java.util.HashMap<>();
@@ -143,24 +117,19 @@ public class LitematicaBuilder extends AbstractFieldModule {
     }
     private int toggles = 0;
     private PlacementSolver.@Nullable Click click;
-    // cells that couldn't be placed from where the bot stood -> how many times; skipped when that keeps happening
     private final Map<Placement, Integer> unplaceableFrom = new java.util.HashMap<>();
 
-    // moving
     private @Nullable GoalNear moveGoal;
-    private @Nullable Placement moveWant;     // the cell moveGoal is for
+    private @Nullable Placement moveWant;
     private int moveTicks = 0;
 
-    // scaffold bookkeeping: scaffold-item blocks near the build box that were there before the build started
     private final Set<Long> preexistingScaffold = new HashSet<>();
     private final List<BlockPos> cleanupQueue = new ArrayList<>();
     private @Nullable BlockPos cleaning;
     private int cleanTicks = 0;
 
-    // missing-material state
     private volatile Map<String, Integer> missing = Map.of();
 
-    // restock sub-state (nearby chests / placed shulkers; shulkers-in-chests restock is the next stage)
     private RestockPhase restockPhase = RestockPhase.FIND;
     private @Nullable BlockPos restockContainer;
     private @Nullable GoalNear restockGoal;
@@ -169,7 +138,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
     private Set<String> neededItems = Set.of();
 
     private int placedCount = 0, fixedCount = 0, splitPlaced = 0, neighbourPlaced = 0, airPlaced = 0;
-    // shulkers-in-chests supply: storage index, trips, unpacking carried shulkers at the build
     private final LitematicaSupply supply = new LitematicaSupply(this);
     private final LitematicaExtras extras = new LitematicaExtras(this);
     final LitematicaSeries series = new LitematicaSeries(this);
@@ -182,7 +150,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
     private long lastDbgMs = 0;
     private String lastDbg = "";
 
-    /** Trace for `litematica debug on`: step changes, plus repeated messages at most every 2 s. */
     void dbg(String m) {
         if (!CONFIG.client.extra.litematica.debug) return;
         long now = System.currentTimeMillis();
@@ -296,14 +263,11 @@ public class LitematicaBuilder extends AbstractFieldModule {
         reconnectGrace = RECONNECT_GRACE_TICKS;
         if (BARITONE.isActive()) BARITONE.stop();
         BuildPlan p = plan;
-        if (p != null) p.rewind();          // anything may have changed while we were away
+        if (p != null) p.rewind();
         clearCurrent();
         moveGoal = null;
     }
 
-    // ---------------------------------------------------------------- pathing rules while building
-
-    /** Only the scaffold item is throwaway, and finished build blocks / storage are never broken by the pathfinder. */
     private void armPathing() {
         var pf = CONFIG.client.extra.pathfinder.acceptableThrowawayItems;
         if (savedThrowaway == null) savedThrowaway = new HashSet<>(pf);
@@ -344,13 +308,11 @@ public class LitematicaBuilder extends AbstractFieldModule {
         if (cl != null && cl.x() == x && cl.y() == y && cl.z() == z) return false;
         String name = World.getBlock(x, y, z).name();
         if (!p.inBox(x, y, z) && series.active() && series.protects(x, y, z, name)) return !name.equals(CONFIG.client.extra.litematica.scaffoldItem);
-        if (!p.inBox(x, y, z)) return isContainerBlockName(name) || name.endsWith("shulker_box");   // keep storage intact
-        if (p.at(x, y, z) != null) return true;                       // a build cell: never break it
+        if (!p.inBox(x, y, z)) return isContainerBlockName(name) || name.endsWith("shulker_box");
+        if (p.at(x, y, z) != null) return true;
         if (series.active() && series.isExcluded(name)) return false;
         return !name.equals(CONFIG.client.extra.litematica.scaffoldItem);
     }
-
-    // ---------------------------------------------------------------- public control API
 
     public List<String> listSchematics() {
         File dir = new File(CONFIG.client.extra.litematica.schematicsDir);
@@ -379,7 +341,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
     public String seriesSelect(String dir) { return series.select(dir); }
     public void seriesOff() { series.off(); }
     public String seriesStatus() { return series.status(); }
-    /** Placement probe (reach / rate): null if started, else why not. Arms the module (its tick drives the probe). */
     public synchronized @Nullable String probeStart(String kind, String item, int arg, String flag) {
         if (phase != Phase.IDLE && phase != Phase.PAUSED && phase != Phase.COMPLETE) return "Stop the build first";
         String err = probe.start(kind, item, arg, flag);
@@ -399,16 +360,9 @@ public class LitematicaBuilder extends AbstractFieldModule {
     public String toolStatus() { return series.toolStatus(); }
     public @Nullable String seriesMaterials() { return series.materials(); }
 
-    // ---------------------------------------------------------------- crafting (AutoCrafter as a helper)
-
     private java.util.@Nullable Map<String, Object> craftSaved;
     private boolean craftVetoHeld = false;
 
-    /**
-     * Have AutoCrafter make {@code item} until the inventory holds {@code target} of it, from what the bot carries
-     * (no chests), placing and picking up its own crafting table. {@code keep}: counts it must not use up. False if
-     * AutoCrafter is already busy with something of the user's.
-     */
     boolean startCraft(String item, int target, Map<String, Integer> keep, boolean stations) {
         var ac = CONFIG.client.extra.autoCrafter;
         if (ac.enabled || craftSaved != null) return false;
@@ -426,14 +380,13 @@ public class LitematicaBuilder extends AbstractFieldModule {
         ac.output = "inventory"; ac.outputSet = false; ac.useSources = false;
         ac.placeTable = true; ac.pickupTable = true; ac.recursive = true; ac.recheckSeconds = 0; ac.stations = stations; ac.reserveSlots = 0;
         if (BARITONE.isActive()) BARITONE.stop();
-        MovementHelper.BREAK_VETO = null;                // its own crafting table has to come back up
+        MovementHelper.BREAK_VETO = null;
         craftVetoHeld = true;
         ac.enabled = true;
         MODULE.get(AutoCrafter.class).syncEnabledFromConfig();
         return true;
     }
 
-    /** 0 still crafting, 1 finished, -1 stopped on a problem. */
     int craftState() {
         var ac = CONFIG.client.extra.autoCrafter;
         if (craftSaved == null) return 1;
@@ -442,7 +395,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
         return 0;
     }
 
-    /** Put AutoCrafter back the way the user had it. */
     @SuppressWarnings("unchecked")
     void endCraft() {
         var ac = CONFIG.client.extra.autoCrafter;
@@ -460,7 +412,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
         armPathing();
     }
 
-    /** Material check: series -> parts left vs the fleet's storage view (async, logged); else the plan vs this bot's index. */
     public String checkMaterials() {
         if (series.active()) {
             String err = series.check(supply.storageTotals());
@@ -492,7 +443,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
 
     public synchronized @Nullable String start() { return start(true); }
 
-    /** {@code byHand}: a person (re)started it, so the storage may have been refilled; a series retry isn't. */
     synchronized @Nullable String start(boolean byHand) {
         var cfg = CONFIG.client.extra.litematica;
         boolean resume = (phase == Phase.PAUSED || phase == Phase.MISSING) && plan != null;
@@ -515,7 +465,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
             phase = Phase.BUILD;
             missing = Map.of();
             visitedContainers.clear();
-            supply.reset(byHand);                // by hand: storage may have been refilled
+            supply.reset(byHand);
             armPathing();
             info("Build resumed.");
             return null;
@@ -562,7 +512,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
         info("Build stopped.");
     }
 
-    /** Skip up to {@code n} of the missing blocks (in build order) and carry on. Returns how many were skipped. */
     public synchronized int skipMissing(int n) {
         BuildPlan p = plan;
         if (p == null) return 0;
@@ -592,8 +541,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
     public String supplyStatus() { return supply.status(); }
     public int indexedShulkers() { return supply.indexedShulkers(); }
 
-    // ---------------------------------------------------------------- tick
-
     private void onTick(ClientBotTick event) {
         var cfg = CONFIG.client.extra.litematica;
         if (notReady()) return;
@@ -605,7 +552,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         }
         if (probe.active()) { probe.tick(); return; }
         fastClock++;
-        fastTokens = Math.min(cfg.fastBurst, fastTokens + cfg.fastRefill);   // the server's budget refills all the time
+        fastTokens = Math.min(cfg.fastBurst, fastTokens + cfg.fastRefill);
         { BuildPlan sp = plan; series.tick(phase, sp == null ? 0 : sp.doneCount()); }
         if (phase == Phase.IDLE || phase == Phase.PAUSED || phase == Phase.MISSING || phase == Phase.COMPLETE) return;
         BuildPlan p = plan;
@@ -632,11 +579,9 @@ public class LitematicaBuilder extends AbstractFieldModule {
         }
     }
 
-    // ---------------------------------------------------------------- build
-
     private void buildTick(Config.Client.Extra.Litematica cfg, BuildPlan p) {
         if (current != null) { placementTick(cfg, p); return; }
-        if (escaping) {                          // digging out: the pathfinder may break build blocks until we're out
+        if (escaping) {
             BlockPos f = playerFeet();
             boolean still = EscapeCheck.trapped(p, f.x(), f.y(), f.z(), false, 0, 0, 0);
             if (!still || !BARITONE.isActive() && ++moveTicks > 40 || moveTicks > PATH_TIMEOUT_TICKS) {
@@ -644,8 +589,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
                 escaping = false;
                 MovementHelper.BREAK_VETO = this::vetoBreak;
                 moveGoal = null;
-                p.rewind();                      // what it broke on the way out gets placed again
-                // a failed dig-out isn't retried for a while (it would loop every couple of seconds otherwise)
+                p.rewind();
                 escapeRetryMs = still ? System.currentTimeMillis() + 30_000 : 0;
                 info(still ? "Couldn't dig out; carrying on from here." : "Out again; carrying on.");
             }
@@ -654,7 +598,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
 
         if (floorAt != null) { floorTick(cfg, p); return; }
 
-        if (flight.active()) {                   // elytra hop to a far / high standing spot
+        if (flight.active()) {
             flight.tick();
             if (!flight.active()) {
                 moveGoal = null;
@@ -663,14 +607,12 @@ public class LitematicaBuilder extends AbstractFieldModule {
             return;
         }
 
-        // walking to get within reach of something
         if (moveGoal != null) {
             if (BARITONE.isActive() && !arrivedAt(moveGoal)) {
-                if (cfg.fastPlace) fastTick(cfg, p, true);      // places what comes into reach without stopping
-                if (!cfg.fastPlace && pickReachable(cfg, p) != null && moveTicks > 10) {               // reach on the way
+                if (cfg.fastPlace) fastTick(cfg, p, true);
+                if (!cfg.fastPlace && pickReachable(cfg, p) != null && moveTicks > 10) {
                     BARITONE.stop();
                     moveGoal = null;
-                    // not a failed attempt at the cell we were walking to: don't count it toward skipping that cell
                     if (moveWant != null) unplaceableFrom.computeIfPresent(moveWant, (k, v) -> v > 1 ? v - 1 : null);
                 }
                 else if (++moveTicks > PATH_TIMEOUT_TICKS / 2) {
@@ -686,11 +628,11 @@ public class LitematicaBuilder extends AbstractFieldModule {
         }
 
         if (p.isComplete()) {
-            if (p.nextStage()) {                 // redstone order: power sources / waiting observers come now
+            if (p.nextStage()) {
                 info("Placing the deferred redstone parts (stage {}).", p.stage());
                 return;
             }
-            if (!secondPassDone && !unreachableSkipped.isEmpty()) {   // the rest of the build may have made them reachable
+            if (!secondPassDone && !unreachableSkipped.isEmpty()) {
                 secondPassDone = true;
                 info("Second pass over {} block(s) it couldn't get to the first time.", unreachableSkipped.size());
                 for (Placement c : unreachableSkipped) p.unskip(c);
@@ -716,7 +658,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         if (next != null) { begin(next); return; }
 
         Placement want = p.next(this::haveItem);
-        if (want == null && fastClock - fastLastSend < 20) return;     // offhand-swap slot updates still coming in
+        if (want == null && fastClock - fastLastSend < 20) return;
         if (want == null) { dbg("nothing placeable with current items"); outOfMaterial(cfg, p); return; }
         dbg("nothing in reach; pathing near " + want.x() + "," + want.y() + "," + want.z());
         if (supply.beginScaffold(p)) {
@@ -729,7 +671,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
         }
         BlockPos feet = playerFeet();
         if (System.currentTimeMillis() >= escapeRetryMs && EscapeCheck.trapped(p, feet.x(), feet.y(), feet.z(), false, 0, 0, 0)) {
-            // boxed in (by us or by a player): let the pathfinder break build blocks to get out, then re-place them
             warn("Boxed in at {} {} {}; breaking out (anything broken gets placed again).", feet.x(), feet.y(), feet.z());
             escaping = true;
             moveTicks = 0;
@@ -740,11 +681,9 @@ public class LitematicaBuilder extends AbstractFieldModule {
             BARITONE.pathTo(moveGoal);
             return;
         }
-        // nothing in reach: go stand within reach of the next cell (the pathfinder walks on the build, and pillars /
-        // bridges with the scaffold block where there's no floor)
         int tries = unplaceableFrom.merge(want, 1, Integer::sum);
         if (tries >= 2 && tries <= 6 && planFloor(cfg, p, want)) return;
-        if (tries > 6) {                              // stood in the right place several times and still can't
+        if (tries > 6) {
             warn("Can't find a spot to place {} at {} {} {} from; skipping it for now.", want.entry(), want.x(), want.y(), want.z());
             p.skip(want);
             unreachableSkipped.add(want);
@@ -842,35 +781,27 @@ public class LitematicaBuilder extends AbstractFieldModule {
         }
     }
 
-    /**
-     * Pipelined placing: plain blocks go out without a turn or a settle each, as many in a tick as the budget allows
-     * (2b2t: about 9 at once, then 1 a tick; neither checks the look), and are checked when the server answers.
-     * True when it's busy (placed, waiting for answers, switching item); false to let the one-at-a-time path run.
-     */
     private boolean fastTick(Config.Client.Extra.Litematica cfg, BuildPlan p, boolean walking) {
         int timeout = Math.max(cfg.settleTicks, 4) + 12;
         for (var it = fastPending.entrySet().iterator(); it.hasNext(); ) {
             var e = it.next();
             Placement c = e.getKey();
             if (p.done(c)) { it.remove(); fastHow.remove(c); placedCount++; fastOk++; unplaceableFrom.remove(c); continue; }
-            if (p.wrongBlock(c) || p.needsToggle(c)) { it.remove(); slowOnly.add(c); continue; }   // the careful path fixes it
-            if (fastClock - e.getValue() > timeout) {                                            // rejected / lost
+            if (p.wrongBlock(c) || p.needsToggle(c)) { it.remove(); slowOnly.add(c); continue; }
+            if (fastClock - e.getValue() > timeout) {
                 it.remove();
                 fastLate++;
-                fastTokens = Math.min(fastTokens, -2);    // the server turned one down: let its budget recover
+                fastTokens = Math.min(fastTokens, -2);
                 dbg("fast: no answer for " + c.entry() + " @" + c.x() + "," + c.y() + "," + c.z() + " (" + fastHow.remove(c) + ")");
                 if (fastFails.merge(c, 1, Integer::sum) >= 2) slowOnly.add(c);
             }
         }
         double ex = CACHE.getPlayerCache().getX(), ey = CACHE.getPlayerCache().getY() + EYE, ez = CACHE.getPlayerCache().getZ();
-        double reachSq = (cfg.reach + 0.9) * (cfg.reach + 0.9);       // rough cut; the click distance is checked below
-        // the server measures from where it last saw us: keep a margin, more while still moving
+        double reachSq = (cfg.reach + 0.9) * (cfg.reach + 0.9);
         double moved = Math.abs(ex - fastLastX) + Math.abs(ey - fastLastY) + Math.abs(ez - fastLastZ);
         fastLastX = ex; fastLastY = ey; fastLastZ = ez;
         boolean moving = walking || moved > 0.03;
         double fastReach = cfg.reach - 0.15;
-        // a held-item change (hotbar pick / inventory click) can still be on its way: places with it would go out
-        // with the old item, so wait until the hand has been the same for a few ticks
         var hs = CACHE.getPlayerCache().getPlayerInventory().get(36 + CACHE.getPlayerCache().getHeldItemSlot());
         int heldKey = CACHE.getPlayerCache().getHeldItemSlot() * 100_000 + (hs == null ? 0 : hs.getId());
         if (heldKey != fastHeldKey) { fastHeldKey = heldKey; fastHeldSince = fastClock; }
@@ -882,7 +813,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         ItemData other = null;
         int room = (int) Math.floor(fastTokens);
         int inHand = heldStack == null || heldStack == Container.EMPTY_STACK ? 0 : heldStack.getAmount();
-        room = Math.min(room, inHand);           // a place past the end of the stack does nothing
+        room = Math.min(room, inHand);
         for (Placement c : p.layerCells()) {
             if (batch.size() >= Math.max(room, 1)) break;
             if (fastPending.containsKey(c) || slowOnly.contains(c)) continue;
@@ -898,7 +829,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
             if (k == null || needsSneak(c, k)) continue;
             double cd = clickDistance(k, c, ex, ey, ez);
             if (cd > fastReach) continue;
-            if (moving && cd > cfg.reach - 0.6) { deferred = true; continue; }   // moving: only the nearer ones
+            if (moving && cd > cfg.reach - 0.6) { deferred = true; continue; }
             if (!isItem(heldStack, it.id())) { if (other == null) other = it; continue; }
             if (closesUsIn(p, c)) continue;
             batch.add(c);
@@ -910,14 +841,14 @@ public class LitematicaBuilder extends AbstractFieldModule {
         if (walking) { if (batch.isEmpty() || room < 1) return false; }
         else if (batch.isEmpty() && deferred) { if (BARITONE.isActive()) BARITONE.stop(); return true; }
         if (batch.isEmpty()) {
-            if (other != null && fastPending.isEmpty()) {           // nothing for the held item: switch, then go on
+            if (other != null && fastPending.isEmpty()) {
                 if (BARITONE.isActive()) BARITONE.stop();
                 ensureHeld(other.id());
                 return true;
             }
-            return !fastPending.isEmpty();       // wait for the answers before walking off / the careful path
+            return !fastPending.isEmpty();
         }
-        if (room < 1) return true;               // over budget this tick: wait for it to refill
+        if (room < 1) return true;
         if (!walking && BARITONE.isActive()) BARITONE.stop();
         look(clicks.get(0));
         for (int i = 0; i < batch.size(); i++) {
@@ -929,7 +860,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
                 neighbourPlaced++;
             } else if (BOT.getInteractions().emitAirPlace(c.x(), c.y(), c.z(), k.face(), k.cx(), k.cy(), k.cz())) {
                 airPlaced++;
-            } else break;                        // yielded to auto-totem: the rest next tick
+            } else break;
             fastPending.put(c, fastClock);
             fastLastSend = fastClock;
             if (CONFIG.client.extra.litematica.debug) {
@@ -943,18 +874,12 @@ public class LitematicaBuilder extends AbstractFieldModule {
         return true;
     }
 
-    /** A plain block the pipelined path places: any face, no facing, one click, one way to place it. */
     private static boolean fastEligible(Placement c) {
         Recipe r = firstRecipe(c);
         return r != null && r.rule() == PlacementSolver.LookRule.NONE && r.mode() == PlacementSolver.FaceMode.ANY && r.clicks() == 1
             && recipesFor(c).size() == 1;
     }
 
-    /**
-     * Where to stand for pipelined placing: a spot near {@code want} (floor under it, room for the bot, not an open build
-     * cell) that has {@code want} and as many other open plain cells of this layer in reach as possible, so each stop
-     * places a big batch instead of walking cell to cell. Null if there's no such spot (the usual stand goal then).
-     */
     private @Nullable GoalNear fastStand(Config.Client.Extra.Litematica cfg, BuildPlan p, Placement want) {
         List<Placement> open = new ArrayList<>();
         for (Placement c : p.layerCells()) {
@@ -980,7 +905,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
             for (Placement c : open) {
                 double cx = c.x() + 0.5 - ex, cy = c.y() + 0.5 - ey, cz = c.z() + 0.5 - ez;
                 if (cx * cx + cy * cy + cz * cz > rSq) continue;
-                if (c.x() == sx && c.z() == sz && (c.y() == sy || c.y() == sy + 1)) continue;   // where it'd stand
+                if (c.x() == sx && c.z() == sz && (c.y() == sy || c.y() == sy + 1)) continue;
                 n++;
             }
             double d = Math.abs(sx - f.x()) + Math.abs(sz - f.z()) + Math.abs(sy - f.y()) * 2;
@@ -991,17 +916,13 @@ public class LitematicaBuilder extends AbstractFieldModule {
         return new GoalNear(bx, by, bz, 0);
     }
 
-    /**
-     * Elytra travel: when the spot to stand at is well above (or far from) the bot, fly there instead of pillaring /
-     * bridging with scaffold. Picks a landing spot near {@code want} with open sky above it.
-     */
     private boolean tryFly(Config.Client.Extra.Litematica cfg, BuildPlan p, Placement want, GoalNear goal) {
         if (System.currentTimeMillis() < flyAgainAt || !BuildFlight.canFly()) return false;
         BlockPos f = playerFeet();
         int rise = goal.y() - f.y();
         double h = Math.hypot(goal.x() - f.x(), goal.z() - f.z());
         if (rise < cfg.elytraMinRise && rise > -cfg.elytraMinRise - 2 && h < cfg.elytraMinDistance) return false;
-        if (!skyAbove(f, goal.y() + 6)) return false;                                         // room to take off
+        if (!skyAbove(f, goal.y() + 6)) return false;
         int[] spot = landSpot(cfg, p, want.x(), want.y(), want.z(), goal.x(), goal.y(), goal.z(), true);
         if (spot == null) { dbg("elytra: no open spot to land near " + want.x() + "," + want.y() + "," + want.z()); return false; }
         boolean floor = !clickable(spot[0], spot[1] - 1, spot[2]);
@@ -1013,7 +934,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
         return true;
     }
 
-    /** Cleanup: fly to within reach of a scaffold block that's well above / below / far away (no new scaffold for it). */
     private boolean flyToRemove(BuildPlan p, BlockPos b) {
         var cfg = CONFIG.client.extra.litematica;
         if (System.currentTimeMillis() < flyAgainAt || !BuildFlight.canFly()) return false;
@@ -1030,16 +950,10 @@ public class LitematicaBuilder extends AbstractFieldModule {
         return true;
     }
 
-    // ---- elytra travel for the storage legs (LitematicaSupply)
-
     boolean flying() { return flight.active(); }
 
     void flightTick() { flight.tick(); }
 
-    /**
-     * Fly to near {@code t} (a storage area / chest) when it's far away; true if a flight started. Lands on open
-     * ground with a floor, within a few blocks of it.
-     */
     boolean flyNear(BlockPos t) {
         var cfg = CONFIG.client.extra.litematica;
         if (!cfg.elytraTravel || flight.active() || System.currentTimeMillis() < flyAgainAt || !BuildFlight.canFly()) return false;
@@ -1055,7 +969,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
                 if (!World.isChunkLoadedBlockPos(sx, sz)) continue;
                 for (int sy = t.y() + 3; sy >= t.y() - 6; sy--) {
                     if (!clickable(sx, sy - 1, sz) || !open(sx, sy, sz) || !open(sx, sy + 1, sz)) continue;
-                    // not a one-block pit (between chests, say): a glide lands within about half a block
                     if (!open(sx + 1, sy, sz) || !open(sx - 1, sy, sz) || !open(sx, sy, sz + 1) || !open(sx, sy, sz - 1)) continue;
                     boolean sky = true;
                     for (int up = 2; up <= 14 && sky; up++) if (!open(sx, sy + up, sz)) sky = false;
@@ -1065,7 +978,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
                     break;
                 }
             }
-        // not loaded yet (far away): fly to above it and come down on whatever is there
         if (best == null && !World.isChunkLoadedBlockPos(t.x(), t.z())) best = new int[]{t.x() + 2, t.y(), t.z() + 2};
         if (best == null || !skyAbove(f, Math.max(f.y(), best[1]) + 6)) return false;
         if (BARITONE.isActive()) BARITONE.stop();
@@ -1074,13 +986,11 @@ public class LitematicaBuilder extends AbstractFieldModule {
         return true;
     }
 
-    /** Open column over the bot from head height up to {@code toY} (the climb goes nearly straight up). */
     private static boolean skyAbove(BlockPos f, int toY) {
         for (int y = f.y() + 2; y <= Math.max(toY, f.y() + 4); y++) if (!open(f.x(), y, f.z())) return false;
         return true;
     }
 
-    /** A feet block near {@code want}, within reach of it, with two open cells, open sky above and either a floor or room for one. */
     private int @Nullable [] landSpot(Config.Client.Extra.Litematica cfg, BuildPlan p, int wantX, int wantY, int wantZ,
                                       int goalX, int goalY, int goalZ, boolean allowFloor) {
         double r = cfg.reach - 0.5, rSq = r * r;
@@ -1093,10 +1003,10 @@ public class LitematicaBuilder extends AbstractFieldModule {
             if (here != null && !p.done(here) || above != null && !p.done(above)) continue;
             boolean hasFloor = clickable(sx, sy - 1, sz);
             if (!hasFloor && !allowFloor) continue;
-            if (sx == wantX && sz == wantZ && sy - 1 == wantY) continue;     // standing on the block it's here to break
+            if (sx == wantX && sz == wantZ && sy - 1 == wantY) continue;
             if (!hasFloor) {
                 Placement fl = p.at(sx, sy - 1, sz);
-                if (fl != null || !open(sx, sy - 1, sz)) continue;           // don't put scaffold in a build cell
+                if (fl != null || !open(sx, sy - 1, sz)) continue;
             }
             boolean sky = true;
             for (int up = 2; up <= 7 && sky; up++) {
@@ -1115,12 +1025,10 @@ public class LitematicaBuilder extends AbstractFieldModule {
         return best;
     }
 
-    /** Pipelined-placing counters for status: sent, confirmed, timed out (rejected), waiting. */
     public String fastStats() {
         return fastSent + " sent, " + fastOk + " confirmed, " + fastLate + " rejected, " + fastPending.size() + " waiting";
     }
 
-    /** First open cell of the current layer (sweep order) we hold the item for and can reach from here. */
     private @Nullable Placement pickReachable(Config.Client.Extra.Litematica cfg, BuildPlan p) {
         double ex = CACHE.getPlayerCache().getX(), ey = CACHE.getPlayerCache().getY() + EYE, ez = CACHE.getPlayerCache().getZ();
         double reachSq = cfg.reach * cfg.reach;
@@ -1129,23 +1037,19 @@ public class LitematicaBuilder extends AbstractFieldModule {
             if (it == null || !haveItem(it)) continue;
             double dx = c.x() + 0.5 - ex, dy = c.y() + 0.5 - ey, dz = c.z() + 0.5 - ez;
             if (dx * dx + dy * dy + dz * dz > reachSq) continue;
-            if (insideBot(c.x(), c.y(), c.z())) continue;          // can't place into our own hitbox
-            if (fastPending.containsKey(c)) continue;              // sent, waiting for the server's answer
+            if (insideBot(c.x(), c.y(), c.z())) continue;
+            if (fastPending.containsKey(c)) continue;
             Recipe fr = firstRecipe(c);
-            if (fr != null && aimFrom(fr, c, ex, ey - EYE, ez) == null) continue;   // not from here
-            if (closesUsIn(p, c)) continue;                         // it'd box the bot in: place it from outside later
+            if (fr != null && aimFrom(fr, c, ex, ey - EYE, ez) == null) continue;
+            if (closesUsIn(p, c)) continue;
             return c;
         }
         return null;
     }
 
-    /**
-     * Lesson from the autocrafter (the bot walled itself in with glass and had to be dug out): refuse a placement
-     * that leaves the bot with no way out of the build — unless it's already boxed in (then refusing only stalls).
-     */
     private boolean closesUsIn(BuildPlan p, Placement c) {
         BlockPos f = playerFeet();
-        if (Math.abs(c.x() - f.x()) > 6 || Math.abs(c.z() - f.z()) > 6 || c.y() < f.y() - 1) return false;   // can't enclose us
+        if (Math.abs(c.x() - f.x()) > 6 || Math.abs(c.z() - f.z()) > 6 || c.y() < f.y() - 1) return false;
         if (EscapeCheck.trapped(p, f.x(), f.y(), f.z(), false, 0, 0, 0)) return false;
         boolean trap = EscapeCheck.trapped(p, f.x(), f.y(), f.z(), true, c.x(), c.y(), c.z());
         if (trap) {
@@ -1155,21 +1059,14 @@ public class LitematicaBuilder extends AbstractFieldModule {
         return trap;
     }
 
-    /**
-     * Where to stand to place {@code c}. The orientation comes from a separate rotation, so any side works; only the
-     * clicked face has to face the bot (Grim PositionPlace). That matters for blocks whose state comes from the clicked
-     * face (shulker boxes / rods / hoppers / wall mounts: that face's side; sideways logs: east-west or north-south of
-     * it; trapdoor bottoms: above it). {@code tries} widens the search and alternates sides.
-     */
     private GoalNear standGoal(Config.Client.Extra.Litematica cfg, Placement c, int tries) {
         Recipe r = firstRecipe(c);
         int range = cfg.approachRange + (tries > 2 ? 1 : 0);
         BuildPlan bp = plan;
         if (trapRefused.contains(c) && bp != null && tries % 2 == 1) {
-            return new GoalNear(c.x(), Math.min(bp.maxY() + 1, c.y() + 4), c.z(), 4);   // from on top, outside the pocket
+            return new GoalNear(c.x(), Math.min(bp.maxY() + 1, c.y() + 4), c.z(), 4);
         }
         if (r != null && singleLook.contains(c)) {
-            // single-look fallback: stand where looking at it gives the facing (a furnace facing east: from its east)
             int back = 2 + (tries > 2 ? 1 : 0);
             Direction look = switch (r.rule()) {
                 case HORIZONTAL, NEAREST, DOWNWARD, UPWARD -> r.dir();
@@ -1182,7 +1079,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
             };
             if (r.rule() == PlacementSolver.LookRule.DOWNWARD || r.rule() == PlacementSolver.LookRule.ROTATION16) {
                 return new GoalNear(c.x() - (look != null && look.getAxis().isHorizontal() ? look.x() : 0), c.y() + 1,
-                    c.z() - (look != null && look.getAxis().isHorizontal() ? look.z() : 0), 1);    // above it, looking down
+                    c.z() - (look != null && look.getAxis().isHorizontal() ? look.z() : 0), 1);
             }
             if (look != null && look.getAxis().isHorizontal()) return new GoalNear(c.x() - look.x() * back, c.y(), c.z() - look.z() * back, 2);
             if (look == Direction.UP || r.rule() == PlacementSolver.LookRule.UPWARD) return new GoalNear(c.x(), c.y() - 3, c.z(), 4);
@@ -1192,7 +1089,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
             Direction need = switch (r.mode()) {
                 case EXACT -> r.face();
                 case AXIS -> r.face().getAxis().isHorizontal() ? (tries % 2 == 0 ? r.face().invert() : r.face())
-                    : (tries % 2 == 0 ? Direction.DOWN : Direction.UP);     // upright: click its top or bottom
+                    : (tries % 2 == 0 ? Direction.DOWN : Direction.UP);
                 case UP_ONLY -> Direction.UP;
                 default -> null;
             };
@@ -1201,17 +1098,14 @@ public class LitematicaBuilder extends AbstractFieldModule {
                     int dy = switch (tries % 4) { case 2 -> 2; case 3 -> 3; case 0 -> -1; default -> 0; };
                     return new GoalNear(c.x() + need.x() * 2, c.y() + dy, c.z() + need.z() * 2, 3);
                 }
-                if (need == Direction.UP) return new GoalNear(c.x(), c.y() + 1, c.z(), 2);   // eyes above its top
-                return new GoalNear(c.x(), c.y() - 3, c.z(), 2);                            // eyes below its bottom
+                if (need == Direction.UP) return new GoalNear(c.x(), c.y() + 1, c.z(), 2);
+                return new GoalNear(c.x(), c.y() - 3, c.z(), 2);
             }
         }
-        // anywhere the cell is within reach: feet within ~3.5 of the block under it (eyes level with it); later
-        // tries move the centre up / down in case the pathfinder can't get to that height
         int dy = switch (tries) { case 2 -> 0; case 3 -> 2; case 4 -> 3; default -> -1; };
         return new GoalNear(c.x(), c.y() + dy, c.z(), Math.max(range * range, 12));
     }
 
-    /** Ways to place {@code c}; a double-chest half whose partner is already down joins exactly that chest. */
     private static List<Recipe> recipesFor(Placement c) {
         TargetState t = c.target();
         if (t == null) return List.of();
@@ -1229,18 +1123,13 @@ public class LitematicaBuilder extends AbstractFieldModule {
             && t.prop("facing").equals(TargetState.propOf(id, b, "facing"));
     }
 
-    /**
-     * Second half of a pair placed WITHOUT sneaking, letting vanilla join it on its own: it looks clockwise of its
-     * facing first (that's where a left half's partner is), then counter-clockwise (a right half's). Safe when that
-     * search can only find our partner — far fewer constraints on where the bot stands than the sneak-click join.
-     */
     private static boolean chestAutoJoin(Placement c) {
         TargetState t = c.target();
         if (t == null) return false;
         Direction pd = BuildPlan.chestPartnerDir(t);
         if (pd == null || !singleChestAt(c.x() + pd.x(), c.y(), c.z() + pd.z(), t)) return false;
         if ("left".equals(t.prop("type"))) return true;
-        Direction cw = pd.invert();               // a right half's clockwise side is opposite its partner
+        Direction cw = pd.invert();
         return !singleChestAt(c.x() + cw.x(), c.y(), c.z() + cw.z(), t);
     }
 
@@ -1288,7 +1177,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
                     return;
                 }
                 ItemData it = c.entry().placeItem();
-                if (it == null || !haveItem(it)) { clearCurrent(); return; }   // ran out mid-way: back to planning
+                if (it == null || !haveItem(it)) { clearCurrent(); return; }
                 if (!ensureHeld(it.id())) {
                     dbg("waiting to hold " + it.name() + " for " + c.entry() + " @" + c.x() + "," + c.y() + "," + c.z());
                     if (stepTicks > 60) clearCurrent();
@@ -1296,7 +1185,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
                 }
                 if (BARITONE.isActive()) BARITONE.stop();
                 click = aim(r, c);
-                if (click == null) {             // picked as reachable but no way to click it: don't loop on it forever
+                if (click == null) {
                     dbg("no click for " + c.entry() + " from here");
                     if (unplaceableFrom.merge(c, 1, Integer::sum) > 12) {
                         warn("Can't find a way to place {} at {} {} {}; skipping it for now.", c.entry(), c.x(), c.y(), c.z());
@@ -1310,14 +1199,12 @@ public class LitematicaBuilder extends AbstractFieldModule {
                 step = Step.ROTATE;
                 stepTicks = 0;
             }
-            case ROTATE -> {                     // the turn reaches the server with the next movement packet
+            case ROTATE -> {
                 if (click == null) { clearCurrent(); return; }
                 orient(click);
                 if (stepTicks >= 2) { step = Step.PLACE; stepTicks = 0; }
             }
             case PLACE -> {
-                // face + cursor come from where we stand now (PositionPlace); the orientation from the rotation the
-                // server already has, which must satisfy the recipe's look rule
                 PlacementSolver.Click k = aim(r, c);
                 if (k == null) { clearCurrent(); return; }
                 if (!r.rotationOk(BOT.getLastYaw(), BOT.getLastPitch())) {
@@ -1328,7 +1215,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
                         clearCurrent();
                         return;
                     }
-                    click = k;                   // drifted / turn didn't go out: turn again first
+                    click = k;
                     orient(k);
                     step = Step.ROTATE;
                     stepTicks = 0;
@@ -1343,13 +1230,11 @@ public class LitematicaBuilder extends AbstractFieldModule {
                     return;
                 }
                 click = k;
-                // the look at what we click must go out in this tick's movement packet (Grim RotationPlace checks the
-                // rotation right after the place): if another module owns this tick's input, don't place yet
                 if (!look(k)) { dbg("look request rejected; holding the place"); return; }
                 dbg(String.format("place face=%s cur=%.2f,%.2f,%.2f sent=%.1f/%.1f look=%.1f/%.1f split=%s %s",
                     k.face(), k.cx(), k.cy(), k.cz(), BOT.getLastYaw(), BOT.getLastPitch(), k.yaw(), k.pitch(), k.split(),
                     k.neighbour() ? "neighbour" : "air"));
-                if (k.neighbour()) {             // click the block behind, like a normal client
+                if (k.neighbour()) {
                     BOT.getInteractions().placeAgainst(c.x() - k.face().x(), c.y() - k.face().y(), c.z() - k.face().z(),
                         k.face(), k.cx(), k.cy(), k.cz());
                     neighbourPlaced++;
@@ -1361,7 +1246,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
                 }
                 if (k.split()) splitPlaced++;
                 clicksDone++;
-                fastTokens -= 1;                 // the server's budget is shared with the pipelined path
+                fastTokens -= 1;
                 step = Step.SETTLE;
                 stepTicks = 0;
             }
@@ -1373,7 +1258,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
                 Block b = BuildPlan.worldBlock(id);
                 if (t == null || p.done(c)) { finish(c, true); return; }
                 if (b != null && b.id() == t.block().id() && clicksDone < r.clicks()) {
-                    step = Step.PLACE;           // double slab, snow layers, pickles...: click into it again
+                    step = Step.PLACE;
                     stepTicks = 0;
                     return;
                 }
@@ -1387,9 +1272,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
                     dbg("got facing=" + TargetState.propOf(id, b, "facing") + " half=" + TargetState.propOf(id, b, "half")
                         + " axis=" + TargetState.propOf(id, b, "axis") + " type=" + TargetState.propOf(id, b, "type")
                         + " rotation=" + TargetState.propOf(id, b, "rotation"));
-                    // right block, wrong state (orientation): break it and place it again. First the same way but with a
-                    // single look that itself gives the facing (walking to the side it needs, the conservative way);
-                    // only if that is wrong too, the next way of placing it
                     if (cfg.fixMistakes && !singleLook.contains(c)) {
                         singleLook.add(c);
                         dbg("wrong state; retrying with a single look");
@@ -1405,9 +1287,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
                     breakAndSkip(c);
                     return;
                 }
-                if (b == null || b.isAir() || BLOCK_DATA.isReplaceable(id)) {    // rejected / lagged
-                    // An airplace into a cell the SERVER already holds a block in lands on the far side (cell + face):
-                    // don't fire a retry until we're sure the first one didn't go through late.
+                if (b == null || b.isAir() || BLOCK_DATA.isReplaceable(id)) {
                     if (stepTicks < cfg.settleTicks + 20) return;
                     if (click != null && !click.neighbour()) noteStray(c, click);
                     if (++attempts > cfg.maxPlaceRetries) {
@@ -1421,10 +1301,10 @@ public class LitematicaBuilder extends AbstractFieldModule {
                     stepTicks = 0;
                     return;
                 }
-                startBreak(c);                   // something else is there: clear it, then place
+                startBreak(c);
             }
             case TOGGLE -> {
-                click = null;                    // a toggle is a plain right-click: never sneaking (that would skip it)
+                click = null;
                 TargetState t = c.target();
                 int id = BuildPlan.worldState(c.x(), c.y(), c.z());
                 Block b = BuildPlan.worldBlock(id);
@@ -1436,7 +1316,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
                     finish(c, false);
                     return;
                 }
-                // right-click the placed block with the MAIN hand (vanilla only runs a block's own click action for it)
                 PlacementSolver.Click k = new PlacementSolver.Recipe(Direction.UP, PlacementSolver.FaceMode.ANY,
                     PlacementSolver.LookRule.NONE, null, 0, 0f, 1).clickFrom(
                     CACHE.getPlayerCache().getX(), CACHE.getPlayerCache().getY() + EYE, CACHE.getPlayerCache().getZ(), c.x(), c.y(), c.z());
@@ -1451,7 +1330,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
                 Block b = BuildPlan.worldBlock(id);
                 boolean clear = b == null || b.isAir() || BLOCK_DATA.isReplaceable(id);
                 if (clear) {
-                    if (clearTicks++ == 3 && !BARITONE.isActive()) BARITONE.pickup();   // get the dropped block back
+                    if (clearTicks++ == 3 && !BARITONE.isActive()) BARITONE.pickup();
                     if (clearTicks < 6 || clearTicks < 40 && BARITONE.isActive()) return;
                     if (BARITONE.isActive()) BARITONE.stop();
                     if (skipAfterBreak) {
@@ -1473,17 +1352,12 @@ public class LitematicaBuilder extends AbstractFieldModule {
                     p.skip(c);
                     clearCurrent();
                 } else if (!BARITONE.isActive() && stepTicks % 40 == 0) {
-                    breakAt(new BlockPos(c.x(), c.y(), c.z()), true);   // the break request ended without clearing it
+                    breakAt(new BlockPos(c.x(), c.y(), c.z()), true);
                 }
             }
         }
     }
 
-    /**
-     * Lesson from the autocrafter: an airplace whose cell the server sees as occupied (a late earlier place, our cache
-     * behind) puts the block in the next cell over, on the side of the clicked face. Check that cell: if it now holds
-     * what we were placing and the schematic wants something else there, remember it — it's broken at the end.
-     */
     private void noteStray(Placement c, PlacementSolver.Click k) {
         int x = c.x() + k.face().x(), y = c.y() + k.face().y(), z = c.z() + k.face().z();
         TargetState t = c.target();
@@ -1492,7 +1366,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         if (there.id() != t.block().id()) return;
         BuildPlan p = plan;
         Placement at = p != null ? p.at(x, y, z) : null;
-        if (at != null && at.target() != null && at.target().block().id() == there.id()) return;   // belongs there
+        if (at != null && at.target() != null && at.target().block().id() == there.id()) return;
         long key = ((long) (x & 0x3FFFFFF) << 38) | ((long) (z & 0x3FFFFFF) << 12) | (y & 0xFFF);
         if (strays.add(key)) warn("Misplaced {} at {} {} {} (airplace landed a cell over); it'll be removed.", t.blockName(), x, y, z);
     }
@@ -1519,7 +1393,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
     }
 
     private void startBreak(Placement c) {
-        if (breaks.merge(c, 1, Integer::sum) > 3) {      // never grind through materials on one stubborn cell
+        if (breaks.merge(c, 1, Integer::sum) > 3) {
             warn("Broke and re-placed {} at {} {} {} three times; taking it out and leaving the cell empty.", c.entry(), c.x(), c.y(), c.z());
             breakAndSkip(c);
             return;
@@ -1528,7 +1402,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         clearTicks = 0;
         step = Step.BREAK;
         stepTicks = 0;
-        MovementHelper.BREAK_VETO = null;    // the break target is a build cell; the veto is for pathing only
+        MovementHelper.BREAK_VETO = null;
         breakAt(new BlockPos(c.x(), c.y(), c.z()), true);
         MovementHelper.BREAK_VETO = this::vetoBreak;
     }
@@ -1545,12 +1419,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
         return aimFrom(r, c, CACHE.getPlayerCache().getX(), CACHE.getPlayerCache().getY(), CACHE.getPlayerCache().getZ());
     }
 
-    /**
-     * The click for {@code c} from feet (px,py,pz). Two things Grim measures that the plain solver doesn't know about:
-     * a sneaking player's eyes are lower (1.27, so aim and reach are worked out from there, or the look misses
-     * — RotationPlace — / the click is too far — FarPlace), and a neighbour click is measured to the block behind,
-     * which can be a block further away than the cell (fall back to airplace when that's out of reach).
-     */
     private PlacementSolver.@Nullable Click aimFrom(Recipe r, Placement c, double px, double py, double pz) {
         double reach = CONFIG.client.extra.litematica.reach;
         boolean single = singleLook.contains(c);
@@ -1562,13 +1430,12 @@ public class LitematicaBuilder extends AbstractFieldModule {
             if (k != null && !needsSneak(c, k)) k = r.clickFrom(px, py + EYE, pz, c.x(), c.y(), c.z(), single, null);
         }
         if (k != null && clickDistance(k, c, px, py + eye, pz) > reach) {
-            k = r.clickFrom(px, py + eye, pz, c.x(), c.y(), c.z(), single, null);              // airplace, nearer
+            k = r.clickFrom(px, py + eye, pz, c.x(), c.y(), c.z(), single, null);
             if (k != null && clickDistance(k, c, px, py + eye, pz) > reach) k = null;
         }
         return k;
     }
 
-    /** Eyes to the clicked point (on the cell, or on the block behind it for a neighbour click). */
     private static double clickDistance(PlacementSolver.Click k, Placement c, double ex, double ey, double ez) {
         int qx = c.x(), qy = c.y(), qz = c.z();
         if (k.neighbour()) { qx -= k.face().x(); qy -= k.face().y(); qz -= k.face().z(); }
@@ -1576,20 +1443,12 @@ public class LitematicaBuilder extends AbstractFieldModule {
         return Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
 
-    /** Neighbour-click candidates for the solver (null = airplace only). */
     private PlacementSolver.@Nullable NeighbourProbe probe() {
         return CONFIG.client.extra.litematica.neighbourClick ? (x, y, z, f) -> clickable(x, y, z, f) && !interactive(x, y, z) : null;
     }
 
-    /** A block it can place against: a solid full cube that isn't replaced when clicked (ones that open / toggle on
-     *  a click — barrels, crafters, dispensers... — are clicked while sneaking, so vanilla places instead). */
     static boolean clickable(int x, int y, int z) { return clickable(x, y, z, Direction.UP); }
 
-    /**
-     * Face {@code face} of the block at (x,y,z) can be placed against: the block isn't replaced by a click, and its
-     * collision shape reaches that face of the cell (so Grim's PositionPlace plane and our cursor are where we think:
-     * a hopper's top, any face of a full cube — not a chest's inset sides or lowered lid).
-     */
     static boolean clickable(int x, int y, int z, Direction face) {
         int id = World.getBlockStateId(x, y, z);
         Block b = BuildPlan.worldBlock(id);
@@ -1603,10 +1462,9 @@ public class LitematicaBuilder extends AbstractFieldModule {
             maxX = Math.max(maxX, cb.maxX()); maxY = Math.max(maxY, cb.maxY()); maxZ = Math.max(maxZ, cb.maxZ());
         }
         boolean full = minX <= 1e-4 && minY <= 1e-4 && minZ <= 1e-4 && maxX >= 1 - 1e-4 && maxY >= 1 - 1e-4 && maxZ >= 1 - 1e-4;
-        return full;                       // union spans the whole cell: every face plane is the cell's
+        return full;
     }
 
-    /** True if clicking the block at (x,y,z) would open / toggle it (so the click must be made sneaking). */
     static boolean interactive(int x, int y, int z) {
         Block b = World.getBlock(x, y, z);
         String n = b.name();
@@ -1621,18 +1479,15 @@ public class LitematicaBuilder extends AbstractFieldModule {
         "jukebox", "respawn_anchor", "sign", "campfire", "composter", "cauldron", "bookshelf", "decorated_pot", "flower_pot",
         "redstone_wire", "command_block", "structure_block", "jigsaw", "vault", "trial_spawner", "beehive", "bee_nest"};
 
-    /** Look at the click point (Grim's RotationPlace checks the rotation right after a place hits the block). */
     private boolean look(PlacementSolver.Click k) {
         return INPUTS.submit(InputRequest.builder().owner(this).priority(ACTION_PRIORITY).input(sneakInput()).yaw(k.yaw()).pitch(k.pitch()).build())
             != com.aquarius.feature.player.InputRequestFuture.rejected;
     }
 
-    /** Turn to the orientation rotation (the server orients the placed block by the rotation it has at the place). */
     private void orient(PlacementSolver.Click k) {
         INPUTS.submit(InputRequest.builder().owner(this).priority(ACTION_PRIORITY).input(sneakInput()).yaw(k.oyaw()).pitch(k.opitch()).build());
     }
 
-    /** Chests are placed sneaking, so they only ever join the chest we mean them to (see PlacementSolver.chestPair). */
     private com.aquarius.feature.player.@Nullable Input sneakInput() {
         Placement c = current;
         TargetState t = c != null ? c.target() : null;
@@ -1662,7 +1517,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
         return findInInv(s -> matchesName(s, it.name())) != -1;
     }
 
-    /** Get item {@code itemId} into the main hand. True once it's held; false while a swap is in flight. */
     boolean ensureHeld(int itemId) {
         var pc = CACHE.getPlayerCache();
         var inv = pc.getPlayerInventory();
@@ -1682,7 +1536,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
         return false;
     }
 
-    /** A hotbar slot to pull a material into: an empty one, else 1-5 (0/6/8 are the pathfinder's tool + scaffold). */
     private int hotbarButtonForSwap() {
         var inv = CACHE.getPlayerCache().getPlayerInventory();
         for (int s = 37; s <= 41; s++) if (inv.get(s) == Container.EMPTY_STACK) return s - 36;
@@ -1699,10 +1552,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         INVENTORY.submit(InventoryActionRequest.builder().owner(this).actions(actions).priority(ACTION_PRIORITY).build());
     }
 
-    // ---------------------------------------------------------------- out of material
-
     private void outOfMaterial(Config.Client.Extra.Litematica cfg, BuildPlan p) {
-        // first: a carried shulker that has it, else a trip to the storage chests
         if (supply.begin(p)) {
             if (BARITONE.isActive()) BARITONE.stop();
             moveGoal = null;
@@ -1714,7 +1564,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         for (Schematic.MaterialEntry m : p.remainingMaterials()) {
             if (layer.contains(m.item()) && countInInv(s -> matchesName(s, m.item())) == 0) need.put(m.item(), m.count());
         }
-        if (need.isEmpty()) { visitedContainers.clear(); return; }      // nothing actually missing: re-plan
+        if (need.isEmpty()) { visitedContainers.clear(); return; }
         if ("continue".equalsIgnoreCase(cfg.onMissing)) {
             int n = 0;
             for (String item : need.keySet()) n += p.skipMissing(item, Integer.MAX_VALUE);
@@ -1747,8 +1597,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
             .description("Still needed for the rest of the build:\n" + sb + "\nThe bot " + what + ".")
             .errorColor());
     }
-
-    // ---------------------------------------------------------------- cleanup + complete
 
     private final Set<Long> preexistingOther = new HashSet<>();
     private final Set<String> buildMaterials = new HashSet<>();
@@ -1787,7 +1635,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         Schematic sc = schematic;
         if (sc != null) for (var o : sc.extras().others()) schematicOther.add(pack(p.minX() + o.x(), p.minY() + o.y(), p.minZ() + o.z()));
         cleanupQueue.clear();
-        for (long k : strays) {                  // misplaced blocks first (they may matter to the circuit)
+        for (long k : strays) {
             int x = (int) (k >> 38), z = (int) ((k << 26) >> 38), y = (int) ((k << 52) >> 52);
             if (!World.getBlock(x, y, z).isAir()) cleanupQueue.add(new BlockPos(x, y, z));
         }
@@ -1846,7 +1694,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
     private boolean approaching = false;
 
     private void cleanupTick(BuildPlan p) {
-        if (flight.active()) {                   // flying to scaffold that's high up / far away
+        if (flight.active()) {
             flight.tick();
             if (!flight.active()) {
                 cleanTicks = 0;
@@ -1897,7 +1745,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
             approaching = true;
             if (CONFIG.client.extra.litematica.elytraTravel) {
                 if (flyToRemove(p, cleaning)) return;
-                // flying builds: don't pillar up from the ground just to take scaffold down
                 if (cleaning.y() - playerFeet().y() >= CONFIG.client.extra.litematica.elytraMinRise) {
                     warn("Leaving the scaffold at {} {} {}: too high to walk to and can't fly there from here.", cleaning.x(), cleaning.y(), cleaning.z());
                     approaching = false;
@@ -1936,8 +1783,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
         }
     }
 
-    // ---------------------------------------------------------------- restock (nearby chests / placed shulkers)
-
     private void beginRestock(BuildPlan p) {
         Set<String> need = new HashSet<>();
         for (Schematic.MaterialEntry m : p.remainingMaterials()) need.add(m.item());
@@ -1954,7 +1799,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         switch (restockPhase) {
             case FIND -> {
                 BlockPos c = nearestUnvisitedContainer(cfg);
-                if (c == null) { phase = Phase.BUILD; return; }           // build tick decides: more stock or missing
+                if (c == null) { phase = Phase.BUILD; return; }
                 restockContainer = c;
                 visitedContainers.add(c);
                 restockGoal = pathToNear(c);
@@ -2008,7 +1853,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         double bestD = Double.MAX_VALUE;
         for (BlockPos b : all) {
             if (visitedContainers.contains(b)) continue;
-            if (p != null && p.at(b.x(), b.y(), b.z()) != null) continue;   // part of the build itself
+            if (p != null && p.at(b.x(), b.y(), b.z()) != null) continue;
             double d = distToBot(b);
             if (d < bestD) { bestD = d; best = b; }
         }
@@ -2024,8 +1869,6 @@ public class LitematicaBuilder extends AbstractFieldModule {
         String n = itemName(s);
         return n != null && (neededItems.contains(n) || n.equals(CONFIG.client.extra.litematica.scaffoldItem));
     }
-
-    // ---------------------------------------------------------------- ProxyBridge "open apps"
 
     private List<BridgeWaypoint> waypoints() {
         BuildPlan p = plan;

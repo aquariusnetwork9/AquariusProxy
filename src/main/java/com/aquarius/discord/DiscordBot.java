@@ -78,8 +78,6 @@ public class DiscordBot {
             of(SessionInvalidateEvent.class, e -> DISCORD_LOG.info("Session invalidated")),
             of(StatusChangeEvent.class, e -> DISCORD_LOG.debug("JDA Status: {}", e.getNewStatus()))
         );
-        // Interactive module control panels (buttons / dropdowns / modals). Each registers under its own class as
-        // the owner key so its prefix-routed handlers never collide with each other or the subscription above.
         for (DiscordPanel panel : Panels.ALL) {
             jdaEventBus.subscribe(panel.getClass(), panel.listeners().toArray(new EventConsumer[0]));
         }
@@ -207,7 +205,6 @@ public class DiscordBot {
         EVENT_BUS.postAsync(new DiscordMainChannelCommandReceivedEvent(event));
     }
 
-    /** Save any {@code .litematic} / {@code .nbt} attachments to the Litematica schematics dir for the builder. */
     private void handleSchematicUploads(final MessageReceivedEvent event) {
         final java.io.File dir = new java.io.File(CONFIG.client.extra.litematica.schematicsDir);
         for (final var att : event.getMessage().getAttachments()) {
@@ -455,7 +452,6 @@ public class DiscordBot {
         EVENT_BUS.postAsync(new MainChannelMessageSentEvent(embed, message));
     }
 
-    /** Post an embed to a specific channel id; falls back to the main channel if it can't be resolved. */
     public void sendEmbedMessageToChannelId(@Nullable String channelId, Embed embed) {
         if (channelId != null && !channelId.isBlank() && jda != null) {
             var channel = jda.getTextChannelById(channelId);
@@ -464,11 +460,6 @@ public class DiscordBot {
         sendEmbedMessage(embed);
     }
 
-    /**
-     * Post an embed to a specific channel id with <b>no</b> main-channel fallback: if the id is unset or can't be
-     * resolved the message is silently dropped. Used by the members-channel mirror, where a misconfigured id must
-     * never echo a (scrubbed) copy back into the admin channel.
-     */
     public void sendEmbedMessageToChannelIdOrDrop(@Nullable String channelId, Embed embed) {
         if (channelId == null || channelId.isBlank() || jda == null) return;
         var channel = jda.getTextChannelById(channelId);
@@ -509,19 +500,16 @@ public class DiscordBot {
         sendMessageTo(relayChannel, message);
     }
 
-    /** Post an interactive module control panel to the main channel. Returns false if the bot isn't running. */
     public boolean openPanel(DiscordPanel panel) {
         if (!isRunning() || mainChannel == null) return false;
         panel.open(mainChannel);
         return true;
     }
 
-    /** Post the interactive trip-planner panel (dropdown + coords modal + launch buttons) to the main channel. */
     public boolean openTripPanel() {
         return openPanel(Panels.TRIP);
     }
 
-    /** Post the interactive whisper-control panel (handler toggle + patrol/mine presets) to the main channel. */
     public boolean openWhisperControlPanel() {
         return openPanel(Panels.WHISPER);
     }

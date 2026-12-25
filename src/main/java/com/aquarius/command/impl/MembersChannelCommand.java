@@ -17,12 +17,6 @@ import static com.aquarius.command.brigadier.ToggleArgumentType.getToggle;
 import static com.aquarius.command.brigadier.ToggleArgumentType.toggle;
 import static java.util.Arrays.asList;
 
-/**
- * Configures the read-only Discord <b>members channel</b> ({@code CONFIG.discord.membersChannel}): a second
- * channel that mirrors a curated, coordinate-scrubbed subset of notifications for non-admin members. RBAC-gated
- * — the channel carries an audience role and each notice / sensitive detail carries a minimum role. Commands are
- * never accepted in that channel; this command (admin-only, terminal/Discord admin channel) drives its config.
- */
 public class MembersChannelCommand extends Command {
     private static final Pattern CHANNEL_ID_PATTERN = Pattern.compile("<#\\d+>");
     private static final String ROLE_HINT = "none / guest / user / operator / admin";
@@ -172,13 +166,10 @@ public class MembersChannelCommand extends Command {
         c.getEmbed().primaryColor();
     }
 
-    // ---------------------------------------------------------------- helpers
-
     private static String role(final com.mojang.brigadier.context.CommandContext<CommandContext> c) {
         return getString(c, "role").trim().toLowerCase(Locale.ROOT);
     }
 
-    /** Emit a standalone error embed (suppresses the default status dump and keeps the error color). */
     private static void fail(final com.mojang.brigadier.context.CommandContext<CommandContext> c, String title, String desc) {
         c.getSource().getData().put("noDefaultEmbed", true);
         c.getSource().getEmbed().title(title).description(desc).errorColor();

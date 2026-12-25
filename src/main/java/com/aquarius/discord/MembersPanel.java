@@ -19,14 +19,6 @@ import java.util.Locale;
 
 import static com.aquarius.Globals.CONFIG;
 
-/**
- * Discord interactive panel for the read-only members channel ({@code CONFIG.discord.membersChannel}) — the
- * Discord-shaped counterpart to the {@code /members} command. Lets an admin, from chat: toggle the feed, set the
- * channel (modal), pick the audience role, cycle the coords / proxy-IP visibility thresholds, and set each
- * notice's minimum role (pick a notice, then pick its role). All controls mutate the config directly (the config
- * IS the panel state); the only extra state is the in-memory {@link #selectedNotice}. Owner-gated and
- * prefix-routed by {@link DiscordPanel}. Posted with {@code members panel}.
- */
 public final class MembersPanel extends DiscordPanel {
 
     private static final String PREFIX = "members:";
@@ -39,14 +31,11 @@ public final class MembersPanel extends DiscordPanel {
     private static final String[] THRESHOLD_ROLES = {"guest", "user", "operator", "admin"};
     private static final String[] NOTICES = {"online", "offline", "queue", "prio", "pearlpull", "visualrange"};
 
-    /** Which notice the admin is currently editing (in-memory UI state only). */
     private String selectedNotice;
 
     @Override protected String prefix() { return PREFIX; }
 
     private static Config.Discord.MembersChannel cfg() { return CONFIG.discord.membersChannel; }
-
-    // ---------------------------------------------------------------- render
 
     @Override
     protected Embed embed() {
@@ -113,8 +102,6 @@ public final class MembersPanel extends DiscordPanel {
             .build();
     }
 
-    // ---------------------------------------------------------------- interactions
-
     @Override
     protected boolean onButton(ButtonInteractionEvent e) {
         var cfg = cfg();
@@ -163,8 +150,6 @@ public final class MembersPanel extends DiscordPanel {
         return true;
     }
 
-    // ---------------------------------------------------------------- helpers
-
     private static String noticeRole(String notice) {
         return switch (notice) {
             case "online" -> cfg().onlineRole;
@@ -193,7 +178,6 @@ public final class MembersPanel extends DiscordPanel {
         return (role == null || role.isBlank() || role.equalsIgnoreCase("off")) ? "off" : role;
     }
 
-    /** Cycle a threshold role guest→user→operator→admin→guest. */
     private static String cycle(String role) {
         String r = role == null ? "" : role.toLowerCase(Locale.ROOT);
         return switch (r) {

@@ -13,7 +13,6 @@ import io.netty.handler.codec.http.HttpServerCodec;
 
 import static com.aquarius.Globals.SERVER_LOG;
 
-/** Minimal netty HTTP server hosting the RBAC command API. Localhost-bound by default (see config). */
 public class CommandHttpServer {
     private EventLoopGroup bossGroup;
     private EventLoopGroup workerGroup;
@@ -31,7 +30,7 @@ public class CommandHttpServer {
                     @Override
                     protected void initChannel(final SocketChannel ch) {
                         ch.pipeline().addLast(new HttpServerCodec());
-                        ch.pipeline().addLast(new HttpObjectAggregator(1 << 20)); // 1 MiB max request
+                        ch.pipeline().addLast(new HttpObjectAggregator(1 << 20));
                         ch.pipeline().addLast(new CommandHttpHandler());
                     }
                 });

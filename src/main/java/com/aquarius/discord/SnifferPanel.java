@@ -18,12 +18,6 @@ import java.util.List;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
 
-/**
- * Discord interactive panel for the packet sniffer ({@link AquariusSniffer}; config under
- * {@code CONFIG.client.extra.aquariusMiner.sniff*}): direction + template dropdowns, enabled/live/body toggles,
- * a filter modal, and dump / clear / timed-capture buttons. Posted with {@code .aqm sniff panel}; shared plumbing
- * lives in {@link DiscordPanel}.
- */
 public final class SnifferPanel extends DiscordPanel {
 
     private static final String PREFIX = "snf:";

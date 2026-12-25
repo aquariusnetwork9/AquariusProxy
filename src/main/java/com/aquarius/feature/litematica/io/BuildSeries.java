@@ -170,11 +170,8 @@ public final class BuildSeries {
         });
     }
 
-    // ---------------------------------------------------------------- shared storage view
-
     public static final String STORAGE = "storage.json";
 
-    /** One storage slot as a bot last saw it: a filled shulker (its contents) or a loose stack. */
     public static final class Slot {
         public int slot;
         public boolean shulker;
@@ -183,18 +180,15 @@ public final class BuildSeries {
         public Slot(int slot, boolean shulker, Map<String, Integer> items) { this.slot = slot; this.shulker = shulker; this.items = new LinkedHashMap<>(items); }
     }
 
-    /** What one chest held when a bot last opened it, and when. */
     public static final class ChestView {
         public long seen;
         public String bot;
-        /** Slots in the chest window (54 = a double chest; the view covers both halves). */
         public int size;
         public List<Slot> slots = new ArrayList<>();
         public ChestView() {}
         public ChestView(long seen, String bot, int size, List<Slot> slots) { this.seen = seen; this.bot = bot; this.size = size; this.slots = slots; }
     }
 
-    /** What one bot holds (inventory + carried shulkers + ender chest) and what its current part still needs. */
     public static final class BotView {
         public long seen;
         public int part = -1;
@@ -204,13 +198,10 @@ public final class BuildSeries {
     }
 
     public static final class StorageView {
-        /** "x,y,z" -> the newest view of that chest any bot of the fleet has had. */
         public Map<String, ChestView> chests = new LinkedHashMap<>();
-        /** bot name -> what it holds and still needs (for the material check). */
         public Map<String, BotView> bots = new LinkedHashMap<>();
     }
 
-    /** The fleet's shared view of the storage (empty when nobody has written one yet). */
     public static StorageView readStorage(Path dir) throws IOException {
         Path f = dir.resolve(STORAGE);
         if (!Files.exists(f)) return new StorageView();
@@ -224,7 +215,6 @@ public final class BuildSeries {
         }
     }
 
-    /** Merge chest views in: each replaces the stored one only if it is newer. */
     public static void writeStorage(Path dir, Map<String, ChestView> views) throws IOException { writeStorage(dir, views, null, null); }
 
     public static void writeStorage(Path dir, Map<String, ChestView> views, String bot, BotView me) throws IOException {

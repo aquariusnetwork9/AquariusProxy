@@ -13,10 +13,6 @@ import static com.mojang.brigadier.arguments.IntegerArgumentType.getInteger;
 import static com.mojang.brigadier.arguments.IntegerArgumentType.integer;
 import static com.aquarius.Globals.MODULE;
 
-/**
- * {@code .boat} — drive a boat the bot is seated in. Phase 1 = manual steering to validate the physics port; the
- * autopilot ({@code .boat goto}) steers toward an open-water coordinate. See {@link Boat}.
- */
 public class BoatCommand extends Command {
 
     @Override

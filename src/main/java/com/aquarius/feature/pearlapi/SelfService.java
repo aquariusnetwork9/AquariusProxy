@@ -21,15 +21,9 @@ import java.util.concurrent.TimeUnit;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE_LOG;
 
-/**
- * Self-service tokens. The client mod proves the player owns their Minecraft account the same way
- * a server does on join: the mod calls Mojang's session server "join" with a one-time serverId we hand
- * out, then we ask Mojang "hasJoined" for that name + serverId. The player's access token never reaches us.
- */
 public final class SelfService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String HAS_JOINED = "https://sessionserver.mojang.com/session/minecraft/hasJoined";
-    /** serverId -> lowercase player name. One use, 2 minute lifetime. */
     private static final Cache<String, String> CHALLENGES = CacheBuilder.newBuilder()
         .expireAfterWrite(2, TimeUnit.MINUTES)
         .maximumSize(10_000)
@@ -50,16 +44,12 @@ public final class SelfService {
         return serverId;
     }
 
-    /**
-     * Checks the challenge with Mojang, applies the eligibility rule and cooldown, then issues a token.
-     * @param hasPearls returns true if the (Mojang-confirmed) name has at least one pearl on this bot
-     */
     public static Result verifyAndIssue(String playerName, String serverId, java.util.function.Predicate<String> hasPearls) {
         String expected = serverId == null ? null : CHALLENGES.getIfPresent(serverId);
         if (expected == null || !expected.equals(playerName.toLowerCase(Locale.ROOT))) {
             return Result.error(400, "Challenge expired or invalid, try again");
         }
-        CHALLENGES.invalidate(serverId); // one use only
+        CHALLENGES.invalidate(serverId);
 
         String confirmedName;
         try {
@@ -68,7 +58,7 @@ public final class SelfService {
             var request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10))
                 .header("User-Agent", "AquariusProxy-PearlApi").GET().build();
             var response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() >= 500) { // Mojang hiccup: retry once
+            if (response.statusCode() >= 500) {
                 Thread.sleep(1000);
                 response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
             }

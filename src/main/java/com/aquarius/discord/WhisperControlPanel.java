@@ -14,11 +14,6 @@ import java.util.List;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
 
-/**
- * Discord interactive panel for {@link com.aquarius.module.impl.WhisperControl}: toggle the handler + follow-killaura,
- * set the follow radius / come threshold, and set the patrol + mine presets that the {@code patrol} / {@code mine}
- * whisper verbs use. All controls mutate {@code CONFIG.client.extra.whisperControl.*} directly. Posted with {@code wc panel}.
- */
 public final class WhisperControlPanel extends DiscordPanel {
 
     private static final String PREFIX = "wc:";
@@ -71,8 +66,6 @@ public final class WhisperControlPanel extends DiscordPanel {
         );
     }
 
-    // ---------------------------------------------------------------- modals
-
     private Modal followRadiusModal() {
         TextInput r = TextInput.create("wc:frval", TextInputStyle.SHORT).setRequired(true)
             .setValue(String.valueOf(CONFIG.client.extra.whisperControl.followRadius))
@@ -109,8 +102,6 @@ public final class WhisperControlPanel extends DiscordPanel {
         return Modal.create(MMODAL, "Mine box")
             .addComponents(Label.of("Corner 1 (x z)", c1), Label.of("Corner 2 (x z)", c2), Label.of("Y range (minY maxY)", yr)).build();
     }
-
-    // ---------------------------------------------------------------- handlers
 
     @Override
     protected boolean onButton(ButtonInteractionEvent e) {
@@ -173,7 +164,6 @@ public final class WhisperControlPanel extends DiscordPanel {
         return true;
     }
 
-    /** Parse exactly {@code n} whitespace-separated whole numbers, or null. */
     private static int[] ints(String s, int n) {
         String[] t = s.trim().split("\\s+");
         if (t.length != n) return null;

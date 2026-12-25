@@ -18,11 +18,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.function.Predicate;
 
-/**
- * Daily JSON-lines files at plugins/AquariusSentry/logs/YYYY-MM-DD.jsonl (UTC dates), plus an in-memory
- * buffer of the latest events for the sentry commands. Only touched from the sentry worker thread, except
- * {@link #recent}, which is synchronized.
- */
 public final class EventLog {
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
     private static final int RECENT_MAX = 2000;
@@ -78,7 +73,6 @@ public final class EventLog {
         return written;
     }
 
-    /** Newest first. */
     public List<SentryEvent> recent(int max, Predicate<SentryEvent> filter) {
         List<SentryEvent> out = new ArrayList<>();
         synchronized (recent) {

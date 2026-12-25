@@ -34,14 +34,8 @@ import static com.aquarius.Globals.PLAYER_LISTS;
 import static com.aquarius.command.brigadier.ToggleArgumentType.getToggle;
 import static com.aquarius.command.brigadier.ToggleArgumentType.toggle;
 
-/**
- * Manage the RBAC system: roles, per-user assignments, and API tokens. Admin-only (MANAGE category → command.manage,
- * which only admin holds — the permission system is admin-exclusive). Both the Discord panel and the ProxyBridge mod
- * GUI drive these operations (directly or via the HTTP /command API).
- */
 public class PermsCommand extends Command {
     private static final SecureRandom RANDOM = new SecureRandom();
-    /** Compact (no HTML-escaping, no pretty-print) so {@code perms export} emits single-line JSON for the mod GUI. */
     private static final Gson EXPORT_GSON = new GsonBuilder().disableHtmlEscaping().create();
 
     private static PermissionsConfig cfg() {
@@ -270,8 +264,6 @@ public class PermsCommand extends Command {
                 .executes(c -> { return migrate(c.getSource(), false); })
                 .then(literal("apply").executes(c -> { return migrate(c.getSource(), true); })))
             .then(literal("export").executes(c -> {
-                // Structured JSON snapshot for the ProxyBridge mod GUI (read via the HTTP /command API). Token
-                // counts only, never the hashes. Emitted as the embed description so the API flattens it to one line.
                 c.getSource().setSensitiveInput(true);
                 c.getSource().getEmbed()
                     .title("perms-export")

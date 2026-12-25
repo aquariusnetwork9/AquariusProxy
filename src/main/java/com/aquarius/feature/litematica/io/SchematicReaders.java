@@ -95,8 +95,6 @@ public final class SchematicReaders {
         }
     }
 
-    // ------------------------------------------------------------------ litematic (multi-region, zero-copy)
-
     private static final class Region {
         int minX, minY, minZ, sx, sy, sz, bits;
         long mask;
@@ -190,8 +188,6 @@ public final class SchematicReaders {
         return v;
     }
 
-    // ------------------------------------------------------------------ vanilla structure .nbt
-
     public static Volume structure(CompoundTag root, String name) throws LitematicaParseException {
         ListTag<IntTag> size = root.getListTag("size", IntTag.class);
         if (size == null || size.size() < 3) throw new LitematicaParseException("Structure has no size");
@@ -228,8 +224,6 @@ public final class SchematicReaders {
         }
         return v;
     }
-
-    // ------------------------------------------------------------------ Sponge .schem v1/v2/v3
 
     public static Volume sponge(CompoundTag root, String name) throws LitematicaParseException {
         CompoundTag s = root.getCompoundTag("Schematic") != null ? root.getCompoundTag("Schematic") : root;

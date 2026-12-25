@@ -15,17 +15,7 @@ import static com.aquarius.Globals.MODULE;
 import static com.aquarius.command.brigadier.CustomStringArgumentType.getString;
 import static com.aquarius.command.brigadier.CustomStringArgumentType.wordWithChars;
 
-/**
- * Self-scoped pearl pull for non-admin members: pulls the <b>caller's own</b> stored pearl (PearlPlus), gated by
- * RBAC {@code pearl.pull} rather than owner/{@code command.manage}. The caller's identity is the resolved command
- * subject — their token's subject over the HTTP command API, or the player in-game — so a member can pull without
- * naming themselves and without being the account owner. This is the member-facing counterpart to the owner-only
- * {@code pearlplus load <name> <id>}; together with the ProxyBridge channel it lets a remote member (token + IP)
- * pull their pearl entirely over the backend. Shares {@link AutoLoadModule#requestPull} with the whisper path.
- */
 public class PearlPullCommand extends Command {
-
-    /** Member-facing: only requires {@code pearl.pull} (gated by the central command gate when RBAC is enabled). */
     @Override
     public String requiredPermission(final List<String> commandPath) {
         return "pearl.pull";

@@ -91,14 +91,10 @@ public class ToolSet {
         return best - 36;
     }
 
-    /** Best hotbar slot (0-8) for breaking {@code b} using only NON-silk tools (fortune/plain), by break speed.
-     *  -1 if the hotbar holds no non-silk tool. Mirrors the miner's silk reservation for fortune ore runs. */
     public int getBestNonSilkSlot(Block b) {
         return bestSlotMatchingSilk(b, false);
     }
 
-    /** Best hotbar slot (0-8) for breaking {@code b} using only SILK-TOUCH tools, by break speed.
-     *  -1 if the hotbar holds no silk-touch tool. */
     public int getBestSilkSlot(Block b) {
         return bestSlotMatchingSilk(b, true);
     }

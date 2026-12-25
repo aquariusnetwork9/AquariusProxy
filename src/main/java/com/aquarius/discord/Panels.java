@@ -2,11 +2,6 @@ package com.aquarius.discord;
 
 import java.util.List;
 
-/**
- * Singleton registry of the interactive Discord control panels. {@link DiscordBot} subscribes each panel's
- * listeners onto the JDA event bus (one owner key per panel, so their prefix-routed handlers never collide),
- * and module commands post a panel via {@code DISCORD.openPanel(Panels.XXX)}.
- */
 public final class Panels {
     private Panels() {}
 
@@ -23,7 +18,6 @@ public final class Panels {
     public static final WhisperControlPanel WHISPER = new WhisperControlPanel();
     public static final LitematicaPanel LITEMATICA = new LitematicaPanel();
 
-    /** All panels, in registration order. */
     public static final List<DiscordPanel> ALL =
         List.of(TRIP, REGEAR, MINER, ENCHANTER, KITMAKER, PEARLDROP, TRADER, SNIFFER, PERMS, MEMBERS, WHISPER, LITEMATICA);
 }

@@ -13,7 +13,6 @@ public class ALUseItemHandler implements PacketHandler<ServerboundUseItemPacket,
     @Override
     public ServerboundUseItemPacket apply(final ServerboundUseItemPacket packet, final ServerSession session) {
         if (!CONFIG.client.extra.actionLimiter.allowUseItem) return null;
-        // Blacklisted items may be held but not used.
         if (CONFIG.client.extra.actionLimiter.itemsBlacklistEnabled
             && MODULE.get(ActionLimiter.class).isBlacklistedItem(CACHE.getPlayerCache().getEquipment(packet.getHand()))) {
             return null;

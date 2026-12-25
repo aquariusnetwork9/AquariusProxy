@@ -70,7 +70,7 @@ public final class Bot extends ModuleUtils {
     @Getter private float pitch;
     private float requestedYaw;
     private float requestedPitch;
-    @Getter private float lastYaw;      // last rotation actually sent to the server
+    @Getter private float lastYaw;
     @Getter private float lastPitch;
     @Getter private boolean onGround;
     private boolean lastOnGround;
@@ -117,13 +117,6 @@ public final class Bot extends ModuleUtils {
     private float jumpStrength = 0.42f;
     private float flyingSpeed = 0.05f;
     private boolean onGroundNoBlocks = false;
-    // e-bounce SYNTH: drive a byte-for-byte MovePlayerPos stream (vanilla jump parabola + smooth horizontal +
-    // continuously-held fall-flying), BYPASSING the physics engine, to match a real ElytraFly client's accepted
-    // packet pattern (the bot's own physics introduced onGround/velocity inconsistencies that Grim rubberbanded).
-    // E-bounce continuous re-deploy hook. ElytraPilot requests this each bounce tick; Bot.tick consumes it AFTER
-    // updateFallFlying() reads the server metadata but BEFORE physics, so the server's ground-clear echo (0x08) can't
-    // race in and leave the physics on air-drag for a tick — that 1-tick drag divergence from Grim's prediction was
-    // what set the bounce back at ~24 b/s. (Re-deploying from the module's earlier onTick lost that race.)
     private boolean bounceEdgeDeploy;
     private boolean bounceRedeploy;
     private double bounceRedeployMinY;
@@ -132,38 +125,29 @@ public final class Bot extends ModuleUtils {
     private float eBounceYaw;
     private float eBouncePitch;
     private double eBounceRoadY;
-    private double eBouncePerTick;   // target horizontal blocks/tick (the airborne-glide cruise speed)
-    private double eBounceVx;        // synthesized horizontal speed; smooth-ramps 0 -> target then holds (v += (target-v)*0.5)
-    private double eBounceVy;        // synthesized vertical velocity (jump arc, then gentle porpoise)
-    private int eBounceTick;         // ticks since the synth engaged (drives liftoff jump + deploy timing)
+    private double eBouncePerTick;
+    private double eBounceVx;
+    private double eBounceVy;
+    private int eBounceTick;
 
-    // --- Hover flight: 6b6t-native alternative to e-bounce. Once a real elytra takeoff is confirmed (isFallFlying,
-    // read from the server's own entity metadata, not assumed), every tick asserts an absolute target position
-    // directly -- no physics sim, onGround always honestly false -- instead of e-bounce's road-relative jump-arc
-    // math. The caller (ElytraPilot.tickHover) owns the travel/route planning and updates the target every tick.
-    private static final int HOVER_REDEPLOY_GAP_TICKS = 10;        // ticks between redeploy attempts while gliding is down
-    private static final int HOVER_SLOW_REDEPLOY_GAP_TICKS = 40;   // back off to this gap after repeated refusals
+    private static final int HOVER_REDEPLOY_GAP_TICKS = 10;
+    private static final int HOVER_SLOW_REDEPLOY_GAP_TICKS = 40;
     private static final int HOVER_MAX_FAILED_REDEPLOYS = 6;
     private boolean hoverFlightActive;
     private double hoverTargetX, hoverTargetY, hoverTargetZ;
     private int hoverTicksSinceRedeployAttempt;
     private int hoverFailedRedeploys;
 
-    // --- Boat control: self-driven boat physics (a server-side port of Minecraft's AbstractBoat tick). When active
-    // and the bot is seated in a boat, Bot.tick simulates the boat from the per-tick input the Boat module submits
-    // and REPORTS the result via ServerboundMoveVehiclePacket (boats are client-authoritative — the controlling
-    // passenger's client moves the boat and the server trusts it). The Boat module is the guidance layer on top
-    // (manual steering / go-to-coordinate), exactly like ElytraPilot drives the e-bounce synth above.
     private enum BoatStatus { IN_WATER, UNDER_WATER, UNDER_FLOWING_WATER, ON_LAND, IN_AIR }
     private static final double BOAT_WIDTH = 1.375;
     private static final double BOAT_HEIGHT = 0.5625;
-    private static final double BOAT_HALF_W = BOAT_WIDTH / 2.0; // 0.6875
-    private boolean boatControlActive;        // module-driven: simulate + steer the ridden boat vs. ride it passively
-    private int boatVehicleId = -1;           // entity id the sim is currently seeded for; re-seed when it changes
-    private double boatX, boatY, boatZ;       // boat authoritative position (bottom-centre of the hull AABB)
-    private float boatYaw;                     // boat heading (independent of the player's look yaw)
+    private static final double BOAT_HALF_W = BOAT_WIDTH / 2.0;
+    private boolean boatControlActive;
+    private int boatVehicleId = -1;
+    private double boatX, boatY, boatZ;
+    private float boatYaw;
     private final MutableVec3d boatVel = new MutableVec3d(0, 0, 0);
-    private float boatDeltaRotation;           // accumulated turn rate, decayed by invFriction each tick
+    private float boatDeltaRotation;
     private double boatWaterLevel = -Double.MAX_VALUE;
     private double boatLastYd;
     private float boatLandFriction;
@@ -172,7 +156,7 @@ public final class Bot extends ModuleUtils {
     private BoatStatus boatOldStatus = BoatStatus.IN_AIR;
     private boolean boatOnGround;
     private boolean boatLeftPaddleTurning, boatRightPaddleTurning;
-    private boolean boatInForward, boatInBack, boatInLeft, boatInRight; // this tick's input (set by submitBoatInput)
+    private boolean boatInForward, boatInBack, boatInLeft, boatInRight;
     private boolean lastBoatInputForward, lastBoatInputBack, lastBoatInputLeft, lastBoatInputRight;
 
     @Getter Optional<BlockPos> supportingBlockPos = Optional.empty();
@@ -420,9 +404,6 @@ public final class Bot extends ModuleUtils {
         }
 
         updateFallFlying();
-        // A glide the server never accepted (a locally opened elytra it rejected) is never cleared by it: its flag
-        // didn't change, so no metadata comes. Standing on the ground the server always stops gliding, so after a
-        // few grounded ticks drop the stale local flag -- otherwise elytra physics on the ground leave the bot crawling.
         groundedGlideTicks = isFallFlying && onGround ? groundedGlideTicks + 1 : 0;
         if (groundedGlideTicks >= 10) {
             groundedGlideTicks = 0;
@@ -430,8 +411,6 @@ public final class Bot extends ModuleUtils {
             stopFallFlying();
         }
 
-        // Jump-toggle e-bounce: when the server's fall-flying clear lands mid-tick and jump was released last tick,
-        // press jump now so the vanilla edge-deploy below re-engages the glide this tick instead of next.
         if (bounceEdgeDeploy) {
             bounceEdgeDeploy = false;
             if (!isFallFlying && !onGround && !wasJumpPressed && !movementInput.jumping) movementInput.jumping = true;
@@ -488,14 +467,8 @@ public final class Bot extends ModuleUtils {
         if (movementInput.jumping && !didUpdateFlyState && !wasJumpPressed && !onClimbable() && tryToStartFallFlying()) {
             sendClientPacketAsync(new ServerboundPlayerCommandPacket(CACHE.getPlayerCache().getEntityId(), PlayerState.START_ELYTRA_FLYING));
         }
-        // E-bounce continuous re-deploy: re-engage fall-flying here (after updateFallFlying read the metadata, before
-        // physics) so the inbound server ground-clear can't overwrite our optimistic deploy mid-tick and drop the
-        // physics to air-drag for a frame (the desync that capped the bounce at ~24). Consume-once: the module
-        // (ElytraPilot.tickBounce) re-requests it every airborne tick via requestBounceRedeploy().
         if (bounceRedeploy) {
             bounceRedeploy = false;
-            // Only re-deploy at/near the apex (vy below the threshold) so the RISE stays ballistic (full gravity -> low
-            // apex, never into the nether ceiling) and fall-flying glides only the descent — the real capture's profile.
             if (!this.onGround && this.y > bounceRedeployMinY
                     && this.velocity.getY() < CONFIG.client.extra.elytraPilot.bounceRedeployMaxVy
                     && tryToStartFallFlying()) {
@@ -541,7 +514,7 @@ public final class Bot extends ModuleUtils {
             //  but we don't cache or intercept where this would be set server side yet
             velocity.set(0, 0, 0);
         } else if (eBounceActive) {
-            tickEBounce();   // synthesize the exact MovePlayerPos trajectory; skip the physics engine entirely
+            tickEBounce();
         } else if (hoverFlightActive) {
             tickHoverFlight();
         } else {
@@ -562,8 +535,6 @@ public final class Bot extends ModuleUtils {
             syncPlayerCollisionBox();
             updateAttributes();
 
-            // If the Boat module is driving, simulate + report the boat ourselves (it sends MoveVehicle/Paddle/Input).
-            // Otherwise ride passively: just send a look-rotation and an empty input so the server keeps us seated.
             boolean drove = boatControlActive && tickBoatControl();
             if (!drove) {
                 sendClientPacketsAsync(
@@ -1936,15 +1907,9 @@ public final class Bot extends ModuleUtils {
         return levelCbs;
     }
 
-    // ============================== Boat control (AbstractBoat tick port) ==============================
-    // Engaged by the Boat module. While active and seated in a boat, the in-vehicle branch of tick() calls
-    // tickBoatControl(): we run Minecraft's boat physics locally, write the result onto the boat entity in the
-    // cache (so EntityCache's passenger tick snaps the bot onto it), and report it to the server via MoveVehicle —
-    // the same packets a vanilla client sends while rowing.
-
     public void startBoatControl() {
         boatControlActive = true;
-        boatVehicleId = -1; // force a re-seed from the server transform on the next mounted tick
+        boatVehicleId = -1;
     }
 
     public void stopBoatControl() {
@@ -1958,7 +1923,6 @@ public final class Bot extends ModuleUtils {
     public double getBoatZ() { return boatZ; }
     public float getBoatYaw() { return boatYaw; }
 
-    /** Submit this tick's steering input. Called by the Boat module's guidance loop before tick() runs. */
     public void submitBoatInput(boolean forward, boolean back, boolean left, boolean right) {
         boatInForward = forward;
         boatInBack = back;
@@ -1966,14 +1930,12 @@ public final class Bot extends ModuleUtils {
         boatInRight = right;
     }
 
-    /** @return true if we drove a boat this tick (simulated + sent vehicle packets); false to fall back to passive. */
     private boolean tickBoatControl() {
         var player = CACHE.getPlayerCache().getThePlayer();
         var vehicle = CACHE.getEntityCache().get(player.getVehicleId());
         if (vehicle == null || !World.isBoat(vehicle.getEntityType())) return false;
 
         if (boatVehicleId != vehicle.getEntityId()) {
-            // (re)seed the local sim from the server's last known boat transform on (re)mount
             boatVehicleId = vehicle.getEntityId();
             boatX = vehicle.getX();
             boatY = vehicle.getY();
@@ -1989,9 +1951,8 @@ public final class Bot extends ModuleUtils {
 
         tickBoatPhysics();
 
-        // Publish the new transform onto the boat entity so the passenger tick positions the bot on the moved boat.
         vehicle.setX(boatX).setY(boatY).setZ(boatZ).setYaw(boatYaw).setPitch(0f);
-        this.yaw = boatYaw; // face the bot along the boat heading
+        this.yaw = boatYaw;
 
         boolean inputChanged = boatInForward != lastBoatInputForward || boatInBack != lastBoatInputBack
             || boatInLeft != lastBoatInputLeft || boatInRight != lastBoatInputRight;
@@ -2040,7 +2001,6 @@ public final class Bot extends ModuleUtils {
         return BoatStatus.IN_AIR;
     }
 
-    /** Scan the hull footprint for water it sits in; records the highest water surface in boatWaterLevel. */
     private boolean boatCheckInWater() {
         var box = boatBox();
         int i = MathHelper.floorI(box.minX());
@@ -2066,7 +2026,6 @@ public final class Bot extends ModuleUtils {
         return inWater;
     }
 
-    /** @return UNDER_WATER / UNDER_FLOWING_WATER if the hull top is submerged, else null. */
     private BoatStatus boatUnderwaterStatus() {
         var box = boatBox();
         double top = box.maxY() + 0.001;
@@ -2091,7 +2050,6 @@ public final class Bot extends ModuleUtils {
         return under ? BoatStatus.UNDER_WATER : null;
     }
 
-    /** Average block friction of the surface directly under the hull (0 if nothing supports it → IN_AIR). */
     private float boatGroundFriction() {
         var box = boatBox();
         var slab = new LocalizedCollisionBox(
@@ -2108,7 +2066,6 @@ public final class Bot extends ModuleUtils {
         return n == 0 ? 0.0f : sum / n;
     }
 
-    /** Find the water surface height above the hull — used on the IN_AIR -> IN_WATER landing transition. */
     private double boatWaterLevelAbove() {
         var box = boatBox();
         int i = MathHelper.floorI(box.minX());
@@ -2134,14 +2091,12 @@ public final class Bot extends ModuleUtils {
         return l + 1;
     }
 
-    /** Vertical buoyancy / gravity + horizontal drag per boat status (AbstractBoat.floatBoat). */
     private void boatFloat() {
         double gravity = -0.04;
         double buoyancy = 0.0;
         boatInvFriction = 0.05f;
         if (boatOldStatus == BoatStatus.IN_AIR
             && boatStatus != BoatStatus.IN_AIR && boatStatus != BoatStatus.ON_LAND) {
-            // just splashed down: snap to the surface and kill vertical momentum
             boatWaterLevel = boatBox().maxY();
             boatY = boatWaterLevelAbove() - BOAT_HEIGHT + 0.101;
             boatVel.set(boatVel.getX(), 0.0, boatVel.getZ());
@@ -2164,7 +2119,7 @@ public final class Bot extends ModuleUtils {
                 case IN_AIR -> boatInvFriction = 0.9f;
                 case ON_LAND -> {
                     boatInvFriction = boatLandFriction;
-                    boatLandFriction /= 2.0f; // controlling passenger is a player
+                    boatLandFriction /= 2.0f;
                 }
             }
             boatVel.set(boatVel.getX() * boatInvFriction, boatVel.getY() + gravity, boatVel.getZ() * boatInvFriction);
@@ -2175,13 +2130,12 @@ public final class Bot extends ModuleUtils {
         }
     }
 
-    /** Apply steering input: turn, thrust along the heading, set paddle animation (AbstractBoat.controlBoat). */
     private void boatControl() {
         float thrust = 0.0f;
         if (boatInLeft) boatDeltaRotation -= 1.0f;
         if (boatInRight) boatDeltaRotation += 1.0f;
         if (boatInRight != boatInLeft && !boatInForward && !boatInBack) {
-            thrust += 0.005f; // turning in place creeps forward slightly
+            thrust += 0.005f;
         }
         boatYaw += boatDeltaRotation;
         if (boatInForward) thrust += 0.04f;
@@ -2195,7 +2149,6 @@ public final class Bot extends ModuleUtils {
         boatLeftPaddleTurning = boatInForward || boatInRight;
     }
 
-    /** Swept-AABB move of the hull against the world, zeroing blocked velocity components. */
     private void boatMove() {
         var box = boatBox();
         MutableVec3d movement = new MutableVec3d(boatVel);
@@ -2301,20 +2254,6 @@ public final class Bot extends ModuleUtils {
         updateFallFlying();
     }
 
-    /**
-     * e-bounce: deploy the elytra now. Mirrors a vanilla client pressing jump in the air -- flips fall-flying TRUE
-     * LOCALLY (optimistic, so our physics glides this very tick instead of waiting on the server metadata round-trip)
-     * AND sends START_ELYTRA_FLYING to the server. Only deploys when airborne with a usable elytra (canGlide). Returns
-     * true if it deployed. Lets the e-bounce drive deploy by packet, with no jump input (which would emit a
-     * ServerboundPlayerInputPacket the real client never sends during a bounce).
-     */
-    /**
-     * E-bounce: request a fall-flying re-deploy for THIS tick, applied inside {@link #tick} after the server metadata
-     * is read but before physics (so the server's ground-clear echo can't race it onto air-drag for a frame). The
-     * module must call this every airborne bounce tick; it's consumed once. {@code minY} = the world Y above which the
-     * deploy is allowed (deploying too near the ground gets server-rejected).
-     */
-    /** One-line walking state for builder diagnostics. */
     public String movementDebugState() {
         return String.format("pos %.3f,%.3f,%.3f v %.3f,%.3f,%.3f ground=%s pose=%s slow=%s using=%s ff=%s hcol=%s speed=%.3f sneak=%.2f container=%d/%d input=%s",
             x, y, z, velocity.getX(), velocity.getY(), velocity.getZ(), onGround, pose, isSlowMovement, startedUsingItem, isFallFlying,
@@ -2326,14 +2265,12 @@ public final class Bot extends ModuleUtils {
                 CACHE.getPlayerCache().getThePlayer().getPotionEffectMap().keySet());
     }
 
-    /** One-line physics state for e-bounce telemetry. */
     public String bounceDebugState() {
         return "pose=" + pose + " njd=" + noJumpDelay + " slow=" + isSlowMovement + " hcol=" + horizontalCollision
             + " ffInt=" + isFallFlying + " skip=" + tickSkipped
             + " chunk=" + CACHE.getChunkCache().isChunkLoaded(MathHelper.floorI(x) >> 4, MathHelper.floorI(z) >> 4);
     }
 
-    /** Jump-toggle e-bounce: allow a same-tick jump press if fall-flying is found cleared this tick. Consume-once. */
     public void requestBounceEdgeDeploy() {
         this.bounceEdgeDeploy = true;
     }
@@ -2352,12 +2289,7 @@ public final class Bot extends ModuleUtils {
         return false;
     }
 
-    /**
-     * e-bounce SYNTH (airborne glide): take over movement and emit a byte-for-byte copy of the real Rusherhack
-     * ElytraFly stream (decoded from a PacketLogger capture). Each tick {@link #tickEBounce()} synthesizes the
-     * position DIRECTLY (no physics sim, so the proxy's travelFallFlying can't re-transform it into something the
-     * server rejects) and emits ONE MovePlayerPos per tick. The caller updates yaw/roadY/pitch/target live.
-     */
+    // Consumed in tick() after the server metadata is read but before physics, or Grim sets the bounce back.
     public void startEBounce(float yaw, float pitch, double roadY, double perTick) {
         if (!eBounceActive) {
             eBounceActive = true;
@@ -2375,46 +2307,32 @@ public final class Bot extends ModuleUtils {
 
     public boolean isEBounceActive() { return eBounceActive; }
 
-    /**
-     * Synthesize one tick of the AIRBORNE GLIDE directly into position/rotation/onGround (decoded from the real
-     * capture, tools/rusher_ebounce_capture_decoded.txt): ONE vanilla jump to leave the road, deploy the elytra
-     * mid-rise, then a CONTINUOUS airborne fall-flying glide -- level pitch, onGround=false, fall-flying never
-     * toggled -- with a smooth horizontal ramp {@code v += (target-v)*0.5} (0 -> target over ~8 ticks then hold) and
-     * a gentle vertical porpoise above the road. Rotation held constant so the emitter sends MovePlayerPos (no Rot).
-     */
     private void tickEBounce() {
         eBounceTick++;
         double yawRad = Math.toRadians(eBounceYaw);
         double nx = -Math.sin(yawRad), nz = Math.cos(yawRad);
 
-        // LIFTOFF: one vanilla jump on the first tick IF on the ground (else we're already airborne -> just glide).
         if (eBounceTick == 1 && this.onGround) eBounceVy = 0.42;
 
         boolean airborne = this.y > eBounceRoadY + 0.05;
-        // DEPLOY once, clearly airborne and mid-rise (matches the capture: jump -> deploy -> ramp).
         if (airborne && !isFallFlying) {
             startFallFlying();
             sendClientPacketAsync(new ServerboundPlayerCommandPacket(
                 CACHE.getPlayerCache().getEntityId(), PlayerState.START_ELYTRA_FLYING));
         }
 
-        // VERTICAL: ride the jump arc (gravity) until past the apex, then a gentle porpoise band above the road.
         if (eBounceVy > 0.02 || !isFallFlying) {
-            eBounceVy -= 0.08;                                // jump arc (rise + start of fall)
+            eBounceVy -= 0.08;
         } else {
             double lo = eBounceRoadY + 0.8, hi = eBounceRoadY + 1.4;
-            if (this.y <= lo) eBounceVy = 0.04;              // gentle climb (capture climbs ~+0.01/tick)
-            else if (this.y >= hi) eBounceVy = -0.04;        // gentle sink
-            // else: keep drifting at the current vy
+            if (this.y <= lo) eBounceVy = 0.04;
+            else if (this.y >= hi) eBounceVy = -0.04;
         }
 
-        // HORIZONTAL: ramp only once airborne + fall-flying + past the jump apex (jump -> deploy -> THEN inject, like
-        // the capture). Smooth boost v += (target - v)*0.5 reaches target in ~8 ticks then holds (the captured shape).
         if (isFallFlying && eBounceVy <= 0.05) {
             eBounceVx += (eBouncePerTick - eBounceVx) * 0.5;
         }
 
-        // integrate position DIRECTLY (no physics sim)
         this.x += nx * eBounceVx;
         this.z += nz * eBounceVx;
         this.y += eBounceVy;
@@ -2425,11 +2343,6 @@ public final class Bot extends ModuleUtils {
         CACHE.getPlayerCache().getThePlayer().setX(this.x).setY(this.y).setZ(this.z);
     }
 
-    /**
-     * Hover flight: (re)arm the synth and set/update this tick's target position. Safe to call every tick while
-     * active (that's how the caller drives travel) -- only the first call (while inactive) resets the redeploy
-     * backoff state.
-     */
     public void startHoverFlight(double targetX, double targetY, double targetZ) {
         if (!hoverFlightActive) {
             hoverFlightActive = true;
@@ -2445,14 +2358,6 @@ public final class Bot extends ModuleUtils {
 
     public boolean isHoverFlightActive() { return hoverFlightActive; }
 
-    /**
-     * Synthesize one tick of hover flight directly into position (no physics sim). While genuinely gliding
-     * (server-confirmed via {@link #isFallFlying}), assert the caller's target position outright -- this IS the
-     * flight, there is no velocity/acceleration to simulate. The server drops the gliding flag periodically even
-     * mid-hover (routine, not a failure): hold position and redeploy every {@link #HOVER_REDEPLOY_GAP_TICKS},
-     * backing off to {@link #HOVER_SLOW_REDEPLOY_GAP_TICKS} after {@link #HOVER_MAX_FAILED_REDEPLOYS} consecutive
-     * refusals, rather than falling out of the sky or aborting.
-     */
     private void tickHoverFlight() {
         if (!isFallFlying) {
             if (++hoverTicksSinceRedeployAttempt >= (hoverFailedRedeploys >= HOVER_MAX_FAILED_REDEPLOYS
@@ -2467,12 +2372,12 @@ public final class Bot extends ModuleUtils {
                 }
             }
             this.velocity.set(0, 0, 0);
-            return; // hold the last asserted position until gliding is confirmed again
+            return;
         }
         this.x = hoverTargetX;
         this.y = hoverTargetY;
         this.z = hoverTargetZ;
-        this.onGround = false; // never lie about this mid-air -- the one thing the server can check for free
+        this.onGround = false;
         this.velocity.set(0, 0, 0);
         CACHE.getPlayerCache().getThePlayer().setX(this.x).setY(this.y).setZ(this.z);
     }

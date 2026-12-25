@@ -6,19 +6,6 @@ import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 
 import static com.aquarius.Globals.CACHE;
 
-/**
- * Vanilla anvil quick-move (ItemCombinerMenu.quickMoveStack): slots 0 and 1 are the inputs, 2 is the result,
- * 3..38 the player inventory.
- * <ul>
- *   <li>From the inventory an item only goes into the inputs (left first), never the result. If neither input
- *       takes it, nothing moves.</li>
- *   <li>From an input it goes back to the inventory.</li>
- *   <li>Shift-clicking the result takes it (hotbar first) and the anvil consumes the inputs: the left input is
- *       emptied, and so is the right one when it is empty, the same item or an enchanted book. A material repair
- *       (e.g. diamonds) only uses part of the right input, and the client can't know how much, so that case is
- *       left to the server.</li>
- * </ul>
- */
 public class AnvilQuickMoveMenu extends QuickMoveMenu {
     public static final int RESULT_SLOT = 2;
     private static final int INV_START = 3;
@@ -42,7 +29,6 @@ public class AnvilQuickMoveMenu extends QuickMoveMenu {
     @Override
     public boolean mayPickup(final int slot) {
         if (slot != RESULT_SLOT) return true;
-        // the anvil charges at least one level; the exact cost isn't sent with the window contents
         var player = CACHE.getPlayerCache().getThePlayer();
         return player != null && player.getLevel() >= 1;
     }
@@ -68,7 +54,6 @@ public class AnvilQuickMoveMenu extends QuickMoveMenu {
         if (!moved) return Container.EMPTY_STACK;
         final ItemStack result = finishQuickMove(index, stack, originalAmount);
         if (index == RESULT_SLOT && stack.getAmount() < originalAmount) {
-            // taking the result consumes the inputs, and the server then recomputes an empty result
             slots[0] = Container.EMPTY_STACK;
             slots[1] = Container.EMPTY_STACK;
             slots[RESULT_SLOT] = Container.EMPTY_STACK;

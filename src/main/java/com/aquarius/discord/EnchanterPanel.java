@@ -14,12 +14,6 @@ import java.util.List;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
 
-/**
- * Discord interactive panel for {@link Enchanter}: the common anvil-station controls — XP-bottle / pause / auto-dc
- * toggles, a rescan button, a scan-settings modal (radius + Y band + max items), an XP-settings modal (buffer +
- * reserve), and Run / Stop. The variant / curse template choices stay on the {@code .enc} commands (they need the
- * valid group/family names). Posted with {@code .enc panel}; shared plumbing lives in {@link DiscordPanel}.
- */
 public final class EnchanterPanel extends DiscordPanel {
 
     private static final String PREFIX = "enc:";

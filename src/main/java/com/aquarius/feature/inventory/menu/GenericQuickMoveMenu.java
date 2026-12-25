@@ -3,10 +3,7 @@ package com.aquarius.feature.inventory.menu;
 import com.aquarius.cache.data.inventory.Container;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 
-/**
- * Fallback for windows with no dedicated menu (anvil, furnace, hopper, ...): the item moves between the container's
- * own slots and the 36 player slots. Sending no predicted slots instead makes 2b2t/Grim reject the click.
- */
+// Fallback for windows with no dedicated menu. Sending no predicted slots makes 2b2t/Grim reject the click.
 public class GenericQuickMoveMenu extends QuickMoveMenu {
     private static final int PLAYER_SLOTS = 36;
 

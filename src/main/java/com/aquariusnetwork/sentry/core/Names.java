@@ -30,7 +30,6 @@ import java.util.UUID;
 import static com.aquarius.Globals.BLOCK_DATA;
 import static com.aquarius.Globals.CACHE;
 
-/** Turning ids into readable names. Every method is null-safe and never throws. */
 public final class Names {
     private Names() {}
 
@@ -72,13 +71,11 @@ public final class Names {
         return name.equals("air") || name.equals("cave_air") || name.equals("void_air");
     }
 
-    /** Offset of this state from its block's first state; for water/lava this is the fluid level (0 = source). */
     public static int stateOffset(int stateId) {
         Block b = block(stateId);
         return b == null ? 0 : stateId - b.minStateId();
     }
 
-    /** "open: false→true, powered: false→true" for two states of the same block. */
     public static String stateDiff(int oldState, int newState) {
         try {
             List<String> parts = new ArrayList<>();
@@ -93,7 +90,6 @@ public final class Names {
         }
     }
 
-    /** All properties that differ, as name → [old, new]. */
     public static Map<String, String[]> stateChanges(int oldState, int newState) {
         Map<String, String[]> out = new LinkedHashMap<>();
         try {
@@ -188,7 +184,6 @@ public final class Names {
         return s == null || s.getAmount() <= 0 || itemName(s.getId()).equals("air");
     }
 
-    /** "64x diamond_block", plus custom name, enchantments and container contents when present. */
     public static String describe(ItemStack s) {
         if (isEmpty(s)) return "nothing";
         StringBuilder sb = new StringBuilder();
@@ -229,7 +224,6 @@ public final class Names {
         }
     }
 
-    /** For shulker boxes and other containers carried as items: "12x diamond_block, 1x totem_of_undying (+3 more)". */
     public static String containerSummary(DataComponents dc, int maxEntries) {
         try {
             List<ItemStack> items = dc.get(DataComponentTypes.CONTAINER);
@@ -253,7 +247,6 @@ public final class Names {
         }
     }
 
-    /** True for items worth reporting when seen lying on the ground. */
     public static boolean notableGroundItem(ItemStack s) {
         if (isEmpty(s)) return false;
         String n = itemName(s);

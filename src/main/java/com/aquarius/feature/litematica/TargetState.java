@@ -13,17 +13,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
-/**
- * The exact block state a schematic cell wants: block + its schematic properties, resolved to a state id. Matching a
- * placed block against it ignores the properties the world derives on its own (connections, power, water, ages...),
- * so a correctly placed stair still matches when its {@code shape} is computed from neighbours, and a fence matches
- * whatever it connects to.
- */
 public final class TargetState {
-    /** Properties the game derives from neighbours / runtime, never from how the block was placed. */
     static final Set<String> DERIVED = Set.of(
-        "shape",                                     // stairs (from neighbours), rails are placed by neighbours too
-        "north", "south", "east", "west", "up", "down", // fences, walls, panes, vines, mushroom blocks, redstone wire
+        "shape",
+        "north", "south", "east", "west", "up", "down",
         "waterlogged", "powered", "power", "lit", "triggered", "enabled", "snowy", "persistent", "distance",
         "age", "stage", "moisture", "in_wall", "occupied", "extended", "short", "attached", "disarmed",
         "has_book", "has_record", "bottom", "drag", "unstable", "honey_level", "signal_fire", "locked",
@@ -34,12 +27,11 @@ public final class TargetState {
         "slot_3_occupied", "slot_4_occupied", "slot_5_occupied", "flower_amount", "segment_amount",
         "dusted", "leaves", "hinge", "type_chest");
 
-    /** Properties set by right-clicking the placed block (handled as a follow-up, not at placement). */
     static final Set<String> TOGGLED = Set.of("open", "delay", "mode", "note");
 
     private final Block block;
-    private final Map<String, String> props;    // schematic properties, sorted by name
-    private final int stateId;                  // -1 when no state matched exactly
+    private final Map<String, String> props;
+    private final int stateId;
 
     private TargetState(Block block, Map<String, String> props, int stateId) {
         this.block = block;
@@ -47,7 +39,6 @@ public final class TargetState {
         this.stateId = stateId;
     }
 
-    /** Resolve a schematic block name + properties, or {@code null} if the block isn't in the registry. */
     public static @Nullable TargetState resolve(String blockName, Map<String, String> props) {
         Block b = BlockRegistry.REGISTRY.get(BlockItemMapping.strip(blockName));
         if (b == null) return null;
@@ -86,7 +77,6 @@ public final class TargetState {
     public int stateId() { return stateId; }
     public @Nullable String prop(String name) { return props.get(name); }
 
-    /** Value of property {@code name} in world state {@code stateId}, or {@code null} if that state lacks it. */
     public static @Nullable String propOf(int stateId, Block block, String name) {
         BlockStatePropertyDefinition def = BlockStatePropertyRegistry.STATES.get(block.id());
         if (def == null || stateId < block.minStateId() || stateId > block.maxStateId()) return null;
@@ -96,8 +86,6 @@ public final class TargetState {
         return null;
     }
 
-    /** True when the world block (id + state) is this target, ignoring derived properties. With {@code withToggles}
-     *  false, right-click properties (open, repeater delay, ...) are ignored too — "placed correctly, adjust next". */
     public boolean matches(int worldStateId, @Nullable Block worldBlock, boolean withToggles) {
         if (worldBlock == null || worldBlock.id() != block.id()) return false;
         if (stateId == worldStateId) return true;
@@ -105,14 +93,13 @@ public final class TargetState {
             String k = e.getKey();
             if (derived(k)) continue;
             if (!withToggles && toggled(k)) continue;
-            if (k.equals("type") && block.name().endsWith("chest")) continue;   // left/right join is automatic
+            if (k.equals("type") && block.name().endsWith("chest")) continue;
             String actual = propOf(worldStateId, worldBlock, k);
             if (actual != null && !actual.equals(e.getValue())) return false;
         }
         return true;
     }
 
-    /** The first right-click property whose value still differs in the world, or {@code null} when none does. */
     public @Nullable String pendingToggle(int worldStateId, Block worldBlock) {
         for (String k : props.keySet()) {
             if (!toggled(k)) continue;
@@ -124,7 +111,6 @@ public final class TargetState {
         return null;
     }
 
-    /** A lever's "powered" is its on/off switch (set by right-clicking it), not something the world derives. */
     private boolean leverPowered(String k) { return k.equals("powered") && block.name().equals("lever"); }
 
     boolean derived(String k) { return DERIVED.contains(k) && !leverPowered(k); }

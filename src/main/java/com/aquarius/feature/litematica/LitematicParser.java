@@ -10,16 +10,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Reads Litematica's native {@code .litematic} format (gzipped, named NBT). A file holds one or more named
- * <i>regions</i>, each with a {@code Position} (corner, relative to the schematic origin), a (possibly negative)
- * {@code Size}, a {@code BlockStatePalette}, and a {@code BlockStates} packed long array. We unpack each region
- * into absolute-size local space, map every non-air cell to the schematic minimum corner, and return a flat
- * {@link Schematic}.
- *
- * <p>The {@code BlockStates} packing is Litematica's spanning bit array (entries may cross a 64-bit boundary),
- * {@code bitsPerEntry = max(2, ceil(log2(paletteSize)))}; see {@link #getAt}.
- */
 public final class LitematicParser {
     private LitematicParser() {}
 
@@ -45,7 +35,6 @@ public final class LitematicParser {
             if (metaName != null && !metaName.isBlank()) name = metaName;
         }
 
-        // pass 1: parse each region's geometry + palette + states, and find the global minimum corner.
         List<Region> parsed = new ArrayList<>();
         int gMinX = Integer.MAX_VALUE, gMinY = Integer.MAX_VALUE, gMinZ = Integer.MAX_VALUE;
         int gMaxX = Integer.MIN_VALUE, gMaxY = Integer.MIN_VALUE, gMaxZ = Integer.MIN_VALUE;
@@ -61,7 +50,6 @@ public final class LitematicParser {
         }
         if (parsed.isEmpty()) throw new LitematicaParseException("No readable regions in schematic");
 
-        // pass 2: expand every non-air cell relative to the global minimum corner.
         List<Schematic.BlockEntry> blocks = new ArrayList<>();
         SchematicExtras.Builder extras = new SchematicExtras.Builder();
         int skipped = 0;
@@ -104,7 +92,6 @@ public final class LitematicParser {
         int sx = size.getInt("x"), sy = size.getInt("y"), sz = size.getInt("z");
         int asx = Math.abs(sx), asy = Math.abs(sy), asz = Math.abs(sz);
         if (asx == 0 || asy == 0 || asz == 0) throw new LitematicaParseException("Region '" + name + "' has zero size");
-        // Position is a corner; the min corner is offset when Size is negative.
         int minX = sx < 0 ? px + sx + 1 : px;
         int minY = sy < 0 ? py + sy + 1 : py;
         int minZ = sz < 0 ? pz + sz + 1 : pz;
@@ -126,15 +113,10 @@ public final class LitematicParser {
         return r;
     }
 
-    /** Litematica bit width: at least 2, otherwise ceil(log2(paletteSize)). */
     static int bitsPerEntry(int paletteSize) {
         return Math.max(2, 32 - Integer.numberOfLeadingZeros(Math.max(1, paletteSize - 1)));
     }
 
-    /**
-     * Read entry {@code index} from Litematica's spanning packed long array. An entry of {@code bits} width may
-     * straddle a 64-bit word boundary, so we may need to OR together the tail of one word and the head of the next.
-     */
     static long getAt(long[] arr, int bits, long maxEntryValue, int index) {
         long startOffset = (long) index * bits;
         int startArrIndex = (int) (startOffset >> 6);
@@ -148,7 +130,6 @@ public final class LitematicParser {
         return ((arr[startArrIndex] >>> startBitOffset) | (arr[endArrIndex] << endOffset)) & maxEntryValue;
     }
 
-    /** Per-region geometry (min corner + absolute size), palette, and packed states. */
     private static final class Region {
         final int minX, minY, minZ, sizeX, sizeY, sizeZ, bits;
         final PaletteEntry[] palette;
@@ -163,7 +144,6 @@ public final class LitematicParser {
         }
     }
 
-    /** Block-state properties of a palette entry ({@code Properties: {facing: "north", ...}}). */
     static java.util.Map<String, String> readProps(CompoundTag entry) {
         CompoundTag p = entry.getCompoundTag("Properties");
         if (p == null) return java.util.Map.of();

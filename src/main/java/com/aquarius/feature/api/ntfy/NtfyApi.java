@@ -16,11 +16,6 @@ import static com.aquarius.Globals.DEFAULT_LOG;
 import static com.aquarius.Globals.OBJECT_MAPPER;
 import static com.aquarius.Globals.VERSION;
 
-/**
- * Publishes to a <a href="https://ntfy.sh/docs/">ntfy</a> topic. No account/token required -
- * anyone who knows the topic name can subscribe, so the topic itself is the only "secret".
- * Server is configurable ({@link Config.Notifications.Ntfy#server}) for self-hosted instances.
- */
 public class NtfyApi extends Api {
     public static final NtfyApi INSTANCE = new NtfyApi();
 

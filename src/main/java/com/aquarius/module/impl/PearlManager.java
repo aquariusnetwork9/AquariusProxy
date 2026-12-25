@@ -211,7 +211,6 @@ public class PearlManager {
         return distance <= CONFIG.client.extra.pearlPlus.autoDetect.temporaryRemovalRange;
     }
 
-    // find the nearest trapdoor block around the stored pearl location.
     private BlockPos findNearestTrapdoorAround(final PearlPlus.StoredPearl pearl, final int radius) {
         if (pearl == null || CACHE == null || CACHE.getChunkCache() == null) {
             return null;
@@ -247,7 +246,7 @@ public class PearlManager {
 
                     int stateId = section.getBlock(relX, relY, relZ);
                     if (stateId == 0) {
-                        continue; // air / unknown, skip quickly
+                        continue;
                     }
 
                     var block = BLOCK_DATA.getBlockDataFromBlockStateId(stateId);
@@ -307,12 +306,10 @@ public class PearlManager {
             return;
         }
 
-        // make sure there is a pearl to drop for the player before walking.
         if (CONFIG.client.extra.pearlPlus.autoLoad.dropPearlAfterLoad) {
             ensurePearlsAvailable();
         }
 
-        // remember where we started so we can go back later.
         BlockPos current = CACHE.getPlayerCache().getThePlayer().blockPos();
 
         BlockPos trapdoorPos = findNearestTrapdoorAround(pearl, 3);
@@ -683,7 +680,6 @@ public class PearlManager {
         return block == null ? "unknown" : block.name();
     }
 
-    // Check if first hotbar slot (slot 0) contains ender pearls
     private boolean hasPearlsInHotbarSlot0() {
         if (CACHE == null || CACHE.getPlayerCache() == null) {
             return false;
@@ -694,7 +690,7 @@ public class PearlManager {
             return false;
         }
         
-        var itemStack = playerInventory.get(36); // Hotbar slot 0 = index 36
+        var itemStack = playerInventory.get(36);
         if (itemStack == null) {
             return false;
         }
@@ -726,19 +722,16 @@ public class PearlManager {
         return count;
     }
 
-    // Find pearls in inventory and move to hotbar slot 0
     private boolean ensurePearlsAvailable() {
         if (hasPearlsInHotbarSlot0()) {
             return true;
         }
         
-        // Search for pearls in inventory
         int pearlSlot = findEnderPearlInInventory();
         if (pearlSlot == -1) {
-            return false; // No pearls found
+            return false;
         }
         
-        // Move pearls to hotbar slot 0
         try {
             INVENTORY.submit(InventoryActionRequest.builder()
                 .owner(this)
@@ -753,7 +746,6 @@ public class PearlManager {
         }
     }
 
-    // Drop one pearl from hotbar slot 0
     private void dropPearlFromHotbarSlot0() {
         try {
             INVENTORY.submit(InventoryActionRequest.builder()
@@ -766,7 +758,6 @@ public class PearlManager {
         }
     }
 
-    // Send out-of-pearls message to player
     private void sendOutOfPearlsMessage(String playerName) {
         if (playerName == null || playerName.isBlank()) {
             return;
@@ -777,12 +768,6 @@ public class PearlManager {
         info("Sent out-of-pearls message to " + playerName);
     }
 
-    /**
-     * Drops a new pearl to the player that just got teleported.
-     * Will beg them for a restock if the bot ran out of pearls.
-     * 
-     * @param playerName    
-     */
     public void handlePearlDropAfterLoad(String playerName) {
         if (!CONFIG.client.extra.pearlPlus.autoLoad.dropPearlAfterLoad) {
             return;
@@ -809,12 +794,10 @@ public class PearlManager {
         }
         
         try {
-            // Check if it's an ItemStack and get the item ID
             int itemId = -1;
             if (itemStack instanceof org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack) {
                 itemId = ((org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack) itemStack).getId();
             } else if (itemStack instanceof com.aquarius.cache.data.inventory.Container) {
-                // Handle Container.EMPTY_STACK case
                 return false;
             }
             
@@ -844,7 +827,6 @@ public class PearlManager {
         }
     }
 
-    // Helper method to find ender pearls in inventory
     private int findEnderPearlInInventory() {
         if (CACHE == null || CACHE.getPlayerCache() == null) {
             return -1;
@@ -855,7 +837,6 @@ public class PearlManager {
             return -1;
         }
         
-        // Search through all inventory slots (9-44, excluding hotbar 36-44)
         for (int i = 9; i < playerInventory.size(); i++) {
             var itemStack = playerInventory.get(i);
             if (itemStack != null && isEnderPearl(itemStack)) {
@@ -866,12 +847,6 @@ public class PearlManager {
         return -1;
     }
 
-    /**
-     * Returns the amount of pearls a player has left in the stasis. 
-     * 
-     * @param ownerUuid UUID of the player we want to check the pearlcount for. 
-     * @return  Pearlcount
-     */
     public int countPresentPearls(UUID ownerUuid) {
         if (ownerUuid == null) return 0;
         PearlPlus.PlayerPearls entry = CONFIG.client.extra.pearlPlus.players.get(ownerUuid);
@@ -887,12 +862,6 @@ public class PearlManager {
         return presentCount;
     }
 
-    /**
-     * Looks up the uuid from a playername. 
-     * 
-     * @param username
-     * @return
-     */
     public UUID getUuidFromUsername(String username) {
         if (username == null || username.isBlank()) return null;
         

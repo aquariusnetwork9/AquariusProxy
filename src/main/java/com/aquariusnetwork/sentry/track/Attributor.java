@@ -7,15 +7,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-/**
- * Blames an action at a point on one of the players who were near it.
- *
- * Evidence per candidate:
- *  - reach: eye within {@code reach} blocks of the target centre (required)
- *  - swing: an arm swing between {@code before} ms before and {@code after} ms after the event
- *  - look:  the angle between the view direction and the target is small for the distance
- *    (placing aims at a neighbouring face, so the allowance is about one block wide)
- */
 public final class Attributor {
     private Attributor() {}
 

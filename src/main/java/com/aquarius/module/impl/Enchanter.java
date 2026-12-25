@@ -34,48 +34,17 @@ import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.INPUTS;
 
-/**
- * Enchanter — auto-builds max-template gear in a purpose-built anvil station.
- *
- * <p>The bot auto-discovers the station within {@link Config.Client.Extra.Enchanter#scanRadius}
- * blocks (an anvil — the bottom of a gravity-fed anvil pillar — plus chests/barrels it classifies as
- * the un-enchanted-gear input, the enchanted-book source(s), and the finished-gear output), then
- * loops: pull a base item, resolve its built-in template (e.g. <i>max Sharpness sword</i> with all
- * other compatible enchants), compute the <b>cheapest anvil combine order</b> with
- * {@link EnchantOptimizer}, gather the needed books, run the anvil operations in that order, and
- * deposit the finished item.
- *
- * <p>The optimizer keeps every single anvil op under the survival "Too Expensive!" cap and minimizes
- * total XP by merging books into intermediates before applying them to the gear (the prior-work
- * penalty doubles each time the gear itself is used). The bot can't read its XP level or the anvil's
- * cost from the cache, so it detects a blocked/under-funded combine by reading the anvil output slot
- * (slot 2) and confirming the result actually reached its inventory.
- *
- * <p>When the working anvil shatters, the next anvil in the pillar falls into its place; the bot
- * detects the gap, waits for the replacement to land and settle, then continues. Pillar exhausted
- * (or any unexpected state) -> soft pause + operator alert, never a hang.
- *
- * <p>Shulkers: placed shulker boxes (a wall of them) are scanned like chests. Books and XP bottles packed in shulker
- * items inside a chest are used too: the shulker is taken out, placed beside the bot, opened, the needed books (or
- * bottles) taken, then it's broken, picked up and put back in its chest. Before gathering, a missing book is reported
- * from what the scan read (loose and inside shulkers). Only the piece pulled from the gear input is ever worked on or
- * deposited, never the bot's own gear. Modelled on
- * {@link KitMaker}; reuses the container/pathing/inventory primitives in {@link AbstractFieldModule}.
- */
 public class Enchanter extends AbstractFieldModule {
 
     private enum State {
         IDLE, SCAN_LAYOUT, NEXT_ITEM, PLAN, GATHER, PULL_BOTTLES, UNPACK, COMBINE, DEPOSIT, DONE
     }
 
-    /** What a shulker is being unpacked for: needed books, or XP bottles up to {@link #bottleTarget}. */
     private enum UnpackFor { BOOKS, BOTTLES }
 
-    /** One enchanted book the plan still needs to pull from the book chests. */
     private record Need(String ench, int level) {}
 
-    /** Ticks to wait for the world to stream in after a (re)connect before scanning the station. */
-    private static final int RECONNECT_GRACE_TICKS = 100;   // ~5s once our own chunk has loaded
+    private static final int RECONNECT_GRACE_TICKS = 100;
 
     private State state = State.IDLE;
     private int step;
@@ -84,7 +53,6 @@ public class Enchanter extends AbstractFieldModule {
     private int reconnectGrace;
     private @Nullable GoalNear pathGoal;
 
-    // discovered station
     private @Nullable BlockPos anvilPos;
     private @Nullable BlockPos inputChest;
     private final List<BlockPos> bookChests = new ArrayList<>();
@@ -92,34 +60,26 @@ public class Enchanter extends AbstractFieldModule {
     private @Nullable BlockPos xpChest;
     private final List<BlockPos> scanQueue = new ArrayList<>();
 
-    // xp-bottle charging
-    private State afterBottles = State.COMBINE;   // where PULL_BOTTLES returns to
-    private int bottleTarget;                      // pull bottles until carrying at least this many
-    private int throwState;                        // throw cycle: 0 = press (throw), 1 = confirm + release
-    private int bottlesBeforeThrow;                // carried-bottle count snapshot, to confirm a throw landed
+    private State afterBottles = State.COMBINE;
+    private int bottleTarget;
+    private int throwState;
+    private int bottlesBeforeThrow;
     private int throwTries;
 
-    // current item being built
     private @Nullable String currentItemName;
-    /** Signature (name + enchants) of the piece pulled from the gear input, kept across a reconnect so an interrupted
-     *  piece is resumed - and so nothing else the bot carries is ever mistaken for it. Cleared once it's deposited. */
     private @Nullable String workedGear;
     private final List<Need> neededBooks = new ArrayList<>();
     private EnchantOptimizer.@Nullable Plan plan;
-    private int stepIdx;        // which combine step
-    private int bookChestIdx;   // which book chest during GATHER
-    private int gatherPass;     // 0 = loose books from every source first, 1 = then unpack shulkers for what's left
-    private int lastGatherSlot = -1;   // last book slot we pulled from, to detect a stalled (un-moving) pull
+    private int stepIdx;
+    private int bookChestIdx;
+    private int gatherPass;
+    private int lastGatherSlot = -1;
 
-    // shulker unpacking: books / bottles packed in shulkers inside a source chest. The shulker is taken out, placed
-    // beside the bot, opened, what's needed is taken, then it's broken, picked up and put back in its chest.
     private UnpackFor unpackFor = UnpackFor.BOOKS;
     private State unpackReturn = State.GATHER;
     private final ShulkerUnpack unpack = new ShulkerUnpack();
-    /** Last-read contents of each book source (container half), for the missing-book check before a gather. */
     private final Map<BlockPos, List<ItemStack>> seen = new HashMap<>();
 
-    // anvil pillar settle tracking
     private int anvilStableTicks;
     private int pillarWaitTicks;
 
@@ -127,13 +87,11 @@ public class Enchanter extends AbstractFieldModule {
     private int xpNeed;
     private int cyclesDone;
     private String doneReason = "stopped";
-    /** Why it last stopped or paused (shown on the dashboard). */
     private volatile String lastReason = "";
     private boolean paused;
     private boolean complete;
     private boolean hazardPaused;
     private volatile boolean rescanRequested;
-    /** Scan the station, report it, then switch off without enchanting (`.enc scan` while the module is off). */
     private volatile boolean scanOnly;
 
     @Override
@@ -175,7 +133,7 @@ public class Enchanter extends AbstractFieldModule {
         if (state == State.UNPACK && unpack.placedAt() != null)
             warn("Enchanter: a shulker it was unpacking may still be placed at {} - check it.", unpack.placedAt());
         resetItem();
-        setBreakingAllowed(false);     // never dig in the station
+        setBreakingAllowed(false);
         go(State.SCAN_LAYOUT);
         info("Enchanter: scanning the station (anvil + chests) within {} blocks.", CONFIG.client.extra.enchanter.scanRadius);
     }
@@ -191,8 +149,8 @@ public class Enchanter extends AbstractFieldModule {
 
     private void onStarting(ClientBotTick.Starting event) {
         if (state != State.IDLE && !complete) {
-            onEnable();                              // re-scan cleanly after a (re)connect...
-            reconnectGrace = RECONNECT_GRACE_TICKS;  // ...but let the world stream in first (see onTick gate)
+            onEnable();
+            reconnectGrace = RECONNECT_GRACE_TICKS;
         }
     }
 
@@ -230,12 +188,8 @@ public class Enchanter extends AbstractFieldModule {
         inGameAlertActivePlayer("<red>Enchanter paused: " + reason);
     }
 
-    // ---------------------------------------------------------------- tick
-
-    /** Ask the tick thread to re-discover the station from a clean state (consumed at the top of onTick). */
     public void requestRescan() { rescanRequested = true; }
 
-    /** With the module off: switch it on just to scan the station (layout, books in stock), then off again. */
     public void scanOnlyRun() {
         scanOnly = true;
         CONFIG.client.extra.enchanter.enabled = true;
@@ -246,8 +200,6 @@ public class Enchanter extends AbstractFieldModule {
         var cfg = CONFIG.client.extra.enchanter;
         if (notReady()) return;
         if (reconnectGrace > 0) {
-            // notReady() above already confirmed our chunk is loaded; count the settle down so neighbouring
-            // chunks (the station can be up to scanRadius away) stream in before the first scan reads them.
             if (--reconnectGrace > 0) return;
             info("Enchanter: world loaded after (re)connect - resuming.");
         }
@@ -280,8 +232,6 @@ public class Enchanter extends AbstractFieldModule {
         }
     }
 
-    // ---------------------------------------------------------------- scan / classify
-
     private void tickScanLayout() {
         var cfg = CONFIG.client.extra.enchanter;
         switch (step) {
@@ -289,15 +239,10 @@ public class Enchanter extends AbstractFieldModule {
                 BlockPos pf = playerFeet();
                 int radius = Math.min(32, cfg.scanRadius);
                 anvilPos = nearestBlock(radius, pf.y() - cfg.bandDown, pf.y() + cfg.bandUp, Enchanter::isAnvilName);
-                // placed shulker boxes (e.g. a wall of them, sorted by enchant) are containers like any chest
                 List<BlockPos> raw = findBlocks(radius, pf.y() - cfg.bandDown, pf.y() + cfg.bandUp,
                     n -> isContainerBlockName(n) || n.endsWith("shulker_box"));
                 scanQueue.clear();
                 bookChests.clear(); inputChest = null; outputChest = null;
-                // Deliberately NO double-chest dedup: visiting both halves of a double is harmless (they share
-                // one inventory — the second open just re-reads it), while any adjacency dedup silently drops the
-                // MIDDLE container in a row of singles. With mixed singles/doubles, "classify everything" is the
-                // only safe rule (mirrors KitMaker).
                 scanQueue.addAll(raw);
                 if (anvilPos == null) { abort("no anvil found within " + radius + " blocks"); return; }
                 if (scanQueue.isEmpty()) { abort("no chests/barrels found within " + radius + " blocks"); return; }
@@ -314,7 +259,7 @@ public class Enchanter extends AbstractFieldModule {
             default -> {
                 BlockPos cand = scanQueue.get(0);
                 if (openContainerId() == 0) {
-                    if (++attempts >= 6) { scanQueue.remove(0); step = 1; return; }    // skip unreachable
+                    if (++attempts >= 6) { scanQueue.remove(0); step = 1; return; }
                     open(cand); timer = cfg.settleTicks; return;
                 }
                 Container c = openContainer();
@@ -326,7 +271,6 @@ public class Enchanter extends AbstractFieldModule {
         }
     }
 
-    /** Classify a container by its contents: XP-bottle source, book source, gear input, or finished output. */
     private void classify(BlockPos pos, Container c) {
         boolean anyBottle = false, anyBook = false, anyGear = false, anyItem = false, onlyGear = true;
         int chestSlots = Math.max(0, c.getSize() - 36);
@@ -339,9 +283,6 @@ public class Enchanter extends AbstractFieldModule {
             else if (isBaseGear(s)) anyGear = true;
             if (!isBaseGear(s)) onlyGear = false;
         }
-        // Shulkers inside the chest are read from their CONTAINER component (no opening). Books and XP bottles in
-        // them are usable: the bot unpacks such a shulker (see tickUnpack). Gear packed in shulkers isn't pulled,
-        // so it never makes a chest the gear input, but it does keep the chest from being taken as the output.
         if (!anyBottle && !anyBook && !anyGear) {
             if (findShulkerSlotContaining(c, this::isBottle) != -1) { anyItem = true; anyBottle = true; }
             if (findShulkerSlotContaining(c, this::isEnchantedBook) != -1) { anyItem = true; anyBook = true; }
@@ -349,44 +290,37 @@ public class Enchanter extends AbstractFieldModule {
         }
         boolean claimed = false;
         if (anyBottle && xpChest == null) { xpChest = pos; claimed = true; info("Enchanter:  XP-bottle source @ {}", pos); }
-        if (anyBook) {      // a chest of bottles AND books serves as both
+        if (anyBook) {
             if (!bookChests.contains(pos)) bookChests.add(pos);
             remember(pos, c);
             info("Enchanter:  book source @ {} ({})", pos, bookCensus(c));
             return;
         }
         if (claimed) return;
-        // The gear input holds gear and nothing else: a storage chest with a sword or elytra among other things is
-        // somebody's kit, not gear left to be enchanted.
         if (anyGear && onlyGear && inputChest == null) { inputChest = pos; info("Enchanter:  gear input @ {}", pos); return; }
         if (anyGear && !onlyGear) info("Enchanter:  {} holds gear among other things - not used as the gear input", pos);
-        // an empty chest/barrel beats an empty placed shulker (a spare one on a wall of book shulkers) for the output
         if (!anyItem && (outputChest == null || (isShulkerBlockAt(outputChest) && !isShulkerBlockAt(pos)))) {
             outputChest = pos; info("Enchanter:  finished output @ {}", pos);
         }
     }
 
-    /** A genuine, non-empty item. Empty container slots can arrive as air stacks (id AIR, count 0), NOT the
-     *  {@link Container#EMPTY_STACK} sentinel, so a sentinel-only check would mis-read an empty chest as full
-     *  (e.g. the empty output chest would never be recognised). Mirrors {@link KitMaker}'s isRealItem. */
     private boolean isRealItem(@Nullable ItemStack s) {
         return s != Container.EMPTY_STACK && s.getAmount() > 0 && s.getId() != ItemRegistry.AIR.id();
     }
 
     private void finishLayout() {
         if (inputChest == null && outputChest != null && findInInv(this::isWorkedGear) != -1) {
-            // it still holds the piece it took (the gear chest is empty now): carry on with it, the chest is both
             inputChest = outputChest;
             info("Enchanter:  carrying on with the {} it holds; gear chest @ {}", workedGear, inputChest);
         }
         if (inputChest == null) { abort("no chest holding only gear to enchant found (the input)"); return; }
         if (bookChests.isEmpty()) { abort("no chest of enchanted books found (the book source)"); return; }
-        if (outputChest == null) {      // finished pieces go back where they came from; they're skipped there next time
+        if (outputChest == null) {
             outputChest = inputChest;
             info("Enchanter:  no empty chest - finished gear goes back into the gear input @ {}", inputChest);
         }
         if (CONFIG.client.extra.enchanter.throwXp && xpChest == null) { abort("no XP-bottle chest found (or turn off /enc xp)"); return; }
-        if (scanOnly) {     // just looking: report and switch off, keeping what was found for the dashboard
+        if (scanOnly) {
             scanOnly = false;
             info("Enchanter: layout OK - {} book source(s){}. Scan only - not enchanting.", bookChests.size(), xpChest != null ? ", XP chest" : "");
             complete = true;
@@ -400,15 +334,11 @@ public class Enchanter extends AbstractFieldModule {
         go(State.NEXT_ITEM);
     }
 
-    // ---------------------------------------------------------------- next item
-
     private void tickNextItem() {
         var cfg = CONFIG.client.extra.enchanter;
         if (cfg.maxItems > 0 && cyclesDone >= cfg.maxItems) { doneReason = "reached max items (" + cfg.maxItems + ")"; go(State.DONE); return; }
         switch (step) {
             case 0 -> {
-                // resume-safe: if the piece it pulled is still carried (interrupted cycle), carry on with it. Only that
-                // piece: the bot's own sword, pickaxe or spare armour in its inventory are never touched.
                 int held = findInInv(this::isWorkedGear);
                 if (held != -1) { go(State.PLAN); return; }
                 if (!arrivedAt(new GoalNear(inputChest, REACH_RANGE_SQ))) { pathGoal = pathToNear(inputChest); timer = cfg.actionDelayTicks; return; }
@@ -437,15 +367,12 @@ public class Enchanter extends AbstractFieldModule {
         }
     }
 
-    // ---------------------------------------------------------------- plan
-
     private void tickPlan() {
-        // the inventory cache only catches up once the gear chest's window has closed
         if (openContainerId() != 0) { if (++attempts > 40) closeContainer(); timer = 1; return; }
         int slot = findInInv(this::isWorkedGear);
         if (slot == -1) {
             if (++attempts < 20) { timer = 1; return; }
-            workedGear = null; go(State.NEXT_ITEM); return;      // gear really gone -> pull another
+            workedGear = null; go(State.NEXT_ITEM); return;
         }
         ItemStack gear = CACHE.getPlayerCache().getPlayerInventory().get(slot);
         currentItemName = itemName(gear);
@@ -460,12 +387,12 @@ public class Enchanter extends AbstractFieldModule {
         for (var e : target.entrySet()) {
             if (existing.getOrDefault(e.getKey(), 0) < e.getValue()) neededBooks.add(new Need(e.getKey(), e.getValue()));
         }
-        if (neededBooks.isEmpty()) {            // already at template -> just deposit it
+        if (neededBooks.isEmpty()) {
             info("Enchanter: {} already matches its template - depositing.", currentItemName);
             go(State.DEPOSIT); return;
         }
         List<Need> missing = unavailable(neededBooks);
-        if (!missing.isEmpty()) {               // say so now, before carrying books (or unpacking shulkers) for nothing
+        if (!missing.isEmpty()) {
             if (!CONFIG.client.extra.enchanter.skipMissing) {
                 abort("the book chests have no " + needList(missing) + " book (looked at loose books and inside shulkers)"
                     + " - stock it, or .enc skipmissing on to build without it");
@@ -490,15 +417,12 @@ public class Enchanter extends AbstractFieldModule {
         go(State.GATHER);
     }
 
-    // ---------------------------------------------------------------- gather books
-
     private void tickGather() {
         var cfg = CONFIG.client.extra.enchanter;
         switch (step) {
             case 0 -> {
                 if (allBooksGathered()) { if (openContainerId() != 0) closeContainer(); afterGather(); return; }
                 if (bookChestIdx >= bookChests.size() && gatherPass == 0) { gatherPass = 1; bookChestIdx = 0; }
-                // the unpacking pass only revisits sources that had a shulker holding a book still needed
                 while (gatherPass == 1 && bookChestIdx < bookChests.size() && !holdsNeededShulker(bookChests.get(bookChestIdx))) bookChestIdx++;
                 if (bookChestIdx >= bookChests.size()) { if (openContainerId() != 0) closeContainer(); abort("missing books: " + missingBooksStr()); return; }
                 BlockPos src = bookChests.get(bookChestIdx);
@@ -508,7 +432,7 @@ public class Enchanter extends AbstractFieldModule {
             }
             case 1 -> {
                 if (openContainerId() == 0) {
-                    if (++attempts >= 6) { bookChestIdx++; step = 0; return; }   // skip unreachable
+                    if (++attempts >= 6) { bookChestIdx++; step = 0; return; }
                     open(bookChests.get(bookChestIdx)); timer = cfg.settleTicks; return;
                 }
                 step = 2; attempts = 0; lastGatherSlot = -1;
@@ -521,15 +445,14 @@ public class Enchanter extends AbstractFieldModule {
                 remember(here, c);
                 int slot = neededBookContainerSlot(c);
                 if (slot != -1) {
-                    // A book is stack-size 1, so it needs a free slot to land in. No room -> we'd loop forever.
                     if (emptyMainSlots() == 0) { abort("inventory full - free some slots so books can be gathered"); return; }
-                    if (slot != lastGatherSlot) { lastGatherSlot = slot; attempts = 0; }   // moved on to a new book = progress
+                    if (slot != lastGatherSlot) { lastGatherSlot = slot; attempts = 0; }
                     else if (++attempts >= 40) { abort("stuck gathering a book (container desynced)"); return; }
                     if (!inventoryBusy()) shiftClick(c, slot);
                     timer = cfg.fillDelayTicks;
                     return;
                 }
-                if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }   // let the last book land before looking in shulkers
+                if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
                 int sh = gatherPass == 0 ? -1 : neededBookShulkerSlot(c);
                 if (sh != -1) { startUnpack(c, sh, here, UnpackFor.BOOKS, State.GATHER); return; }
                 closeContainer(); bookChestIdx++; step = 0; lastGatherSlot = -1; timer = cfg.actionDelayTicks;
@@ -537,7 +460,6 @@ public class Enchanter extends AbstractFieldModule {
         }
     }
 
-    /** Container-half slot of a single-enchant book this plan still needs and doesn't yet hold, or -1. */
     private int neededBookContainerSlot(Container c) {
         int chestSlots = Math.max(0, c.getSize() - 36);
         for (int i = 0; i < chestSlots; i++) {
@@ -567,8 +489,6 @@ public class Enchanter extends AbstractFieldModule {
         return sb.toString();
     }
 
-    /** Do we carry a single-enchant book for {@code need}? Reads the OPEN window's player slots if a
-     *  container is open ({@code c} != null; the standalone cache is stale then), else the inventory. */
     private boolean liveHasSingleBook(@Nullable Container c, Need need) {
         if (c != null) {
             int size = c.getSize();
@@ -580,7 +500,6 @@ public class Enchanter extends AbstractFieldModule {
         return false;
     }
 
-    /** After books are gathered: top up the XP-bottle reserve (if charging) before combining. */
     private void afterGather() {
         var cfg = CONFIG.client.extra.enchanter;
         if (cfg.throwXp && xpChest != null) {
@@ -590,7 +509,6 @@ public class Enchanter extends AbstractFieldModule {
         go(State.COMBINE);
     }
 
-    /** Pull XP bottles from the bottle chest until carrying {@link #bottleTarget}, then return to {@link #afterBottles}. */
     private void tickPullBottles() {
         var cfg = CONFIG.client.extra.enchanter;
         if (xpChest == null) { go(afterBottles); return; }
@@ -618,7 +536,7 @@ public class Enchanter extends AbstractFieldModule {
                     int sh = findRichestShulkerSlot(c, this::isBottle);
                     if (sh != -1) { startUnpack(c, sh, xpChest, UnpackFor.BOTTLES, State.PULL_BOTTLES); return; }
                 }
-                if (slot == -1) {     // chest dry — use what we have (or fail if none at all)
+                if (slot == -1) {
                     if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
                     closeContainer();
                     if (countBottlesInInv() <= 0) { abort("XP-bottle chest is empty - restock it"); return; }
@@ -631,9 +549,6 @@ public class Enchanter extends AbstractFieldModule {
         }
     }
 
-    // ---------------------------------------------------------------- unpack a shulker (books / bottles)
-
-    /** Take the shulker at container slot {@code slot} out of {@code chest} (open as {@code c}) to unpack it. */
     private void startUnpack(Container c, int slot, BlockPos chest, UnpackFor what, State back) {
         var cfg = CONFIG.client.extra.enchanter;
         unpackFor = what; unpackReturn = back;
@@ -679,7 +594,6 @@ public class Enchanter extends AbstractFieldModule {
         return false;
     }
 
-    /** The shulker in this chest holding the most distinct books the plan still needs (and doesn't carry), or -1. */
     private int neededBookShulkerSlot(Container c) {
         int best = -1, bestN = 0;
         int chestSlots = Math.max(0, c.getSize() - 36);
@@ -697,7 +611,6 @@ public class Enchanter extends AbstractFieldModule {
         return best;
     }
 
-    /** From what was last read there: does this source hold a shulker with a book the plan still needs? */
     private boolean holdsNeededShulker(BlockPos pos) {
         Container open = openContainerId() != 0 ? openContainer() : null;
         for (ItemStack s : seen.getOrDefault(pos, List.of())) {
@@ -708,7 +621,6 @@ public class Enchanter extends AbstractFieldModule {
         return false;
     }
 
-    /** Keep a copy of a book source's contents (container half), for {@link #unavailable}. */
     private void remember(@Nullable BlockPos pos, Container c) {
         if (pos == null) return;
         int chestSlots = Math.max(0, c.getSize() - 36);
@@ -717,7 +629,6 @@ public class Enchanter extends AbstractFieldModule {
         seen.put(pos, l);
     }
 
-    /** The needs that neither the bot carries nor any book source holds (loose or in a shulker). */
     private List<Need> unavailable(List<Need> needs) {
         Container open = openContainerId() != 0 ? openContainer() : null;
         List<Need> out = new ArrayList<>();
@@ -741,7 +652,6 @@ public class Enchanter extends AbstractFieldModule {
         return sb.toString();
     }
 
-    /** "12 loose books, 3 shulkers holding 81 books" for the scan log. */
     private String bookCensus(Container c) {
         int loose = 0, shulkers = 0, packed = 0;
         int chestSlots = Math.max(0, c.getSize() - 36);
@@ -761,7 +671,6 @@ public class Enchanter extends AbstractFieldModule {
         return sb.toString();
     }
 
-    /** A safe over-estimate of bottles a run consumes (XP points per step / a conservative 5 per bottle). */
     private int bottleEstimate() {
         if (plan == null) return 0;
         int points = 0;
@@ -769,24 +678,22 @@ public class Enchanter extends AbstractFieldModule {
         return (int) Math.ceil(points / 5.0);
     }
 
-    // ---------------------------------------------------------------- combine in the anvil
-
     private void tickCombine() {
         var cfg = CONFIG.client.extra.enchanter;
         if (plan == null || stepIdx >= plan.steps.size()) { go(State.DEPOSIT); return; }
         EnchantOptimizer.Step s = plan.steps.get(stepIdx);
 
         switch (step) {
-            case 0 -> {     // top up XP for THIS step, throwing bottles in place (stays low on the XP curve)
+            case 0 -> {
                 if (!cfg.throwXp || curLevel() >= xpNeed) { step = 1; return; }
                 if (BARITONE.isActive()) BARITONE.stop();
-                if (countBottlesInInv() <= 0) {      // out of bottles -> refill from the chest, then resume this step
+                if (countBottlesInInv() <= 0) {
                     bottleTarget = Math.max(cfg.xpBottleReserve, bottleEstimate());
                     afterBottles = State.COMBINE;
                     go(State.PULL_BOTTLES);
                     return;
                 }
-                if (!isBottle(heldStack())) {        // hold a bottle first
+                if (!isBottle(heldStack())) {
                     int bslot = findInInv(this::isBottle);
                     if (bslot != -1) holdItemAt(bslot);
                     throwState = 0; timer = cfg.fillDelayTicks; return;
@@ -807,12 +714,11 @@ public class Enchanter extends AbstractFieldModule {
                 }
                 timer = 0;
             }
-            case 1 -> {     // ensure the anvil is present + settled, then go to it and open
+            case 1 -> {
                 if (anvilPos == null) { abort("lost the anvil position"); return; }
                 if (!anvilPresent()) {
                     anvilStableTicks = 0;
                     if (++pillarWaitTicks > cfg.pillarTimeoutTicks) {
-                        // nothing fell into place: carry on at the nearest other anvil in the station, if there is one
                         BlockPos pf = playerFeet();
                         BlockPos next = nearestBlock(Math.min(32, cfg.scanRadius), pf.y() - cfg.bandDown, pf.y() + cfg.bandUp, Enchanter::isAnvilName);
                         if (next == null) { abort("no anvil left (the last one broke and none fell into place)"); return; }
@@ -823,23 +729,23 @@ public class Enchanter extends AbstractFieldModule {
                     if (BARITONE.isActive()) BARITONE.stop();
                     timer = 2; return;
                 }
-                if (++anvilStableTicks < cfg.anvilSettleTicks) { timer = 2; return; }   // let a freshly-fallen anvil settle
+                if (++anvilStableTicks < cfg.anvilSettleTicks) { timer = 2; return; }
                 pillarWaitTicks = 0;
                 if (!arrivedAt(new GoalNear(anvilPos, REACH_RANGE_SQ))) { pathGoal = pathToNear(anvilPos); timer = cfg.actionDelayTicks; return; }
                 if (BARITONE.isActive()) BARITONE.stop();
                 anvilCost = -1;
                 open(anvilPos); timer = cfg.settleTicks; step = 2; attempts = 0;
             }
-            case 2 -> {     // wait for the anvil window
+            case 2 -> {
                 Container c = openContainer();
                 if (openContainerId() == 0 || c == null || c.getType() != ContainerType.ANVIL) {
-                    if (!anvilPresent()) { step = 1; return; }       // it shattered while opening
+                    if (!anvilPresent()) { step = 1; return; }
                     if (++attempts >= 6) { abort("anvil wouldn't open"); return; }
                     open(anvilPos); timer = cfg.settleTicks; return;
                 }
                 step = 3; attempts = 0;
             }
-            case 3 -> {     // place the target into input slot 0
+            case 3 -> {
                 Container c = openContainer();
                 if (c == null || openContainerId() == 0) { step = 1; return; }
                 if (matchesSig(c.getItemStack(0), s.target)) { step = 4; attempts = 0; return; }
@@ -848,7 +754,7 @@ public class Enchanter extends AbstractFieldModule {
                 if (!inventoryBusy()) shiftClick(c, tslot);
                 timer = cfg.fillDelayTicks;
             }
-            case 4 -> {     // place the sacrifice into input slot 1
+            case 4 -> {
                 Container c = openContainer();
                 if (c == null || openContainerId() == 0) { step = 1; return; }
                 if (matchesSig(c.getItemStack(1), s.sacrifice)) { timer = cfg.anvilSettleTicks; step = 5; attempts = 0; return; }
@@ -857,7 +763,7 @@ public class Enchanter extends AbstractFieldModule {
                 if (!inventoryBusy()) shiftClick(c, sslot);
                 timer = cfg.fillDelayTicks;
             }
-            case 5 -> {     // read + take the result from output slot 2
+            case 5 -> {
                 Container c = openContainer();
                 if (c == null || openContainerId() == 0) { step = 1; return; }
                 ItemStack out = c.getItemStack(2);
@@ -873,13 +779,13 @@ public class Enchanter extends AbstractFieldModule {
                 if (!inventoryBusy()) shiftClick(c, 2);
                 timer = cfg.anvilSettleTicks; step = 6; attempts = 0;
             }
-            default -> {    // verify the result reached the inventory, then advance to the next step
+            default -> {
                 if (carrying(s.result)) {
                     if (openContainerId() != 0) closeContainer();
                     if (!s.result.isBook) workedGear = currentItemName + new java.util.TreeMap<>(s.result.enchants);
                     stepIdx++;
                     xpNeed = 0;
-                    step = 0; timer = cfg.actionDelayTicks;     // step 0 re-checks XP for the next step
+                    step = 0; timer = cfg.actionDelayTicks;
                     return;
                 }
                 if (++attempts >= 12) { abort("couldn't take the anvil result on step " + (stepIdx + 1) + " (insufficient XP?)"); return; }
@@ -904,7 +810,6 @@ public class Enchanter extends AbstractFieldModule {
         return anvilPos != null && isAnvilName(com.aquarius.feature.player.World.getBlock(anvilPos.x(), anvilPos.y(), anvilPos.z()).name());
     }
 
-    /** Is the result stack carried? Reads the open window's player slots if a container is open, else the inv. */
     private boolean carrying(EnchItem sig) {
         if (openContainerId() != 0) {
             Container c = openContainer();
@@ -914,8 +819,6 @@ public class Enchanter extends AbstractFieldModule {
         for (int i = 9; i <= 44; i++) if (matchesSig(inv.get(i), sig)) return true;
         return false;
     }
-
-    // ---------------------------------------------------------------- xp bottles
 
     private int curLevel() { return CACHE.getPlayerCache().getThePlayer().getLevel(); }
 
@@ -961,7 +864,6 @@ public class Enchanter extends AbstractFieldModule {
         return pc.getPlayerInventory().get(36 + pc.getHeldItemSlot());
     }
 
-    /** Use the held XP bottle (a single right-click "throw"), looking down so it breaks at the bot's feet. */
     private void submitThrow(float pitch) {
         INPUTS.submit(InputRequest.builder()
             .owner(this)
@@ -976,7 +878,6 @@ public class Enchanter extends AbstractFieldModule {
             .build());
     }
 
-    /** Release the right-click between throws so the next press registers as a fresh use. */
     private void submitRelease() {
         var pc = CACHE.getPlayerCache();
         INPUTS.submit(InputRequest.builder()
@@ -991,8 +892,6 @@ public class Enchanter extends AbstractFieldModule {
             .priority(ACTION_PRIORITY)
             .build());
     }
-
-    // ---------------------------------------------------------------- deposit
 
     private void tickDeposit() {
         var cfg = CONFIG.client.extra.enchanter;
@@ -1011,7 +910,7 @@ public class Enchanter extends AbstractFieldModule {
                 Container c = openContainer();
                 if (c == null) { step = 0; return; }
                 int src = findPlayerWindowSlot(c, this::isFinishedGear);
-                if (src == -1) {                         // gear deposited -> next item
+                if (src == -1) {
                     closeContainer();
                     cyclesDone++;
                     info("Enchanter: item #{} ({}) finished + deposited.", cyclesDone, currentItemName);
@@ -1029,23 +928,19 @@ public class Enchanter extends AbstractFieldModule {
 
     private boolean outputFull(Container c) {
         int chestSlots = Math.max(0, c.getSize() - 36);
-        for (int i = 0; i < chestSlots; i++) if (!isRealItem(c.getItemStack(i))) return false;   // air stacks are empty too
+        for (int i = 0; i < chestSlots; i++) if (!isRealItem(c.getItemStack(i))) return false;
         return true;
     }
 
-    /** The finished gear = the piece it has been working on (not just any carried item of that type). */
     private boolean isFinishedGear(@Nullable ItemStack s) {
         return isWorkedGear(s);
     }
 
-    /** Item name + enchant map: what identifies the piece being worked on from pull to deposit. */
     private @Nullable String gearSig(@Nullable ItemStack s) {
         if (!isRealItem(s) || isEnchantedBook(s)) return null;
         return itemName(s) + new java.util.TreeMap<>(enchMapOf(s));
     }
 
-    /** Gear with nothing left to add: its whole template, or (skipmissing on) all that the stocked books allow.
-     *  It's left where it is in the gear input. */
     private boolean atTemplate(@Nullable ItemStack s) {
         var cfg = CONFIG.client.extra.enchanter;
         Map<String, Integer> target = EnchantTemplates.forItem(itemName(s), cfg.variantChoices, cfg.curseChoices);
@@ -1057,25 +952,20 @@ public class Enchanter extends AbstractFieldModule {
         return cfg.skipMissing && unavailable(needs).size() == needs.size();
     }
 
-    /** The piece pulled from the gear input (as it stands after the anvil steps done so far). */
     private boolean isWorkedGear(@Nullable ItemStack s) {
         String sig = workedGear;
         return sig != null && sig.equals(gearSig(s));
     }
 
-    // ---------------------------------------------------------------- item / enchant helpers
-
-    private static boolean isAnvilName(String n) { return n.endsWith("anvil"); }   // anvil / chipped_anvil / damaged_anvil
+    private static boolean isAnvilName(String n) { return n.endsWith("anvil"); }
 
     private boolean isEnchantedBook(@Nullable ItemStack s) { return matchesName(s, "enchanted_book"); }
 
-    /** A container item we'd treat as raw input gear: has a known template family and isn't a book. */
     private boolean isBaseGear(@Nullable ItemStack s) {
         if (s == null || s == Container.EMPTY_STACK || isEnchantedBook(s)) return false;
         return EnchantTemplates.familyOf(itemName(s)) != null;
     }
 
-    /** A single-enchant book carrying {@code need} at >= its level. */
     private boolean isSingleBook(@Nullable ItemStack s, Need need) {
         if (!isEnchantedBook(s)) return false;
         Map<String, Integer> m = enchMapOf(s);
@@ -1083,16 +973,14 @@ public class Enchanter extends AbstractFieldModule {
         return m.size() == 1 && lv != null && lv >= need.level();
     }
 
-    /** A stack matches a plan signature: same book-ness, same enchant set (and item type, for gear). */
     private boolean matchesSig(@Nullable ItemStack s, EnchItem sig) {
         if (s == null || s == Container.EMPTY_STACK) return false;
         boolean book = isEnchantedBook(s);
         if (book != sig.isBook) return false;
-        if (!book && !matchesName(s, currentItemName)) return false;   // pin gear to the worked item type
+        if (!book && !matchesName(s, currentItemName)) return false;
         return enchMapOf(s).equals(sig.enchants);
     }
 
-    /** The enchant map (registry name -> level) of a stack: STORED_ENCHANTMENTS for books, else ENCHANTMENTS. */
     private Map<String, Integer> enchMapOf(@Nullable ItemStack s) {
         Map<String, Integer> out = new LinkedHashMap<>();
         if (s == null || s == Container.EMPTY_STACK) return out;
@@ -1108,14 +996,11 @@ public class Enchanter extends AbstractFieldModule {
         return out;
     }
 
-    /** The prior-work penalty (minecraft:repair_cost) of a stack — 0 for a fresh item. */
     private int repairCostOf(@Nullable ItemStack s) {
         if (s == null || s == Container.EMPTY_STACK) return 0;
         Integer rc = s.getDataComponentsOrEmpty().get(DataComponentTypes.REPAIR_COST);
         return rc == null ? 0 : rc;
     }
-
-    // ---------------------------------------------------------------- status
 
     public String statusLine() {
         if (complete) return "done (" + cyclesDone + " items)";
@@ -1132,13 +1017,10 @@ public class Enchanter extends AbstractFieldModule {
             + ", xp-chest " + (xpChest != null);
     }
 
-    /** Current XP level + carried bottles, for the command embed. */
     public String xpLine() {
         return "level " + curLevel() + ", bottles carried " + countBottlesInInv();
     }
 
-    /** Live status for the dashboard (GET /control/state, modules[].status). Called off the tick thread, so it
-     *  copies what it reads and gives up quietly on a concurrent change. */
     public Map<String, Object> statusJson() {
         var cfg = CONFIG.client.extra.enchanter;
         Map<String, Object> m = new LinkedHashMap<>();
@@ -1179,10 +1061,8 @@ public class Enchanter extends AbstractFieldModule {
         return p == null ? null : List.of(p.x(), p.y(), p.z());
     }
 
-    /** Level cost of a fresh piece's whole template, per resolved enchant set (the optimizer is too slow to rerun every poll). */
     private final Map<String, int[]> costCache = new java.util.concurrent.ConcurrentHashMap<>();
 
-    /** Every family's resolved template with its anvil cost on a fresh piece, and (after a scan) the books the station lacks. */
     private List<Map<String, Object>> templatesJson() {
         var cfg = CONFIG.client.extra.enchanter;
         boolean scanned = !bookChests.isEmpty();

@@ -15,12 +15,6 @@ import java.util.List;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
 
-/**
- * Discord interactive panel for {@link PearlDrop}: scan for pearl stasis chambers, then deposit. Buttons for
- * Run / Stop / Scan / Drop-all-empty, a "Drop near" modal (x/y/z/count), a settings modal (count + scan radius +
- * depth + Y range), and a close-trapdoor toggle. The index-pick deposit ({@code /pd pick 1 3 4}) stays on the
- * command. Posted with {@code /pd panel}; shared plumbing lives in {@link DiscordPanel}.
- */
 public final class PearlDropPanel extends DiscordPanel {
 
     private static final String PREFIX = "pd:";

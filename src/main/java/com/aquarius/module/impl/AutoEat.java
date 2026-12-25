@@ -29,7 +29,7 @@ public class AutoEat extends AbstractInventoryModule {
     private int delay = 0;
     private Instant lastAutoEatOutOfFoodWarning = Instant.EPOCH;
     private boolean isEating = false;
-    private boolean fireMode = false;   // this eat is a fire-protection gapple (target apples, ignore hunger)
+    private boolean fireMode = false;
     RequestFuture swapFuture = RequestFuture.rejected;
 
     public AutoEat() {
@@ -88,8 +88,6 @@ public class AutoEat extends AbstractInventoryModule {
                 INPUTS.submit(InputRequest.noInput(this, getPriority()));
                 return;
             }
-            // Fire protection takes precedence over (and is independent of) the hunger/health trigger: if we're
-            // in lava without Fire Resistance, eat a golden apple now no matter how full we are.
             fireMode = fireProtectionNeeded();
             if (!fireMode && !playerHealthBelowThreshold()) {
                 return;
@@ -166,17 +164,12 @@ public class AutoEat extends AbstractInventoryModule {
         swapFuture = RequestFuture.rejected;
     }
 
-    /**
-     * True when the bot is in lava without Fire Resistance and is holding a usable golden apple — the trigger
-     * to eat one for fire protection. (Only ENCHANTED golden apples grant Fire Resistance; a regular one is
-     * eaten too when {@code fireProtectionEnchantedOnly} is off, for the Absorption/Regen tank.)
-     */
     boolean fireProtectionNeeded() {
         if (!CONFIG.client.extra.autoEat.fireProtection || !BOT.isTouchingLava()) {
             return false;
         }
         if (CACHE.getPlayerCache().getThePlayer().getPotionEffectMap().containsKey(Effect.FIRE_RESISTANCE)) {
-            return false; // already protected — don't waste an apple
+            return false;
         }
         return InventoryUtil.searchPlayerInventory(this::isFireApple) != -1;
     }
