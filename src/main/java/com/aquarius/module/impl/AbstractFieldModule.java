@@ -447,4 +447,263 @@ public abstract class AbstractFieldModule extends Module {
     protected boolean isContainerBlockName(String n) {
         return n.equals("chest") || n.equals("trapped_chest") || n.equals("barrel");
     }
+
+    // ---------------------------------------------------------------- unpack a shulker kept in a chest
+
+    /**
+     * Unpacks one shulker box kept (as an item) in a chest: takes it out, holds it in hotbar slot 1 so the place uses
+     * this shulker and not one of the bot's own of the same colour, places it beside the bot, takes what the
+     * {@link Taker} asks for (whole stacks by shift-click, or an exact count by cursor clicks), breaks it, picks it
+     * up and puts it back in its chest. Driven by {@link #tick()}; wait {@link #waitTicks()} between calls.
+     */
+    protected final class ShulkerUnpack {
+        /** The next take from the open shulker window: {container slot, count} (count 0 = the whole stack), or null when done. */
+        public interface Taker { int @Nullable [] next(Container shulker); }
+        public enum Status { RUNNING, DONE, FAILED }
+
+        private @Nullable BlockPos chest, placedAt, avoid;
+        private @Nullable Taker taker;
+        private java.util.function.@Nullable Consumer<Container> onChest;
+        private java.util.Set<Integer> before = new java.util.HashSet<>();
+        private int step, attempts, placeTries, slot = -1, lastTake = -1, wait, taken;
+        private int settle = 10, fill = 4, action = 5;
+        private String reason = "";
+
+        public int waitTicks() { return wait; }
+        public String reason() { return reason; }
+        public int taken() { return taken; }
+        public @Nullable BlockPos chest() { return chest; }
+        public @Nullable BlockPos placedAt() { return placedAt; }
+
+        /** Take the shulker at container slot {@code chestSlot} out of {@code chest} (open as {@code c}). {@code onChest}
+         *  sees the chest window once the shulker is back in it. False (see {@link #reason()}) if there's no room. */
+        public boolean start(Container c, int chestSlot, BlockPos chest, Taker taker,
+                             java.util.function.@Nullable Consumer<Container> onChest, int settle, int fill, int action) {
+            int free = 0;
+            for (int i = Math.max(0, c.getSize() - 36); i < c.getSize(); i++) if (!realItem(c.getItemStack(i))) free++;
+            if (free < 2) { reason = "inventory full - free at least 2 slots so a shulker can be unpacked"; return false; }
+            this.chest = chest; this.taker = taker; this.onChest = onChest;
+            this.settle = settle; this.fill = fill; this.action = action;
+            step = 0; attempts = 0; placeTries = 0; slot = -1; lastTake = -1; taken = 0; placedAt = null; avoid = null; reason = "";
+            before = shulkerSlots();
+            shiftClick(c, chestSlot);
+            wait = fill;
+            return true;
+        }
+
+        private Status fail(String r) {
+            reason = r;
+            if (BARITONE.isActive()) BARITONE.stop();
+            setBreakingAllowed(false);
+            return Status.FAILED;
+        }
+
+        public Status tick() {
+            wait = 0;
+            var inv = CACHE.getPlayerCache().getPlayerInventory();
+            switch (step) {
+                case 0 -> {     // the shulker reaches the inventory
+                    if (inventoryBusy()) return Status.RUNNING;
+                    int s = newShulkerSlot();
+                    if (s == -1) {
+                        if (++attempts >= 12) return fail("took a shulker out of " + chest + " but it didn't reach the inventory");
+                        wait = fill; return Status.RUNNING;
+                    }
+                    slot = s;
+                    closeContainer();
+                    step = 1; attempts = 0; wait = Math.max(action, 5);
+                }
+                case 1 -> {     // hold it in hotbar slot 1
+                    if (openContainerId() != 0) { closeContainer(); wait = action; return Status.RUNNING; }
+                    if (inventoryBusy()) return Status.RUNNING;
+                    ItemStack mine = inv.get(slot);
+                    if (!isShulkerBox(mine)) {      // the inventory cache catches up a moment after the window closes
+                        if (++attempts < 40) { wait = 1; return Status.RUNNING; }
+                        return fail("lost track of the shulker taken from " + chest);
+                    }
+                    ItemStack off = inv.get(45);
+                    if (realItem(off) && off.getId() == mine.getId())
+                        return fail("the offhand holds a shulker of the same colour, so it can't place the right one");
+                    var req = InventoryActionRequest.builder().owner(AbstractFieldModule.this).priority(ACTION_PRIORITY);
+                    if (slot == 36) req.actions(new SetHeldItem(0));
+                    else req.actions(new MoveToHotbarSlot(slot, MoveToHotbarAction.SLOT_1), new SetHeldItem(0));
+                    INVENTORY.submit(req.build());
+                    slot = 36;
+                    step = 2; attempts = 0; wait = fill;
+                }
+                case 2 -> {     // place it beside the bot
+                    if (inventoryBusy()) return Status.RUNNING;
+                    if (!isShulkerBox(inv.get(36))) {
+                        if (++attempts < 40) { wait = 1; return Status.RUNNING; }
+                        return fail("lost track of the shulker taken from " + chest);
+                    }
+                    if (BARITONE.isActive()) BARITONE.stop();
+                    BlockPos spot = selectSpotBeside(avoid);
+                    if (spot == null) {
+                        if (++placeTries > 8) return fail("no free spot beside the bot to place a shulker");
+                        wait = action; return Status.RUNNING;
+                    }
+                    place(spot, itemDataAt(36));
+                    placedAt = spot;
+                    step = 3; attempts = 0; wait = settle;
+                }
+                case 3 -> {     // wait for it to appear
+                    if (isShulkerBlockAt(placedAt)) {
+                        if (BARITONE.isActive()) BARITONE.stop();
+                        step = 4; attempts = 0; return Status.RUNNING;
+                    }
+                    if (++attempts > 10) {
+                        avoid = placedAt; placedAt = null;
+                        if (++placeTries > 8) return fail("couldn't place the shulker");
+                        step = 2; return Status.RUNNING;
+                    }
+                    wait = 2;
+                }
+                case 4 -> {     // open it
+                    if (BARITONE.isActive()) BARITONE.stop();
+                    open(placedAt); wait = settle; step = 5; attempts = 0;
+                }
+                case 5 -> {
+                    Container c = openContainer();
+                    if (openContainerId() == 0 || c == null
+                        || c.getType() != org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerType.SHULKER_BOX) {
+                        if (++attempts >= 6) return fail("the placed shulker at " + placedAt + " wouldn't open");
+                        open(placedAt); wait = settle; return Status.RUNNING;
+                    }
+                    step = 6; attempts = 0; lastTake = -1;
+                }
+                case 6 -> {     // take what's asked for
+                    if (inventoryBusy()) return Status.RUNNING;
+                    Container c = openContainer();
+                    if (c == null || openContainerId() == 0) { step = 4; return Status.RUNNING; }
+                    int[] t = taker == null ? null : taker.next(c);
+                    if (t != null) {
+                        if (t[0] != lastTake) { lastTake = t[0]; attempts = 0; }
+                        else if (++attempts >= 40) return fail("stuck taking from the shulker at " + placedAt);
+                        take(c, t[0], t[1]);
+                        wait = fill;
+                        return Status.RUNNING;
+                    }
+                    closeContainer();
+                    step = 7; attempts = 0; wait = action;
+                }
+                case 7 -> {     // break it (it always drops itself, contents kept)
+                    if (openContainerId() != 0) { closeContainer(); wait = action; return Status.RUNNING; }
+                    if (inventoryBusy()) return Status.RUNNING;
+                    before = shulkerSlots();
+                    setBreakingAllowed(true);
+                    step = 8; attempts = 0;
+                }
+                case 8 -> {
+                    if (isShulkerBlockAt(placedAt)) {
+                        if (++attempts > 200) return fail("couldn't break the shulker at " + placedAt);
+                        breakAt(placedAt, true);
+                        return Status.RUNNING;
+                    }
+                    step = 9; attempts = 0;
+                }
+                case 9 -> {     // pick it up
+                    int s = newShulkerSlot();
+                    if (s != -1) {
+                        if (BARITONE.isActive()) BARITONE.stop();
+                        setBreakingAllowed(false);
+                        placedAt = null;
+                        slot = s;
+                        step = 10; attempts = 0; wait = action;
+                        return Status.RUNNING;
+                    }
+                    if (!BARITONE.isActive()) BARITONE.pickup();
+                    if (++attempts > 80) return fail("the shulker from " + chest + " wasn't picked up (it dropped near " + placedAt + ")");
+                    wait = 2;
+                }
+                case 10 -> {    // back to its chest
+                    if (chest == null) return fail("lost the chest the shulker came from");
+                    if (!arrivedAt(new GoalNear(chest, REACH_RANGE_SQ))) { pathToNear(chest); wait = action; return Status.RUNNING; }
+                    if (BARITONE.isActive()) BARITONE.stop();
+                    open(chest); wait = settle; step = 11; attempts = 0;
+                }
+                case 11 -> {
+                    if (openContainerId() == 0 || openContainer() == null) {
+                        if (++attempts >= 6) return fail("couldn't reopen " + chest + " to put the shulker back");
+                        open(chest); wait = settle; return Status.RUNNING;
+                    }
+                    step = 12; attempts = 0;
+                }
+                default -> {    // put it back
+                    if (inventoryBusy()) return Status.RUNNING;
+                    Container c = openContainer();
+                    if (c == null || openContainerId() == 0) { step = 10; return Status.RUNNING; }
+                    int w = c.getSize() - 36 + (slot - 9);
+                    if (!isShulkerBox(c.getItemStack(w))) {      // gone from the inventory = back in the chest
+                        if (onChest != null) onChest.accept(c);
+                        closeContainer();
+                        wait = action;
+                        return Status.DONE;
+                    }
+                    if (findContainerSlot(c, st -> !realItem(st)) == -1) return fail("no room in " + chest + " to put the shulker back");
+                    if (++attempts > 12) return fail("couldn't put the shulker back in " + chest);
+                    shiftClick(c, w);
+                    wait = fill;
+                }
+            }
+            return Status.RUNNING;
+        }
+
+        /** Take {@code count} from container slot {@code from} ({@code count} 0 or the whole stack: shift-click; up to 16
+         *  of a bigger stack: pick it up, drop them one by one in a player slot, put the rest back). */
+        private void take(Container c, int from, int count) {
+            ItemStack s = c.getItemStack(from);
+            int amount = realItem(s) ? s.getAmount() : 0;
+            if (count <= 0 || count >= amount || count > 16) {
+                shiftClick(c, from);
+                taken += amount;
+                return;
+            }
+            int to = -1;
+            int base = c.getSize() - 36;
+            for (int i = base; i < c.getSize() && to == -1; i++) {
+                ItemStack w = c.getItemStack(i);
+                if (realItem(w) && w.getId() == s.getId() && java.util.Objects.equals(w.getDataComponents(), s.getDataComponents())
+                    && w.getAmount() + count <= ItemRegistry.REGISTRY.get(s.getId()).stackSize()) to = i;
+            }
+            for (int i = base; i < c.getSize() && to == -1; i++) if (!realItem(c.getItemStack(i))) to = i;
+            if (to == -1) { shiftClick(c, from); taken += amount; return; }
+            List<com.aquarius.feature.inventory.actions.InventoryAction> acts = new ArrayList<>();
+            acts.add(new ClickItem(c.getContainerId(), from, ClickItemAction.LEFT_CLICK));
+            for (int k = 0; k < count; k++) acts.add(new ClickItem(c.getContainerId(), to, ClickItemAction.RIGHT_CLICK));
+            acts.add(new ClickItem(c.getContainerId(), from, ClickItemAction.LEFT_CLICK));
+            INVENTORY.submit(InventoryActionRequest.builder().owner(AbstractFieldModule.this)
+                .actions(acts.toArray(new com.aquarius.feature.inventory.actions.InventoryAction[0])).priority(ACTION_PRIORITY).build());
+            taken += count;
+        }
+
+        /** Player-inventory slots (9-44) holding a shulker box, read from the open window when one is open. */
+        private java.util.Set<Integer> shulkerSlots() {
+            java.util.Set<Integer> out = new java.util.HashSet<>();
+            Container c = openContainerId() != 0 ? openContainer() : null;
+            if (c != null) {
+                int base = c.getSize() - 36;
+                for (int k = 0; k < 36; k++) if (isShulkerBox(c.getItemStack(base + k))) out.add(9 + k);
+            } else {
+                var inv = CACHE.getPlayerCache().getPlayerInventory();
+                for (int i = 9; i <= 44; i++) if (isShulkerBox(inv.get(i))) out.add(i);
+            }
+            return out;
+        }
+
+        private int newShulkerSlot() {
+            for (int i : shulkerSlots()) if (!before.contains(i)) return i;
+            return -1;
+        }
+    }
+
+    /** A placed shulker box at {@code p}. */
+    protected boolean isShulkerBlockAt(@Nullable BlockPos p) {
+        return p != null && World.getBlock(p.x(), p.y(), p.z()).name().endsWith("shulker_box");
+    }
+
+    /** A genuine, non-empty item (empty slots can arrive as air stacks with count 0). */
+    protected boolean realItem(@Nullable ItemStack s) {
+        return s != null && s != Container.EMPTY_STACK && s.getAmount() > 0 && s.getId() != ItemRegistry.AIR.id();
+    }
 }

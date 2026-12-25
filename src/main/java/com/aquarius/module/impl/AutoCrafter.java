@@ -47,7 +47,7 @@ import static com.aquarius.Globals.INPUTS;
 public class AutoCrafter extends AbstractFieldModule {
 
     private enum State {
-        IDLE, SCAN, SELECT, GATHER, TABLE, CRAFT, DEPOSIT, SHULKER_GET, SHULKER_PLACE, SHULKER_FILL,
+        IDLE, SCAN, SELECT, GATHER, UNPACK, TABLE, CRAFT, DEPOSIT, SHULKER_GET, SHULKER_PLACE, SHULKER_FILL,
         SHULKER_BREAK, RETURN, TABLE_PICKUP, WAIT, DONE, LOOM, DUP, SHIELD, GRID, STATION, BREW, REPAIR, RECOLOR
     }
 
@@ -85,6 +85,10 @@ public class AutoCrafter extends AbstractFieldModule {
     private int returnPass;
     private int cycles, crafted, noProgress;
     private @Nullable BlockPos placedShulker;
+    // ingredients packed in shulkers inside a source chest: unpacked when the loose stock doesn't cover the shortfall
+    private final ShulkerUnpack unpack = new ShulkerUnpack();
+    private @Nullable BlockPos unpackSrc;
+    private final java.util.Set<String> unpackFor = new java.util.HashSet<>();
     private int resultClicks;
     private int replans;
     private @Nullable BannerJob job;
@@ -245,7 +249,7 @@ public class AutoCrafter extends AbstractFieldModule {
     /** States that wait on container windows (where an inventory packet is the server's answer). */
     private boolean windowState() {
         return switch (state) {
-            case SCAN, GATHER, TABLE, CRAFT, DEPOSIT, RETURN, SHULKER_GET, SHULKER_FILL, GRID, STATION, REPAIR, RECOLOR -> true;
+            case SCAN, GATHER, UNPACK, TABLE, CRAFT, DEPOSIT, RETURN, SHULKER_GET, SHULKER_FILL, GRID, STATION, REPAIR, RECOLOR -> true;
             default -> false;
         };
     }
@@ -262,6 +266,7 @@ public class AutoCrafter extends AbstractFieldModule {
             case SCAN -> tickScan();
             case SELECT -> tickSelect();
             case GATHER -> tickGather();
+            case UNPACK -> tickUnpack();
             case TABLE -> tickTable();
             case CRAFT -> tickCraft();
             case DEPOSIT -> tickDeposit();
@@ -475,6 +480,8 @@ public class AutoCrafter extends AbstractFieldModule {
         String o = CONFIG.client.extra.autoCrafter.output;
         int inv = countTargetIn(invStacks(), item, !o.equals("inventory"));
         if (o.equals("inventory")) return inv;
+        // into a chest: what's carried counts only if it was made this run (the bot's own pickaxe isn't output)
+        inv = Math.max(0, inv - original.getOrDefault(item, 0));
         List<ItemStack> out = outputPos == null ? List.of() : snapshot.getOrDefault(outputPos, List.of());
         return inv + countTargetIn(out, item, true);
     }
@@ -498,9 +505,13 @@ public class AutoCrafter extends AbstractFieldModule {
         return room - countTargetIn(invStacks(), item, false);
     }
 
+    /** What the source chests hold: loose stacks plus what's packed in shulkers in them (unpacked when needed). */
     private Map<String, Integer> sourceCounts() {
         Map<String, Integer> m = new HashMap<>();
-        for (BlockPos p : sources) for (ItemStack s : snapshot.getOrDefault(p, List.of())) if (plain(s)) m.merge(itemName(s), s.getAmount(), Integer::sum);
+        for (BlockPos p : sources) for (ItemStack s : snapshot.getOrDefault(p, List.of())) {
+            if (plain(s)) m.merge(itemName(s), s.getAmount(), Integer::sum);
+            else if (isFilledShulker(s)) for (ItemStack in : containerContents(s)) if (plain(in)) m.merge(itemName(in), in.getAmount(), Integer::sum);
+        }
         return m;
     }
 
@@ -514,6 +525,8 @@ public class AutoCrafter extends AbstractFieldModule {
             for (BlockPos b : sources) for (ItemStack s : snapshot.getOrDefault(b, List.of())) {
                 if (got >= short_) break outer;
                 if (plain(s) && matchesName(s, e.getKey())) got += s.getAmount();
+                else if (isFilledShulker(s)) for (ItemStack in : containerContents(s))
+                    if (plain(in) && matchesName(in, e.getKey())) got += Math.min(in.getAmount(), short_ - got);   // exact takes
             }
             pulls.put(e.getKey(), got);
         }
@@ -652,6 +665,9 @@ public class AutoCrafter extends AbstractFieldModule {
                 while (srcIdx < sources.size() && !hasNeeded(snapshot.getOrDefault(sources.get(srcIdx), List.of()))) srcIdx++;
                 if (srcIdx >= sources.size()) {
                     if (openContainerId() != 0) closeContainer();
+                    // the loose stock is used up: unpack a shulker that holds what's still short
+                    BlockPos sp = shulkerSourceFor(shortfall());
+                    if (sp != null) { unpackSrc = sp; go(State.UNPACK); return; }
                     if (++replans > 5) { abort("sources changed under the plan (missing " + shortfall() + ")"); return; }
                     go(State.SCAN); return;
                 }
@@ -718,6 +734,100 @@ public class AutoCrafter extends AbstractFieldModule {
                 }
                 closeContainer();
                 srcIdx++; step = 0; timer = 1;
+            }
+        }
+    }
+
+    /** A source chest holding a shulker with something still short (from what was last read there), or null. */
+    private @Nullable BlockPos shulkerSourceFor(Map<String, Integer> sh) {
+        if (sh.isEmpty()) return null;
+        for (BlockPos p : sources) for (ItemStack s : snapshot.getOrDefault(p, List.of())) {
+            if (!isFilledShulker(s)) continue;
+            for (ItemStack in : containerContents(s)) if (plain(in) && sh.getOrDefault(itemName(in), 0) > 0) return p;
+        }
+        return null;
+    }
+
+    private List<ItemStack> chestHalf(Container c) {
+        List<ItemStack> l = new ArrayList<>();
+        for (int i = 0; i < invStart(c); i++) l.add(c.getItemStack(i));
+        return l;
+    }
+
+    // ---------------------------------------------------------------- unpack a shulker of ingredients
+
+    private void tickUnpack() {
+        var cfg = CONFIG.client.extra.autoCrafter;
+        BlockPos src = unpackSrc;
+        if (src == null) { go(State.GATHER); return; }
+        switch (step) {
+            case 0 -> {
+                if (!arrivedAt(new GoalNear(src, REACH_RANGE_SQ))) { pathGoal = pathToNear(src); timer = cfg.actionDelayTicks; return; }
+                if (BARITONE.isActive()) BARITONE.stop();
+                open(src); timer = cfg.settleTicks; step = 1; attempts = 0;
+            }
+            case 1 -> {
+                if (openContainerId() == 0) {
+                    if (++attempts >= 6) { abort("couldn't open " + src + " to unpack a shulker"); return; }
+                    open(src); timer = cfg.settleTicks; return;
+                }
+                step = 2;
+            }
+            case 2 -> {
+                if (inventoryBusy()) return;
+                Container c = openContainer();
+                if (c == null || openContainerId() == 0) { step = 0; return; }
+                snapshot.put(src, chestHalf(c));
+                Map<String, Integer> sh = shortfall();
+                // the shulker covering the most of what's short
+                int best = -1, bestN = 0;
+                for (int i = 0; i < invStart(c); i++) {
+                    ItemStack s = c.getItemStack(i);
+                    if (!isFilledShulker(s)) continue;
+                    Map<String, Integer> left = new HashMap<>(sh);
+                    int n = 0;
+                    for (ItemStack in : containerContents(s)) {
+                        if (!plain(in)) continue;
+                        int w = left.getOrDefault(itemName(in), 0);
+                        if (w <= 0) continue;
+                        int t = Math.min(w, in.getAmount());
+                        n += t; left.put(itemName(in), w - t);
+                    }
+                    if (n > bestN) { bestN = n; best = i; }
+                }
+                if (best == -1) { closeContainer(); srcIdx = 0; go(State.GATHER); timer = cfg.actionDelayTicks; return; }
+                unpackFor.clear(); unpackFor.addAll(sh.keySet());
+                ShulkerUnpack.Taker taker = w -> {
+                    Map<String, Integer> need = shortfall();
+                    int free = 0;
+                    for (int i = invStart(w); i <= invEnd(w); i++) if (!real(w.getItemStack(i))) free++;
+                    for (int i = 0; i < invStart(w); i++) {
+                        ItemStack s = w.getItemStack(i);
+                        if (!plain(s)) continue;
+                        int want = need.getOrDefault(itemName(s), 0);
+                        if (want <= 0) continue;
+                        if (free <= Math.max(0, cfg.reserveSlots) && !roomFor(w, s)) return null;
+                        return new int[]{i, Math.min(want, s.getAmount())};
+                    }
+                    return null;
+                };
+                if (!unpack.start(c, best, src, taker, w -> snapshot.put(src, chestHalf(w)),
+                        cfg.settleTicks, cfg.clickDelayTicks + 1, cfg.actionDelayTicks)) { abort(unpack.reason()); return; }
+                info("AutoCrafter: unpacking a shulker in {} for {}.", src, sh);
+                step = 3; timer = unpack.waitTicks();
+            }
+            default -> {
+                var st = unpack.tick();
+                timer = unpack.waitTicks();
+                if (st == ShulkerUnpack.Status.FAILED) { abort(unpack.reason()); return; }
+                if (st != ShulkerUnpack.Status.DONE) return;
+                if (unpack.taken() == 0) { abort("unpacked a shulker in " + src + " but took nothing from it"); return; }
+                pulledFrom.add(src);
+                for (String n : unpackFor) pulledItemFrom.computeIfAbsent(n, k -> new java.util.LinkedHashSet<>()).add(src);
+                info("AutoCrafter: took {} item(s) from a shulker and put it back in {}.", unpack.taken(), src);
+                srcIdx = 0;
+                go(State.GATHER);
+                timer = cfg.actionDelayTicks;
             }
         }
     }
@@ -1102,15 +1212,25 @@ public class AutoCrafter extends AbstractFieldModule {
                 for (int i = 0; i < invStart(c); i++) l.add(c.getItemStack(i));
                 snapshot.put(outputPos, l);
                 Predicate<ItemStack> pred = depositPred();
+                // only what this run made goes in: as many of the target as the bot carried at the start stay
+                // (its own pickaxe is not output)
+                int allow = Integer.MAX_VALUE;
+                if (cfg.output.equals("chest")) {
+                    int carried = 0;
+                    for (int i = invStart(c); i <= invEnd(c); i++) if (pred.test(c.getItemStack(i))) carried += c.getItemStack(i).getAmount();
+                    allow = carried - original.getOrDefault(target, 0);
+                }
                 // all outputs in one burst, as many as the chest's empty slots take (merges come on top)
                 int emptyTop = 0;
                 for (int i = 0; i < invStart(c); i++) if (!real(c.getItemStack(i))) emptyTop++;
                 List<InventoryAction> puts = new ArrayList<>();
+                int left = allow;
                 for (int i = invStart(c); i <= invEnd(c); i++) {
                     ItemStack s = c.getItemStack(i);
-                    if (!pred.test(s)) continue;
+                    if (!pred.test(s) || s.getAmount() > left) continue;
                     if (emptyTop <= 0) break;
                     emptyTop--;
+                    left -= s.getAmount();
                     puts.add(new ShiftClick(c.getContainerId(), i, ShiftClickItemAction.LEFT_CLICK));
                 }
                 if (!puts.isEmpty()) {
@@ -1120,7 +1240,7 @@ public class AutoCrafter extends AbstractFieldModule {
                 }
                 for (int i = invStart(c); i <= invEnd(c); i++) {
                     ItemStack s = c.getItemStack(i);
-                    if (!pred.test(s)) continue;
+                    if (!pred.test(s) || s.getAmount() > allow) continue;
                     if (!chestTakes(c, s)) { closeContainer(); finish("output chest is full"); return; }
                     shiftClick(c, i);
                     timer = cfg.clickDelayTicks + 1;
