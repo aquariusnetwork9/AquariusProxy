@@ -3859,6 +3859,12 @@ See `set help` for additional commands that modify trade settings, like enchantm
 
 
 
+`signs` -> label chests with enchantment signs ("Mending", "Feather Falling 4", "Blast Prot 4") and the
+
+trader puts each book in the chest its sign is on. No level on the sign means the highest level.
+
+
+
 `waitForInteractTimeout` -> timeout for server interactions like opening villager trade window
 
 **Usage**
@@ -3881,13 +3887,15 @@ See `set help` for additional commands that modify trade settings, like enchantm
 
   ```trader set <id> cycleCooldown <0-1200s>  (wait after this trade's sweep so its villagers restock; inherited from the group if grouped)```
 
-  ```trader set <id> priceControl on/off  (ON by default: only buy out this trade's offer once every tradeEveryNRestocks DETECTED restocks, so bot buying doesn't drive demand up; off = unlimited buying)```
-
-  ```trader set <id> tradeEveryNRestocks <N>  (default 3 = flat long-run price; higher trends price down, lower still rises but slower than every restock)```
+  ```trader set <id> priceControl on/off  (on by default: buy only at the normal price, and only as many as keep it there; off = buy everything on offer)```
 
   ```trader group add <id>  /  group del <id>  /  group list```
 
   ```trader group <id> <field> <value>  (shared supply: chests, restock, carry caps, postTradeStore, overflowChest, minEmeralds, cycleCooldown, on/off)```
+
+  ```trader signs  (list the enchantment signs on chests around the bot, nothing is changed)```
+
+  ```trader signs apply [row]  (use each sign's chest as the output for that book; adds the trades that are missing)```
 
   ```trader targeting on/off  (only revisit villagers known to offer a configured trade; skip useless ones)```
 
@@ -3903,9 +3911,7 @@ See `set help` for additional commands that modify trade settings, like enchantm
 
   ```trader panel  (post an interactive trader panel to Discord: toggle trades + timeout modal + run)```
 
-  ```trader price status [id]  (live per-villager-offer uses/demand/restock telemetry for priceControlEnabled trades)```
-
-  ```trader price reset  (forget all learned per-villager restock/demand memory)```
+  ```trader price status [id]  (what each villager asks now, its normal price, and how many can be bought without raising it)```
 
 
 ### visualRange

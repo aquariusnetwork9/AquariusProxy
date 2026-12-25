@@ -16,6 +16,8 @@ import com.aquarius.feature.inventory.util.InventoryActionMacros;
 import com.aquarius.feature.inventory.util.InventoryUtil;
 import com.aquarius.feature.pathfinder.Baritone;
 import com.aquarius.feature.pathfinder.PathingRequestFuture;
+import com.aquarius.feature.trader.BookSigns;
+import com.aquarius.feature.trader.VillagerPricing;
 import com.aquarius.mc.enchantment.EnchantmentRegistry;
 import com.aquarius.mc.item.ContainerTypeInfoRegistry;
 import com.aquarius.mc.item.ItemRegistry;
@@ -89,11 +91,28 @@ public class VillagerTrader extends Module {
     // The trade whose sweep just finished, driving the current AWAIT_RESTOCK wait (its group's cooldown if grouped,
     // else its own). Re-read live each tick so editing the cooldown mid-wait takes effect. Cleared on reset().
     private Trade cooldownTrade = null;
-    // Per-(villager, live offer index) restock/demand memory for Trade#priceControlEnabled. Keyed by offer INDEX
-    // (not trade id) since one configured trade can match multiple live offers on the same villager (e.g. two
-    // enchant-level tiers of a book — see canShiftClickPurchase), each accruing Minecraft demand independently.
-    // Deliberately NOT cleared in reset()/on reconnect (see reset()) — only ".trader price reset" clears it.
-    private final Map<UUID, Map<Integer, OfferPriceState>> offerPriceStateByVillager = new HashMap<>();
+    // The current trade's output chest took no more items this cycle: go on to the next trade instead of walking back
+    // to a full chest again and again.
+    private boolean outputChestFull = false;
+    // Trades already warned about for having no chest set (they are skipped).
+    private final Set<String> warnedUnset = new HashSet<>();
+    // Offers as last seen, for ".trader price status".
+    private final Map<UUID, Map<Integer, OfferSeen>> offersSeen = new HashMap<>();
+    // Villager -> trade id -> when it is worth opening again: under price control everything it sells at the normal
+    // price is bought. Villagers restock at most every 2 minutes.
+    private final Map<UUID, Map<String, Long>> nothingToBuyUntil = new HashMap<>();
+    private static final long REVISIT_MILLIS = 150_000;
+    // Villagers the bot could not walk to (say, on a floor without stairs). Not tried again until a rescan.
+    private final Cache<UUID, Boolean> unreachableVillagers = CacheBuilder.newBuilder()
+        .expireAfterWrite(Duration.ofMinutes(10))   // lag or a player in the way looks the same, so try again later
+        .build();
+    private double walkAnchorX, walkAnchorY, walkAnchorZ;
+    private int ticksAtAnchor = 0;
+    private int walkTicks = 0;
+    private static final int STUCK_TICKS = 200;      // in one spot
+    private static final int WALK_MAX_TICKS = 1200;  // for one destination
+    private boolean purchaseHadClicks = false;
+    private int purchaseSettleTicks = 0;
 
     @Override
     public boolean enabledSetting() {
@@ -162,6 +181,25 @@ public class VillagerTrader extends Module {
 
     private static boolean isUnset(BlockPos p) { return p == null || (p.x() == 0 && p.y() == 0 && p.z() == 0); }
 
+    /** Every chest this trade needs is set. One that is not would send the bot walking to 0 0 0. */
+    private boolean chestsSet(Trade t) {
+        if (isUnset(give1Chest(t))) return false;
+        if (t.has2InputTrade() && isUnset(give2Chest(t))) return false;
+        return isEarner(t) || !isUnset(t.outputChest);
+    }
+
+    /** Moves the iterator on to a trade whose chests are all set; false if there is none. */
+    private boolean skipTradesWithoutChests() {
+        for (int i = 0; i < tradeIterator.backingArray.length; i++) {
+            var trade = tradeIterator.current();
+            if (chestsSet(trade)) return true;
+            var id = Objects.requireNonNullElse(getTradeId(trade), "?");
+            if (warnedUnset.add(id)) warn("Skipping trade '{}': its supply or output chest is not set", id);
+            tradeIterator.next();
+        }
+        return false;
+    }
+
     /**
      * The group a trade draws its INPUT supply from, or null when it uses its own per-trade fields. Null for an earner,
      * an ungrouped/disabled trade, OR a group that has no give-1 chest set yet — that last case lets a group act as a
@@ -184,6 +222,24 @@ public class VillagerTrader extends Module {
     private int give2MaxCarry(Trade t)          { var g = supplyGroup(t); return g != null ? g.inputItem2MaxCarryStacks : t.inputItem2MaxCarryStacks; }
     private PostTradeStoreMode postTradeMode(Trade t) { var g = supplyGroup(t); return g != null ? g.postTradeStoreMode : t.postTradeStoreMode; }
     private BlockPos overflowChest(Trade t)     { var g = supplyGroup(t); return g != null ? g.overflowChestPos : t.overflowChestPos; }
+
+    /** Slots kept free: closing a villager window hands both input stacks back, and what has no room is dropped. */
+    private static final int RESERVED_SLOTS = 3;
+
+    /**
+     * What to take from a supply chest. For emeralds it stops at {@code stacks} stacks' worth, a block counting as 9:
+     * four stacks of blocks would be 36 stacks of emeralds, more than the inventory holds.
+     */
+    private static java.util.function.Predicate<ItemStack> supplyFilter(com.aquarius.mc.item.ItemData input, int stacks) {
+        if (input != ItemRegistry.EMERALD) return i -> i.getId() == input.id();
+        int[] worth = {0};
+        return i -> {
+            boolean block = i.getId() == ItemRegistry.EMERALD_BLOCK.id();
+            if (!block && i.getId() != input.id() || worth[0] >= stacks * 64) return false;
+            worth[0] += i.getAmount() * (block ? 9 : 1);
+            return true;
+        };
+    }
 
     private int carriedEmeralds() {
         return countItem(ItemRegistry.EMERALD.id()) + 9 * countItem(ItemRegistry.EMERALD_BLOCK.id());
@@ -221,7 +277,7 @@ public class VillagerTrader extends Module {
             var t = e.getValue();
             if (!t.enabled || !isEarner(t)) continue;
             if (!spender.group.equals(t.group)) continue;
-            if (exhaustedTrades.contains(e.getKey())) continue;
+            if (exhaustedTrades.contains(e.getKey()) || !chestsSet(t)) continue;
             return t;
         }
         return null;
@@ -230,7 +286,7 @@ public class VillagerTrader extends Module {
     private boolean allEnabledTradesExhausted() {
         boolean any = false;
         for (var e : CONFIG.client.extra.villagerTrader.trades.entrySet()) {
-            if (!e.getValue().enabled) continue;
+            if (!e.getValue().enabled || !groupActive(e.getValue()) || !chestsSet(e.getValue())) continue;
             any = true;
             if (!exhaustedTrades.contains(e.getKey())) return false;
         }
@@ -275,6 +331,8 @@ public class VillagerTrader extends Module {
         waitForRestockTimer.reset();
         idleRecheckTimer.reset();
         exhaustedTrades.clear();
+        outputChestFull = false;
+        warnedUnset.clear();
         tradeIterator.reset();
         resetTradeCounter();
     }
@@ -283,11 +341,14 @@ public class VillagerTrader extends Module {
     public void clearVillagerCache() {
         villagerTradeCapabilities.clear();
         uselessVillagers.clear();
+        nothingToBuyUntil.clear();
+        unreachableVillagers.invalidateAll();
     }
 
     public String villagerCacheSummary() {
         return "known villagers: " + villagerTradeCapabilities.size()
-            + ", skipped (offer nothing wanted): " + uselessVillagers.size();
+            + ", skipped (offer nothing wanted): " + uselessVillagers.size()
+            + ", unreachable: " + unreachableVillagers.asMap().size();
     }
 
     private void resetTradeCounter() {
@@ -316,15 +377,53 @@ public class VillagerTrader extends Module {
         return packet;
     }
 
+    private void markUnreachable() {
+        unreachableVillagers.put(currentVillagerUuid, true);
+        warn("Can't get to a villager, skipping it for 10 minutes ({} skipped now, `trader rescan` tries them again)", unreachableVillagers.asMap().size());
+    }
+
+    /** The pathfinder can bob around in one spot for good; it has to be told to give up. */
+    private boolean walkIsStuck() {
+        if (!BARITONE.isActive()) {
+            ticksAtAnchor = 0;
+            walkTicks = 0;
+            return false;
+        }
+        var pc = CACHE.getPlayerCache();
+        walkTicks++;
+        if (MathHelper.distance3d(pc.getX(), pc.getY(), pc.getZ(), walkAnchorX, walkAnchorY, walkAnchorZ) > 2) {
+            walkAnchorX = pc.getX();
+            walkAnchorY = pc.getY();
+            walkAnchorZ = pc.getZ();
+            ticksAtAnchor = 0;
+        } else {
+            ticksAtAnchor++;
+        }
+        if (ticksAtAnchor < STUCK_TICKS && walkTicks < WALK_MAX_TICKS) return false;
+        ticksAtAnchor = 0;
+        walkTicks = 0;
+        return true;
+    }
+
     private void onTick(ClientBotTick event) {
         if (Proxy.getInstance().isInQueue() || !CACHE.getPlayerCache().getThePlayer().isAlive()) {
             state = State.ENTRYPOINT;
             return;
         }
+        if (walkIsStuck()) {
+            BARITONE.stop();   // completes the pending future, so every state goes on by itself
+            if (state == State.TRADING_AWAIT_INTERACT_WITH_VILLAGER && currentVillagerUuid != null) {
+                markUnreachable();
+                setState(State.TRADING_INTERACT_WITH_VILLAGER);
+                return;
+            }
+            warn("Stuck on the way ({}), trying again", state);
+        }
         switch (state) {
             case ENTRYPOINT -> {
-                if (!tradeIterator.hasNext())
+                if (!tradeIterator.hasNext() || !skipTradesWithoutChests())
                     return;
+                outputChestFull = false;
                 resetTradeCounter();
                 interactedVillagersCache.invalidateAll();
                 setState(State.EVAL_RESTOCK);
@@ -366,11 +465,14 @@ public class VillagerTrader extends Module {
                         return;
                     }
                 }
+                // Make room before buying more.
+                if (!isEarner(trade) && !outputChestFull && countInvEmptySlots() <= RESERVED_SLOTS && countOutput(trade) > 0) {
+                    setState(State.STORE_GO_TO_CHEST);
+                    return;
+                }
                 // Earners keep their emerald output (it funds the group) — never store it.
                 if (!isEarner(trade)) {
-                    var output = ItemRegistry.REGISTRY.get(trade.outputItem);
-                    int outputCount = countItem(output.id());
-                    if (outputCount > trade.outputItemStoreCountThreshold) {
+                    if (!outputChestFull && countOutput(trade) > trade.outputItemStoreCountThreshold) {
                         setState(State.STORE_GO_TO_CHEST);
                         return;
                     }
@@ -393,12 +495,7 @@ public class VillagerTrader extends Module {
                         var actions = Lists.newArrayList(
                             InventoryActionMacros.withdraw(
                                 openContainer.getContainerId(),
-                                i -> {
-                                    if (input1 == ItemRegistry.EMERALD) {
-                                        return i.getId() == input1.id() || i.getId() == ItemRegistry.EMERALD_BLOCK.id();
-                                    }
-                                    return i.getId() == input1.id();
-                                },
+                                supplyFilter(input1, give1RestockStacks(trade)),
                                 give1RestockStacks(trade)));
                         actions.add(new CloseContainer(openContainer.getContainerId()));
                         var request = InventoryActionRequest.builder()
@@ -447,12 +544,7 @@ public class VillagerTrader extends Module {
                         var actions = Lists.newArrayList(
                             InventoryActionMacros.withdraw(
                                 openContainer.getContainerId(),
-                                i -> {
-                                    if (input2 == ItemRegistry.EMERALD) {
-                                        return i.getId() == input2.id() || i.getId() == ItemRegistry.EMERALD_BLOCK.id();
-                                    }
-                                    return i.getId() == input2.id();
-                                },
+                                supplyFilter(input2, give2RestockStacks(trade)),
                                 give2RestockStacks(trade)));
                         actions.add(new CloseContainer(openContainer.getContainerId()));
                         var request = InventoryActionRequest.builder()
@@ -567,7 +659,10 @@ public class VillagerTrader extends Module {
                     setState(State.TRADING_INTERACT_WITH_VILLAGER);
                     return;
                 }
-                if (countInvEmptySlots() < 4) {
+                // One stack of blocks makes nine of emeralds, so only craft when the loose ones run low.
+                boolean roomForStack = countInvEmptySlots() >= 9 + RESERVED_SLOTS;
+                int loose = countItem(ItemRegistry.EMERALD.id());
+                if (loose >= (roomForStack ? 256 : 64) || countInvEmptySlots() <= RESERVED_SLOTS) {
                     setState(State.TRADING_INTERACT_WITH_VILLAGER);
                     return;
                 }
@@ -577,7 +672,8 @@ public class VillagerTrader extends Module {
                     return;
                 }
                 List<InventoryAction> actions = Lists.newArrayList();
-                actions.add(new PlaceRecipe(0, "minecraft:emerald", true));
+                // Blocks left in the crafting grid are dropped when there is no room for them: craft one at a time then.
+                actions.add(new PlaceRecipe(0, "minecraft:emerald", roomForStack));
                 actions.add(new ShiftClick(0, ShiftClickItemAction.LEFT_CLICK));
                 actions.add(new CloseContainer(0));
                 emeraldBlockCraftFuture = INVENTORY.submit(InventoryActionRequest.builder()
@@ -610,7 +706,7 @@ public class VillagerTrader extends Module {
                 var nextVillagerOptional = nextVillager(trade);
                 if (nextVillagerOptional.isEmpty()) {
                     if (!interactedVillagersCache.asMap().isEmpty()) {
-                        if (countItem(trade.getOutputItem().id()) > 0) {
+                        if (!outputChestFull && !isEarner(trade) && countOutput(trade) > 0) {
                             setState(State.STORE_GO_TO_CHEST);
                         } else {
                             setState(State.READY_NEXT_TRADE);
@@ -630,6 +726,8 @@ public class VillagerTrader extends Module {
                 var nextVillager = nextVillagerOptional.get();
                 currentVillagerUuid = nextVillager.getUuid();
                 offersPacket = null;
+                ticksAtAnchor = 0;
+                walkTicks = 0;
                 interactWithVillagerFuture = BARITONE.rightClickEntity(nextVillager);
                 interactWithVillagerFuture.addExecutedListener(f -> waitForInteractTimer.reset());
                 interactedVillagersCache.put(nextVillager.getUuid(), true);
@@ -637,6 +735,11 @@ public class VillagerTrader extends Module {
             }
             case TRADING_AWAIT_INTERACT_WITH_VILLAGER -> {
                 if (interactWithVillagerFuture.isCompleted()) {
+                    if (offersPacket == null && !interactWithVillagerFuture.getNow() && currentVillagerUuid != null) {
+                        markUnreachable();   // the pathfinder found no way there
+                        setState(State.TRADING_INTERACT_WITH_VILLAGER);
+                        return;
+                    }
                     if (offersPacket == null) {
                         if (waitForInteractTimer.tick(CONFIG.client.extra.villagerTrader.waitForInteractTimeoutTicks)) {
                             setState(State.TRADING_INTERACT_WITH_VILLAGER);
@@ -657,6 +760,8 @@ public class VillagerTrader extends Module {
                 recordVillagerCapabilities(currentVillagerUuid, offersPacket);
                 var trades = offersPacket.getTrades();
                 List<InventoryAction> actions = Lists.newArrayList();
+                boolean boughtAllAtNormalPrice = trade.priceControlEnabled;
+                var emptySlots = findEmptySlots();   // shared by all offers, so no slot is used twice
                 for (int i = 0; i < trades.length; i++) {
                     var villagerTrade = trades[i];
                     if (villagerTrade.isTradeDisabled()) continue;
@@ -667,7 +772,7 @@ public class VillagerTrader extends Module {
                     int input1StackSize = ItemRegistry.REGISTRY.get(trade.inputItem1).stackSize();
 
                     int baseCostInput1 = villagerTrade.getFirstInput().getAmount();
-                    int input1DemandCost = Math.max(0, MathHelper.floorI((villagerTrade.getFirstInput().getAmount() * villagerTrade.getDemand() * villagerTrade.getPriceMultiplier())));
+                    int input1DemandCost = VillagerPricing.surcharge(baseCostInput1, villagerTrade.getDemand(), villagerTrade.getPriceMultiplier());
                     int input1Cost = MathHelper.clamp(baseCostInput1 + input1DemandCost + villagerTrade.getSpecialPrice(), 1, input1StackSize);
                     if (input1Cost > trade.maxInput1PerTrade) continue;
                     int maxTradesPerInputStack = input1StackSize / input1Cost;
@@ -680,10 +785,7 @@ public class VillagerTrader extends Module {
                     }
 
                     if (trade.has2InputTrade()) {
-                        int input2StackSize = trade.has2InputTrade() ? 64 : ItemRegistry.REGISTRY.get(trade.inputItem2).stackSize();
-                        int baseCostInput2 = villagerTrade.getSecondInput().getAmount();
-                        int input2DemandCost = Math.max(0, MathHelper.floorI((villagerTrade.getSecondInput().getAmount() * villagerTrade.getDemand() * villagerTrade.getPriceMultiplier())));
-                        int input2Cost = MathHelper.clamp(baseCostInput2 + input2DemandCost + villagerTrade.getSpecialPrice(), 1, input2StackSize);
+                        int input2Cost = villagerTrade.getSecondInput().getAmount();   // demand never touches the second input
                         if (input2Cost > trade.maxInput2PerTrade) continue;
                         int tradersPerInput2Stack = villagerTrade.getSecondInput().getAmount() / input2Cost;
                         maxTradesPerInputStack = Math.min(maxTradesPerInputStack, tradersPerInput2Stack);
@@ -696,18 +798,23 @@ public class VillagerTrader extends Module {
                         }
                     }
 
-                    // Bot-level demand/price pacing: buy out this offer fully only once every
-                    // tradeEveryNRestocks DETECTED restocks, skipping the rest so demand can decay between visits
-                    // (buying out every restock is the worst case for long-run price — see Trade#priceControlEnabled).
-                    if (trade.priceControlEnabled) {
-                        if (!priceControlEligible(trade, i)) {
-                            maxTradeCount = 0;
-                        } else if (maxTradeCount > 0) {
-                            markOfferFullyBought(i);
-                        }
+                    if (maxTradeCount > 0 && emptySlots.size() <= RESERVED_SLOTS) {
+                        warn("Not buying: the inventory is almost full, unspent items would be dropped");
+                        maxTradeCount = 0;
                     }
 
-                    if (canShiftClickPurchase(villagerTrade)) {
+                    // Price control: only at the normal price, and only as many as keep it there after the restock.
+                    boolean limited = false;
+                    if (trade.priceControlEnabled) {
+                        int allowed = VillagerPricing.tradesAtNormalPrice(baseCostInput1, villagerTrade.getDemand(),
+                            villagerTrade.getPriceMultiplier(), villagerTrade.getMaxUses(), villagerTrade.getNumUses());
+                        if (input1DemandCost > 0) debug("Not buying at {} emeralds, {} is the normal price", input1Cost, input1Cost - input1DemandCost);
+                        limited = allowed < availableTradeCount;
+                        if (maxTradeCount < allowed) boughtAllAtNormalPrice = false;
+                        maxTradeCount = Math.min(maxTradeCount, allowed);
+                    }
+
+                    if (!limited && canShiftClickPurchase(villagerTrade)) {   // one shift click buys all it can pay for
                         int outputsStackSize = ItemRegistry.REGISTRY.get(villagerTrade.getOutput().getId()).stackSize();
                         int maxTradesPerOutputStack = outputsStackSize / villagerTrade.getOutput().getAmount();
                         int maxTradesPerShiftClick = Math.min(maxTradesPerInputStack, maxTradesPerOutputStack);
@@ -729,13 +836,16 @@ public class VillagerTrader extends Module {
                          * we could also close the inventory to have an empty slot found automatically
                          * but it doesn't play well with current logic for interacted villager and trade completion tracking
                          */
-                        var emptySlots = findEmptySlots();
                         if (emptySlots.isEmpty()) {
                             info("Can't trade because we don't have any empty inventory slots");
                         }
-                        maxTradeCount = Math.min(maxTradeCount, emptySlots.size());
+                        int tradesPerSlot = Math.max(1, ItemRegistry.REGISTRY.get(villagerTrade.getOutput().getId()).stackSize() / villagerTrade.getOutput().getAmount());
+                        int room = Math.max(0, emptySlots.size() - RESERVED_SLOTS) * tradesPerSlot;
+                        if (room < maxTradeCount) boughtAllAtNormalPrice = false;
+                        maxTradeCount = Math.min(maxTradeCount, room);
+                        int outputSlot = -1;
                         for (int j = 0; j < maxTradeCount; j++) {
-                            int outputSlot = emptySlots.removeFirst();
+                            if (j % tradesPerSlot == 0) outputSlot = emptySlots.removeFirst();
                             actions.add(new SelectTrade(offersPacket.getContainerId(), i));
                             actions.add(new ClickItem(offersPacket.getContainerId(), 2, ClickItemAction.LEFT_CLICK));
                             actions.add(new ClickItem(offersPacket.getContainerId(), outputSlot, ClickItemAction.LEFT_CLICK));
@@ -743,6 +853,13 @@ public class VillagerTrader extends Module {
                         debug("click trading {} times", maxTradeCount);
                     }
                 }
+                var boughtTradeId = getTradeId(trade);
+                if (boughtAllAtNormalPrice && currentVillagerUuid != null && boughtTradeId != null) {
+                    nothingToBuyUntil.computeIfAbsent(currentVillagerUuid, k -> new HashMap<>())
+                        .put(boughtTradeId, System.currentTimeMillis() + REVISIT_MILLIS);
+                }
+                purchaseHadClicks = !actions.isEmpty();
+                purchaseSettleTicks = 0;
                 actions.add(new CloseContainer(offersPacket.getContainerId()));
                 purchaseFuture = INVENTORY.submit(InventoryActionRequest.builder()
                     .owner(this)
@@ -751,11 +868,13 @@ public class VillagerTrader extends Module {
                     .build());
                 preTradeInput1Count = countItem(trade.getInputItem1().id());
                 preTradeInput2Count = trade.has2InputTrade() ? countItem(trade.getInputItem2().id()) : 0;
-                preTradeOutputCount = countItem(trade.getOutputItem().id());
+                preTradeOutputCount = countOutput(trade);
                 setState(State.TRADING_AWAIT_PURCHASE);
             }
             case TRADING_AWAIT_PURCHASE -> {
                 if (purchaseFuture.isCompleted()) {
+                    // the closed window hands the unspent inputs back a moment later; counting before that is wrong
+                    if (purchaseHadClicks && ++purchaseSettleTicks < 8) return;
                     var trade = tradeIterator.current();
                     var input1Sold = preTradeInput1Count - countItem(trade.getInputItem1().id());
                     info("Sold {} {}", input1Sold, trade.inputItem1);
@@ -765,10 +884,10 @@ public class VillagerTrader extends Module {
                         info("Sold {} {}", input2Sold, trade.inputItem2);
                         input2SellCount += input2Sold;
                     }
-                    var outputBought = countItem(trade.getOutputItem().id()) - preTradeOutputCount;
-                    info("Bought {} {}", outputBought, trade.getOutputItem());
+                    var outputBought = countOutput(trade) - preTradeOutputCount;
+                    info("Bought {} {}", outputBought, trade.outputItem);
                     outputBuyCount += outputBought;
-                    if (!isEarner(trade) && countItem(trade.getOutputItem().id()) > trade.outputItemStoreCountThreshold) {
+                    if (!isEarner(trade) && !outputChestFull && countOutput(trade) > trade.outputItemStoreCountThreshold) {
                         setState(State.STORE_GO_TO_CHEST);
                     } else {
                         setState(State.EVAL_RESTOCK);
@@ -792,11 +911,10 @@ public class VillagerTrader extends Module {
                         }
                         return;
                     }
-                    var outputItem = trade.getOutputItem();
                     var actions = Lists.newArrayList(
                         InventoryActionMacros.deposit(
                             openContainer.getContainerId(),
-                            i -> outputItem.id() == i.getId()
+                            i -> isOutput(trade, i)
                         ));
                     actions.add(new CloseContainer(openContainer.getContainerId()));
                     storeDepositFuture = INVENTORY.submit(InventoryActionRequest.builder()
@@ -811,11 +929,12 @@ public class VillagerTrader extends Module {
             case STORE_AWAIT_DEPOSIT -> {
                 if (storeDepositFuture.isCompleted()) {
                     var trade = tradeIterator.current();
-                    int buyItemCount = countItem(trade.getOutputItem().id());
+                    int buyItemCount = countOutput(trade);
                     if (buyItemCount > 0) {
                         if (waitForInteractTimer.tick(CONFIG.client.extra.villagerTrader.waitForInteractTimeoutTicks)) {
-                            warn("Unable to fully deposit buy items, trying to continue anyway");
-                            setState(State.EVAL_RESTOCK);
+                            warn("Output chest of trade '{}' is full ({} left over), going on to the next trade", getTradeId(trade), buyItemCount);
+                            outputChestFull = true;
+                            setState(State.READY_NEXT_TRADE);
                         }
                         return;
                     }
@@ -1114,6 +1233,7 @@ public class VillagerTrader extends Module {
         return CACHE.getEntityCache().getEntities().values().stream()
             .filter(e -> e.getEntityType() == EntityType.VILLAGER)
             .filter(e -> !interactedVillagersCache.asMap().containsKey(e.getUuid()))
+            .filter(e -> unreachableVillagers.getIfPresent(e.getUuid()) == null)
             .map(e -> (EntityLiving) e)
             .filter(e -> trade.villagerProfession == getVillagerProfession(e))
             .filter(e -> !targeting || villagerIsCandidate(e.getUuid(), tradeId))
@@ -1127,6 +1247,8 @@ public class VillagerTrader extends Module {
      */
     private boolean villagerIsCandidate(UUID uuid, String tradeId) {
         if (uselessVillagers.contains(uuid)) return false;
+        Long until = nothingToBuyUntil.getOrDefault(uuid, Map.of()).get(tradeId);
+        if (until != null && System.currentTimeMillis() < until) return false;
         var caps = villagerTradeCapabilities.get(uuid);
         if (caps == null) return true; // unknown — learn it
         return caps.contains(tradeId);
@@ -1139,9 +1261,8 @@ public class VillagerTrader extends Module {
             .anyMatch(e -> trade.villagerProfession == getVillagerProfession(e));
     }
 
-    /** Record, against every configured trade, which ones this villager's offers can fulfill. Also updates the
-     * per-offer demand/restock memory for every matching live offer (not just the first) — a villager can offer
-     * more than one live offer matching a single configured trade (e.g. two enchant-level tiers of a book). */
+    /** Record, against every configured trade, which ones this villager's offers can fulfill. Also keeps
+     * every matching offer for the price status. */
     private void recordVillagerCapabilities(UUID villagerUuid, ClientboundMerchantOffersPacket offers) {
         if (villagerUuid == null || offers == null) return;
         Set<String> caps = new HashSet<>();
@@ -1152,7 +1273,7 @@ public class VillagerTrader extends Module {
             for (int i = 0; i < trades.length; i++) {
                 if (villagerOfferMatchesTrade(trades[i], t)) {
                     caps.add(entry.getKey());
-                    updateOfferPriceState(villagerUuid, i, entry.getKey(), trades[i]);
+                    offersSeen.computeIfAbsent(villagerUuid, k -> new HashMap<>()).put(i, new OfferSeen(entry.getKey(), trades[i], System.currentTimeMillis()));
                 }
             }
         }
@@ -1165,99 +1286,28 @@ public class VillagerTrader extends Module {
         }
     }
 
-    /** Detects a Minecraft-side restock for one live villager offer (numUses reset down since we last looked —
-     * there's no dedicated restock packet, this is the only client-observable signal) and keeps the per-offer
-     * demand/uses snapshot used by Trade#priceControlEnabled up to date. Tracked for every matching offer
-     * regardless of whether price control is enabled, so `.trader price status` has data to show either way.
-     * State is keyed by live offer INDEX, which is only a stable identity within a session as long as a villager's
-     * trades[] array doesn't reorder/replace an existing slot (new trades append on level-up, so this should hold
-     * in practice) — this is verified defensively below rather than assumed, so an index reuse by a DIFFERENT
-     * physical offer (e.g. after some server-side trade-list edit) can't misattribute stale numUses history and
-     * produce a false restock detection or a wrongly-inherited eligibility budget. */
-    private void updateOfferPriceState(UUID villagerUuid, int offerIndex, String tradeId, VillagerTrade offer) {
-        var perVillager = offerPriceStateByVillager.computeIfAbsent(villagerUuid, k -> new HashMap<>());
-        var state = perVillager.computeIfAbsent(offerIndex, k -> new OfferPriceState());
-        int firstInputId = offer.getFirstInput().getId();
-        int secondInputId = offer.getSecondInput() != null ? offer.getSecondInput().getId() : -1;
-        int outputId = offer.getOutput() != null ? offer.getOutput().getId() : -1;
-        boolean identityKnown = state.lastObservedNumUses >= 0;
-        boolean sameOffer = identityKnown
-            && state.firstInputId == firstInputId
-            && state.secondInputId == secondInputId
-            && state.outputId == outputId;
-        if (identityKnown && !sameOffer) {
-            debug("Offer #{} on villager {} no longer matches its previous identity (was input1={},input2={},output={}, "
-                + "now input1={},input2={},output={}) — treating as a fresh offer, discarding stale restock history",
-                offerIndex, villagerUuid, state.firstInputId, state.secondInputId, state.outputId,
-                firstInputId, secondInputId, outputId);
-        }
-        if (!sameOffer) {
-            // Fresh identity (first sighting, or the array slot now holds a different physical offer): reset
-            // tracking cleanly instead of comparing numUses across two unrelated offers.
-            state.lastObservedNumUses = -1;
-            state.restocksSinceLastFullBuy = Integer.MAX_VALUE;
-            state.lastRestockDetectedAtMillis = -1;
-            state.firstInputId = firstInputId;
-            state.secondInputId = secondInputId;
-            state.outputId = outputId;
-        }
-        state.tradeId = tradeId;
-        int numUses = offer.getNumUses();
-        if (state.lastObservedNumUses >= 0 && numUses < state.lastObservedNumUses) {
-            state.restocksSinceLastFullBuy++;
-            state.lastRestockDetectedAtMillis = System.currentTimeMillis();
-            info("Villager {} restock detected for offer #{} (uses {} -> {}, demand {})",
-                villagerUuid, offerIndex, state.lastObservedNumUses, numUses, offer.getDemand());
-        }
-        state.lastObservedNumUses = numUses;
-        state.lastObservedMaxUses = offer.getMaxUses();
-        state.lastObservedDemand = offer.getDemand();
-    }
+    private record OfferSeen(String tradeId, VillagerTrade offer, long atMillis) {}
 
-    /** Buy-out eligibility for one live offer under Trade#priceControlEnabled: true once at least
-     * tradeEveryNRestocks restocks have been DETECTED since the last full buy (or on first-ever sighting — the
-     * existing maxInput1PerTrade/maxInput2PerTrade ceiling already guards against overpaying on an unknown offer,
-     * so there's no need to also withhold the very first encounter). */
-    private boolean priceControlEligible(Trade trade, int offerIndex) {
-        var state = offerPriceStateByVillager.getOrDefault(currentVillagerUuid, Map.of()).get(offerIndex);
-        return state == null || state.restocksSinceLastFullBuy >= trade.tradeEveryNRestocks;
-    }
+    public record PriceStatusEntry(UUID villagerUuid, String tradeId, int normalPrice, int price, int uses, int maxUses,
+                                   int canBuy, long secondsAgo) {}
 
-    /** Marks a live offer as just fully bought out, resetting its restock-skip counter. No-op on first-ever
-     * sighting (state==null) since updateOfferPriceState always runs first in the same purchase pass and will
-     * have already created it. */
-    private void markOfferFullyBought(int offerIndex) {
-        var state = offerPriceStateByVillager.getOrDefault(currentVillagerUuid, Map.of()).get(offerIndex);
-        if (state != null) state.restocksSinceLastFullBuy = 0;
-    }
-
-    /** Wipes ALL per-villager price-control memory. Deliberately NOT wired into reset()/rescan — see the field's
-     * doc comment; only ".trader price reset" should call this. */
-    public void resetPriceControlState() {
-        offerPriceStateByVillager.clear();
-    }
-
-    public record PriceStatusEntry(UUID villagerUuid, @Nullable String tradeId, int offerIndex, int numUses,
-                                    int maxUses, int demand, int tradeEveryNRestocks, int restocksSinceLastFullBuy,
-                                    long msSinceLastRestockDetected) {}
-
-    /** Live snapshot of every tracked (villager, offer) — optionally filtered to one configured trade id — for
-     * the ".trader price status" command. Reflects whatever was last observed; a villager not visited since the
-     * bot started won't appear. */
+    /** Prices of every offer seen that matches a trade, optionally of one trade only. */
     public List<PriceStatusEntry> snapshotPriceStatus(@Nullable String tradeIdFilter) {
         List<PriceStatusEntry> out = new ArrayList<>();
         long now = System.currentTimeMillis();
-        for (var villagerEntry : offerPriceStateByVillager.entrySet()) {
-            for (var offerEntry : villagerEntry.getValue().entrySet()) {
-                var state = offerEntry.getValue();
-                if (tradeIdFilter != null && !tradeIdFilter.equals(state.tradeId)) continue;
-                var t = state.tradeId != null ? CONFIG.client.extra.villagerTrader.trades.get(state.tradeId) : null;
-                out.add(new PriceStatusEntry(villagerEntry.getKey(), state.tradeId, offerEntry.getKey(),
-                    state.lastObservedNumUses, state.lastObservedMaxUses, state.lastObservedDemand,
-                    t != null ? t.tradeEveryNRestocks : -1, state.restocksSinceLastFullBuy,
-                    state.lastRestockDetectedAtMillis < 0 ? -1 : now - state.lastRestockDetectedAtMillis));
+        for (var villager : offersSeen.entrySet()) {
+            for (var seen : villager.getValue().values()) {
+                if (tradeIdFilter != null && !tradeIdFilter.equals(seen.tradeId)) continue;
+                var o = seen.offer;
+                int base = o.getFirstInput().getAmount();
+                int normal = MathHelper.clamp(base + o.getSpecialPrice(), 1, 64);
+                int price = MathHelper.clamp(base + o.getSpecialPrice() + VillagerPricing.surcharge(base, o.getDemand(), o.getPriceMultiplier()), 1, 64);
+                out.add(new PriceStatusEntry(villager.getKey(), seen.tradeId, normal, price, o.getNumUses(), o.getMaxUses(),
+                    VillagerPricing.tradesAtNormalPrice(base, o.getDemand(), o.getPriceMultiplier(), o.getMaxUses(), o.getNumUses()),
+                    (now - seen.atMillis) / 1000));
             }
         }
+        out.sort(Comparator.comparing(PriceStatusEntry::tradeId).thenComparingInt(PriceStatusEntry::price));
         return out;
     }
 
@@ -1300,6 +1350,26 @@ public class VillagerTrader extends Module {
             if (item.getId() == id) {
                 count += item.getAmount();
             }
+        }
+        return count;
+    }
+
+    /**
+     * Whether an item is what this trade buys. With output enchantments set, only an item that has them counts:
+     * two book trades must not put their books into each other's chest.
+     */
+    private boolean isOutput(Trade trade, ItemStack item) {
+        return item.getId() == trade.getOutputItem().id()
+            && (trade.outputItemEnchantments.isEmpty() || enchantmentFilter(trade, item));
+    }
+
+    private int countOutput(Trade trade) {
+        int count = 0;
+        var inv = CACHE.getPlayerCache().getPlayerInventory();
+        for (int i = 9; i <= 44; i++) {
+            var item = inv.get(i);
+            if (item == Container.EMPTY_STACK || !isOutput(trade, item)) continue;
+            count += item.getAmount();
         }
         return count;
     }
@@ -1365,6 +1435,87 @@ public class VillagerTrader extends Module {
         reset();
     }
 
+    // ----------------------------------------------------------------------------------------------------------------
+    // Book signs: a sign on a chest names the enchanted book that goes in there
+    // ----------------------------------------------------------------------------------------------------------------
+
+    public static final String SIGN_GROUP = "books";
+
+    /** What {@link #applyBookSigns} did with one sign. */
+    public record SignResult(BookSigns.Label label, @Nullable String tradeId, boolean created) {}
+
+    /**
+     * Points book trades at the chests of a labelled row. A trade that already buys the sign's enchantment only gets its
+     * output chest changed; its level and everything else stay as the user set them. For the rest a librarian trade is
+     * added in the {@link #SIGN_GROUP} group, whose supply chests the user sets once. If two signs of the row name the
+     * same book, the first is used ({@code tradeId} is null for the others).
+     */
+    public List<SignResult> applyBookSigns(BookSigns.Row row) {
+        var cfg = CONFIG.client.extra.villagerTrader;
+        List<SignResult> out = new ArrayList<>();
+        Set<String> used = new HashSet<>();
+        for (var label : row.labels()) {
+            var m = label.match();
+            String ench = m.enchantment().name();
+            String id = findBookTrade(ench, m.level(), m.levelWritten());
+            boolean create = id == null;
+            if (create) id = "book_" + ench + (m.isMaxLevel() ? "" : "_" + m.level());
+            if (!used.add(id)) {
+                out.add(new SignResult(label, null, false));
+                continue;
+            }
+            if (create) {
+                var t = new Trade();
+                t.villagerProfession = VillagerProfession.LIBRARIAN;
+                t.inputItem1 = ItemRegistry.EMERALD.name();
+                t.inputItem2 = ItemRegistry.BOOK.name();
+                t.outputItem = ItemRegistry.ENCHANTED_BOOK.name();
+                t.outputItemEnchantments.put(ench, m.level());
+                t.outputItemStoreCountThreshold = 8;   // books don't stack
+                t.group = SIGN_GROUP;
+                if (!cfg.groups.containsKey(SIGN_GROUP)) {
+                    var g = new TradeGroup();
+                    g.inputItem1RestockStacks = 18;   // stacks of emeralds, so 2 stacks of emerald blocks
+                    g.inputItem2RestockStacks = 1;
+                    g.inputItem2RestockCountThreshold = 8;
+                    cfg.groups.put(SIGN_GROUP, g);
+                }
+                cfg.trades.put(id, t);
+            }
+            cfg.trades.get(id).outputChest = label.container();
+            out.add(new SignResult(label, id, create));
+        }
+        reset();
+        return out;
+    }
+
+    /**
+     * The trade that buys this book and nothing else. A level written on the sign has to be the trade's level; without
+     * one the highest-level trade is taken, whatever level the user gave it.
+     */
+    private static @Nullable String findBookTrade(String enchantment, int level, boolean levelWritten) {
+        String best = null;
+        int bestLevel = -1;
+        for (var e : CONFIG.client.extra.villagerTrader.trades.entrySet()) {
+            var t = e.getValue();
+            if (!ItemRegistry.ENCHANTED_BOOK.name().equals(t.outputItem)) continue;
+            if (t.outputItemEnchantments.size() != 1 || !t.outputItemEnchantments.containsKey(enchantment)) continue;
+            int l = t.outputItemEnchantments.getInt(enchantment);
+            if (levelWritten ? l == level : l > bestLevel) {
+                best = e.getKey();
+                bestLevel = l;
+                if (levelWritten) break;
+            }
+        }
+        return best;
+    }
+
+    /** Whether the sign trades still need their shared emerald or book chest. */
+    public static boolean signGroupNeedsSupply() {
+        var g = CONFIG.client.extra.villagerTrader.groups.get(SIGN_GROUP);
+        return g != null && (isUnset(g.inputItem1Chest) || isUnset(g.inputItem2Chest));
+    }
+
     @Nullable String getTradeId(Trade trade) {
         for (var entry : CONFIG.client.extra.villagerTrader.trades.entrySet()) {
             if (entry.getValue() == trade) {
@@ -1372,21 +1523,6 @@ public class VillagerTrader extends Module {
             }
         }
         return null;
-    }
-
-    private static final class OfferPriceState {
-        @Nullable String tradeId;
-        // Item-identity fingerprint of the physical offer last seen at this index — lets updateOfferPriceState
-        // detect when the villager's live offer array no longer has the same offer at this slot (see its doc
-        // comment) instead of blindly trusting index stability.
-        int firstInputId;
-        int secondInputId;
-        int outputId;
-        int lastObservedNumUses = -1;   // -1 = never observed
-        int restocksSinceLastFullBuy = Integer.MAX_VALUE; // "already due" until we know otherwise
-        int lastObservedMaxUses;
-        int lastObservedDemand;
-        long lastRestockDetectedAtMillis = -1;
     }
 
     public enum State {

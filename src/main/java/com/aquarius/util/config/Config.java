@@ -592,6 +592,7 @@ public final class Config {
                     public boolean enabled = true;
                     public BlockPos inputItem1Chest = BlockPos.ZERO;
                     public BlockPos inputItem2Chest = BlockPos.ZERO;
+                    /** Stacks to take per restock. For emeralds this is stacks of emeralds, a block counting as 9. */
                     public int inputItem1RestockStacks = 4;
                     public int inputItem1RestockCountThreshold = 64;
                     public int inputItem2RestockStacks = 4;
@@ -652,25 +653,12 @@ public final class Config {
                      */
                     public int cycleCooldownSeconds = 0;
                     /**
-                     * Bot-side price control for THIS trade — ON by default. Minecraft only recalculates a merchant
-                     * offer's demand (and live price) at server-side restocks (up to twice per Minecraft day) —
-                     * never between them, however many purchases happen in that window. Buying out an offer fully
-                     * at EVERY restock is the worst case for long-run price (each such restock adds demand); this
-                     * instead buys out fully only once every {@link #tradeEveryNRestocks} DETECTED restocks (a
-                     * numUses decrease observed on a later visit — there's no dedicated restock packet), skipping
-                     * the rest so demand decays in between. Independent of {@link #cycleCooldownSeconds}, which
-                     * only paces how often the bot bothers to travel back, not whether it's allowed to buy once
-                     * there. Set false per-trade to opt back out (unlimited buying, matching pre-price-control
-                     * behavior). Default true.
+                     * Buy only while the villager asks its normal price, and stop before the next restock would raise
+                     * it (about half of an offer per restock, see
+                     * {@link com.aquarius.feature.trader.VillagerPricing}). Off = buy everything on offer, up to
+                     * {@link #maxInput1PerTrade} each.
                      */
                     public boolean priceControlEnabled = true;
-                    /**
-                     * Buy out this trade's offer fully once every N detected restocks (skip the other N-1).
-                     * Breakeven (flat long-run demand) is exactly 3; higher values trend price down over time at
-                     * the cost of fewer purchases; lower values (1-2) still grow demand, just slower than trading
-                     * every restock. Ignored while {@link #priceControlEnabled} is false. Default 3.
-                     */
-                    public int tradeEveryNRestocks = 3;
                     public PostTradeStoreMode postTradeStoreMode = PostTradeStoreMode.NONE;
                     public enum PostTradeStoreMode {
                         NONE,

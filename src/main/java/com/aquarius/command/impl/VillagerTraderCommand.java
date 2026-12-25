@@ -9,6 +9,7 @@ import com.aquarius.command.api.CommandUsage;
 import com.aquarius.command.brigadier.CustomStringArgumentType;
 import com.aquarius.discord.Panels;
 import com.aquarius.feature.player.World;
+import com.aquarius.feature.trader.BookSigns;
 import com.aquarius.module.impl.VillagerTrader;
 import com.aquarius.util.config.Config.Client.Extra.VillagerTrader.Trade;
 import com.aquarius.util.config.Config.Client.Extra.VillagerTrader.TradeGroup;
@@ -46,6 +47,9 @@ public class VillagerTraderCommand extends Command {
 
               See `set help` for additional commands that modify trade settings, like enchantments, post trade storage modes, and restock amounts.
 
+              `signs` -> label chests with enchantment signs ("Mending", "Feather Falling 4", "Blast Prot 4") and the
+              trader puts each book in the chest its sign is on. No level on the sign means the highest level.
+
               `waitForInteractTimeout` -> timeout for server interactions like opening villager trade window
               """)
             .usageLines(
@@ -58,10 +62,11 @@ public class VillagerTraderCommand extends Command {
                 "set help",
                 "set <id> group <groupId|none>  (share a group's supply profile; none = ungroup)",
                 "set <id> cycleCooldown <0-1200s>  (wait after this trade's sweep so its villagers restock; inherited from the group if grouped)",
-                "set <id> priceControl on/off  (ON by default: only buy out this trade's offer once every tradeEveryNRestocks DETECTED restocks, so bot buying doesn't drive demand up; off = unlimited buying)",
-                "set <id> tradeEveryNRestocks <N>  (default 3 = flat long-run price; higher trends price down, lower still rises but slower than every restock)",
+                "set <id> priceControl on/off  (on by default: buy only at the normal price, and only as many as keep it there; off = buy everything on offer)",
                 "group add <id>  /  group del <id>  /  group list",
                 "group <id> <field> <value>  (shared supply: chests, restock, carry caps, postTradeStore, overflowChest, minEmeralds, cycleCooldown, on/off)",
+                "signs  (list the enchantment signs on chests around the bot, nothing is changed)",
+                "signs apply [row]  (use each sign's chest as the output for that book; adds the trades that are missing)",
                 "targeting on/off  (only revisit villagers known to offer a configured trade; skip useless ones)",
                 "rescan  (forget learned villager offers and re-learn the hall)",
                 "villagers  (how many villagers are known / skipped)",
@@ -69,8 +74,7 @@ public class VillagerTraderCommand extends Command {
                 "waitForInteractTimeout <ticks>",
                 "logTradeStatusToDiscord on/off",
                 "panel  (post an interactive trader panel to Discord: toggle trades + timeout modal + run)",
-                "price status [id]  (live per-villager-offer uses/demand/restock telemetry for priceControlEnabled trades)",
-                "price reset  (forget all learned per-villager restock/demand memory)"
+                "price status [id]  (what each villager asks now, its normal price, and how many can be bought without raising it)"
             )
             .build();
     }
@@ -178,8 +182,7 @@ public class VillagerTraderCommand extends Command {
                         "set <id> inputItem2MaxCarryStacks <count>  (0 = no cap; default 2)",
                         "set <id> group <groupId|none>  (inherit a group's shared supply profile)",
                         "set <id> cycleCooldown <0-1200>  (seconds to idle after this trade's sweep; ignored while grouped)",
-                        "set <id> priceControl on/off  (ON by default; buy out fully only once every tradeEveryNRestocks detected restocks)",
-                        "set <id> tradeEveryNRestocks <1-100>  (default 3)",
+                        "set <id> priceControl on/off  (on by default)",
                         "set <id> outputEnchants add <enchantment> <level>",
                         "set <id> outputEnchants del <enchantment>",
                         "set <id> outputEnchants clear",
@@ -576,24 +579,6 @@ public class VillagerTraderCommand extends Command {
                             .description(printTrade(id, trade));
                         return OK;
                     })))
-                    .then(literal("tradeEveryNRestocks").then(argument("tradeEveryNRestocks", integer(1, 100)).executes(c -> {
-                        var id = CustomStringArgumentType.getString(c, "id");
-                        if (!CONFIG.client.extra.villagerTrader.trades.containsKey(id)) {
-                            c.getSource().getEmbed()
-                                .title("Trade ID Not Found")
-                                .addField("ID", id)
-                                .description(printAllTrades());
-                            c.getSource().getData().put("list", true);
-                            return ERROR;
-                        }
-                        var trade = CONFIG.client.extra.villagerTrader.trades.get(id);
-                        trade.tradeEveryNRestocks = getInteger(c, "tradeEveryNRestocks");
-                        c.getSource().getEmbed()
-                            .title("Trade Every N Restocks Set")
-                            .addField("N", String.valueOf(trade.tradeEveryNRestocks))
-                            .description(printTrade(id, trade));
-                        return OK;
-                    })))
                     .then(literal("outputEnchants")
                         .then(literal("add").then(argument("enchant", enchantment()).then(argument("level", integer(1)).executes(c -> {
                             var id = CustomStringArgumentType.getString(c, "id");
@@ -808,6 +793,19 @@ public class VillagerTraderCommand extends Command {
                     .description(printAllTrades());
                 c.getSource().getData().put("list", true);
             }))
+            .then(literal("signs")
+                .executes(c -> {
+                    var rows = BookSigns.scan(BookSigns.RADIUS);
+                    c.getSource().getEmbed()
+                        .title(rows.isEmpty() ? "No Book Signs Found" : "Book Signs")
+                        .description(rows.isEmpty() ? NO_SIGNS : printSignRows(rows) + (needsRow(rows)
+                            ? "\nThe rows name the same books, so pick one: `trader signs apply <row>`"
+                            : "\nUse them with `trader signs apply`"));
+                    c.getSource().getData().put("list", true);
+                })
+                .then(literal("apply")
+                    .executes(c -> { return applySigns(c.getSource(), 0); })
+                    .then(argument("row", integer(1)).executes(c -> { return applySigns(c.getSource(), getInteger(c, "row")); }))))
             .then(literal("targeting").then(argument("toggle", toggle()).executes(c -> {
                 CONFIG.client.extra.villagerTrader.targetKnownVillagers = getToggle(c, "toggle");
                 c.getSource().getEmbed()
@@ -860,12 +858,7 @@ public class VillagerTraderCommand extends Command {
                             .description(printPriceStatus(MODULE.get(VillagerTrader.class).snapshotPriceStatus(id)));
                         c.getSource().getData().put("list", true);
                     })))
-                .then(literal("reset").executes(c -> {
-                    inEventLoop(() -> MODULE.get(VillagerTrader.class).resetPriceControlState());
-                    c.getSource().getEmbed()
-                        .title("Price Control State Reset")
-                        .description("Forgot all learned per-villager restock/demand memory; every offer's next visit is treated as immediately eligible for a full buy.");
-                })));
+            );
     }
 
     @Override
@@ -916,8 +909,8 @@ public class VillagerTraderCommand extends Command {
         if (!trade.enabled) {
             sb.append(" (disabled)");
         }
-        if (trade.priceControlEnabled) {
-            sb.append(", priceControl 1/").append(trade.tradeEveryNRestocks).append(" (on)");
+        if (!trade.priceControlEnabled) {
+            sb.append(", price control off");
         }
         return sb.toString();
     }
@@ -947,6 +940,67 @@ public class VillagerTraderCommand extends Command {
                 .append("\n");
         }
         return sb.toString();
+    }
+
+    private static final String NO_SIGNS = "No enchantment signs on chests, barrels or shulker boxes within "
+        + BookSigns.RADIUS + " blocks. A sign counts when it stands or hangs on the container.";
+
+    private static boolean needsRow(List<BookSigns.Row> rows) {
+        for (int i = 0; i < rows.size(); i++) for (int j = i + 1; j < rows.size(); j++) if (rows.get(i).overlaps(rows.get(j))) return true;
+        return false;
+    }
+
+    private static String bookName(BookSigns.Label l) {
+        return l.match().enchantment().name() + (l.match().enchantment().maxLevel() > 1 ? " " + l.match().level() : "");
+    }
+
+    // Like printGroup: no coordinates, only how far away the row is.
+    private static String printSignRows(List<BookSigns.Row> rows) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < rows.size(); i++) {
+            var r = rows.get(i);
+            sb.append("**Row ").append(i + 1).append("**: ").append(r.labels().size()).append(r.labels().size() == 1 ? " sign, " : " signs, ")
+                .append(Math.round(r.distance())).append(" blocks away\n")
+                .append(String.join(", ", r.labels().stream().map(VillagerTraderCommand::bookName).toList())).append("\n");
+        }
+        return sb.toString();
+    }
+
+    /** @param rowNumber 1-based row from the list, 0 = every row (only if no book is named in two of them) */
+    private int applySigns(CommandContext ctx, int rowNumber) {
+        ctx.getData().put("list", true);
+        var rows = BookSigns.scan(BookSigns.RADIUS);
+        if (rows.isEmpty()) {
+            ctx.getEmbed().title("No Book Signs Found").description(NO_SIGNS);
+            return ERROR;
+        }
+        if (rowNumber > rows.size() || rowNumber == 0 && needsRow(rows)) {
+            ctx.getEmbed().title("Which Row?").description(printSignRows(rows)
+                + "\nPick one: `trader signs apply <row>`");
+            return ERROR;
+        }
+        var labels = new java.util.ArrayList<BookSigns.Label>();
+        for (int i = 0; i < rows.size(); i++) if (rowNumber == 0 || rowNumber == i + 1) labels.addAll(rows.get(i).labels());
+        var results = new java.util.ArrayList<VillagerTrader.SignResult>();
+        inEventLoop(() -> results.addAll(MODULE.get(VillagerTrader.class).applyBookSigns(new BookSigns.Row(labels, 0))));
+        StringBuilder sb = new StringBuilder();
+        int set = 0;
+        for (var r : results) {
+            sb.append(bookName(r.label())).append(" -> ");
+            if (r.tradeId() == null) {
+                sb.append("skipped, another sign already names this book\n");
+                continue;
+            }
+            set++;
+            sb.append("`").append(r.tradeId()).append("`").append(r.created() ? " (new trade)" : "").append("\n");
+        }
+        if (VillagerTrader.signGroupNeedsSupply()) {
+            sb.append("\nThe new trades need a chest with emeralds and one with books (can be the same chest) before they run:\n")
+                .append("`trader group ").append(VillagerTrader.SIGN_GROUP).append(" inputItem1Chest <x> <y> <z>` (emeralds)\n")
+                .append("`trader group ").append(VillagerTrader.SIGN_GROUP).append(" inputItem2Chest <x> <y> <z>` (books)");
+        }
+        ctx.getEmbed().title("Output Chests Set From " + set + " Signs").description(sb.toString());
+        return OK;
     }
 
     /** Look up the group named by the {@code id} argument, mutate it, and print it; ERROR if it doesn't exist. */
@@ -988,20 +1042,22 @@ public class VillagerTraderCommand extends Command {
             + ", cooldown " + (g.cycleCooldownSeconds == 0 ? "off" : g.cycleCooldownSeconds + "s");
     }
 
-    /** Renders live per-(villager, offer) restock/demand telemetry for ".trader price status [id]". */
+    /** One line per trade: what its villagers ask now. */
     public String printPriceStatus(List<VillagerTrader.PriceStatusEntry> entries) {
-        if (entries.isEmpty()) return "No tracked villager offers yet (visit at least one villager first).";
+        if (entries.isEmpty()) return "No offers seen yet (the trader has to open a villager first).";
+        var byTrade = new java.util.LinkedHashMap<String, List<VillagerTrader.PriceStatusEntry>>();
+        for (var e : entries) byTrade.computeIfAbsent(e.tradeId(), k -> new java.util.ArrayList<>()).add(e);
         StringBuilder sb = new StringBuilder();
-        for (var e : entries) {
-            var due = Math.max(0, e.tradeEveryNRestocks() - e.restocksSinceLastFullBuy());
-            sb.append("`").append(e.tradeId() != null ? e.tradeId() : "?").append("`")
-                .append(" #").append(e.offerIndex())
-                .append(" @").append(e.villagerUuid().toString(), 0, 8)
-                .append(": uses ").append(e.numUses()).append("/").append(e.maxUses())
-                .append(", demand ").append(e.demand())
-                .append(", ").append(due == 0 ? "eligible now" : due + " restock(s) until eligible")
-                .append(e.msSinceLastRestockDetected() < 0 ? "" : ", last restock " + (e.msSinceLastRestockDetected() / 1000) + "s ago")
-                .append("\n");
+        for (var t : byTrade.entrySet()) {
+            var l = t.getValue();
+            long dearer = l.stream().filter(e -> e.price() > e.normalPrice()).count();
+            sb.append("`").append(t.getKey()).append("`: ").append(l.size()).append(l.size() == 1 ? " villager" : " villagers")
+                .append(", price ").append(l.getFirst().price()).append(l.getFirst().price() == l.getLast().price() ? "" : "-" + l.getLast().price())
+                .append(", normal ").append(l.stream().mapToInt(VillagerTrader.PriceStatusEntry::normalPrice).min().orElse(0));
+            int maxNormal = l.stream().mapToInt(VillagerTrader.PriceStatusEntry::normalPrice).max().orElse(0);
+            if (maxNormal != l.stream().mapToInt(VillagerTrader.PriceStatusEntry::normalPrice).min().orElse(0)) sb.append("-").append(maxNormal);
+            if (dearer > 0) sb.append(", ").append(dearer).append(" waiting for the price to drop");
+            sb.append("\n");
         }
         return sb.toString();
     }
