@@ -33,8 +33,6 @@ import com.aquarius.util.config.Config.Client.Extra.VillagerTrader.TradeGroup;
 import com.aquarius.util.math.MathHelper;
 import com.aquarius.util.timer.Timer;
 import com.aquarius.util.timer.Timers;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.ints.IntList;
 import org.geysermc.mcprotocollib.protocol.data.ProtocolState;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.MetadataTypes;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.VillagerData;
@@ -691,7 +689,7 @@ public class VillagerTrader extends Module {
                 var trades = offersPacket.getTrades();
                 List<InventoryAction> actions = Lists.newArrayList();
                 boolean boughtAllAtNormalPrice = trade.priceControlEnabled;
-                var emptySlots = findEmptySlots();
+                var slots = tradeWindowPlayerSlots();
                 for (int i = 0; i < trades.length; i++) {
                     var villagerTrade = trades[i];
                     if (villagerTrade.isTradeDisabled()) continue;
@@ -728,7 +726,7 @@ public class VillagerTrader extends Module {
                         }
                     }
 
-                    if (maxTradeCount > 0 && emptySlots.size() <= RESERVED_SLOTS) {
+                    if (maxTradeCount > 0 && countEmpty(slots) <= RESERVED_SLOTS) {
                         warn("Not buying: the inventory is almost full, unspent items would be dropped");
                         maxTradeCount = 0;
                     }
@@ -755,20 +753,20 @@ public class VillagerTrader extends Module {
                         }
                         debug("shift clicking {} times, trade count: {} trades per shift click: {}", tradeCount, maxTradeCount, maxTradesPerShiftClick);
                     } else {
-                        if (emptySlots.isEmpty()) {
-                            info("Can't trade because we don't have any empty inventory slots");
-                        }
-                        int tradesPerSlot = Math.max(1, ItemRegistry.REGISTRY.get(villagerTrade.getOutput().getId()).stackSize() / villagerTrade.getOutput().getAmount());
-                        int room = Math.max(0, emptySlots.size() - RESERVED_SLOTS) * tradesPerSlot;
-                        if (room < maxTradeCount) boughtAllAtNormalPrice = false;
-                        maxTradeCount = Math.min(maxTradeCount, room);
-                        int outputSlot = -1;
-                        for (int j = 0; j < maxTradeCount; j++) {
-                            if (j % tradesPerSlot == 0) outputSlot = emptySlots.removeFirst();
+                        var output = villagerTrade.getOutput();
+                        int bought = 0;
+                        for (; bought < maxTradeCount; bought++) {
+                            int outputSlot = outputSlotFor(output, slots);
+                            if (outputSlot == -1) break;
+                            var held = slots.get(outputSlot);
+                            int amount = held == Container.EMPTY_STACK ? 0 : held.getAmount();
+                            slots.put(outputSlot, new ItemStack(output.getId(), amount + output.getAmount(), output.getDataComponents()));
                             actions.add(new SelectTrade(offersPacket.getContainerId(), i));
                             actions.add(new ClickItem(offersPacket.getContainerId(), 2, ClickItemAction.LEFT_CLICK));
                             actions.add(new ClickItem(offersPacket.getContainerId(), outputSlot, ClickItemAction.LEFT_CLICK));
                         }
+                        if (bought < maxTradeCount) boughtAllAtNormalPrice = false;
+                        maxTradeCount = bought;
                         debug("click trading {} times", maxTradeCount);
                     }
                 }
@@ -1313,17 +1311,37 @@ public class VillagerTrader extends Module {
         return true;
     }
 
-    private IntList findEmptySlots() {
+    private Map<Integer, ItemStack> tradeWindowPlayerSlots() {
         var openContainer = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
-        if (openContainer.getType() != ContainerType.MERCHANT) return IntList.of();
-        var output = new IntArrayList();
+        Map<Integer, ItemStack> slots = new LinkedHashMap<>();
+        if (openContainer.getType() != ContainerType.MERCHANT) return slots;
         var containerInfo = ContainerTypeInfoRegistry.REGISTRY.get(openContainer.getType());
         for (int i = containerInfo.topSlots(); i < containerInfo.totalSlots(); i++) {
-            if (openContainer.getItemStack(i) == Container.EMPTY_STACK) {
-                output.add(i);
+            slots.put(i, openContainer.getItemStack(i));
+        }
+        return slots;
+    }
+
+    private static int countEmpty(Map<Integer, ItemStack> slots) {
+        int count = 0;
+        for (var stack : slots.values()) if (stack == Container.EMPTY_STACK) count++;
+        return count;
+    }
+
+    static int outputSlotFor(ItemStack output, Map<Integer, ItemStack> slots) {
+        int stackSize = ItemRegistry.REGISTRY.get(output.getId()).stackSize();
+        int empty = -1;
+        for (var entry : slots.entrySet()) {
+            var stack = entry.getValue();
+            if (stack == Container.EMPTY_STACK) {
+                if (empty == -1) empty = entry.getKey();
+            } else if (stack.getId() == output.getId()
+                && stack.getAmount() + output.getAmount() <= stackSize
+                && Objects.equals(stack.getDataComponents(), output.getDataComponents())) {
+                return entry.getKey();
             }
         }
-        return output;
+        return countEmpty(slots) > RESERVED_SLOTS ? empty : -1;
     }
 
     public void onTradeListChange() {
