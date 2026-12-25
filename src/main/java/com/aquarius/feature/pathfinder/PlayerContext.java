@@ -7,6 +7,7 @@ import com.aquarius.feature.player.World;
 import com.aquarius.feature.player.raycast.BlockRaycastResult;
 import com.aquarius.feature.player.raycast.RaycastHelper;
 import com.aquarius.mc.block.BlockPos;
+import com.aquarius.mc.block.BlockRegistry;
 import org.cloudburstmc.math.vector.Vector3d;
 
 import java.util.Optional;
@@ -41,6 +42,11 @@ public final class PlayerContext {
     public BlockPos playerFeet() {
         var feet = new BlockPos(player().getX(), player().getY(), player().getZ());
         if (player().getY() - feet.y() < 0.25) {
+            return feet;
+        }
+        // a ladder is a thin plate we hang in, never something we stand on. Shifting up here made us bob at the foot of
+        // ladders forever: stepping off, being told we're one block higher, climbing down again
+        if (World.getBlock(feet) == BlockRegistry.LADDER) {
             return feet;
         }
         // check if we could be on a short block

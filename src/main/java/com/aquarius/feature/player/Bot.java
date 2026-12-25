@@ -1733,7 +1733,7 @@ public final class Bot extends ModuleUtils {
         return touched;
     }
 
-    private boolean onClimbable() {
+    public boolean onClimbable() {
         var inBlock = World.getBlock(MathHelper.floorI(x), MathHelper.floorI(y), MathHelper.floorI(z));
         if (inBlock.blockTags().contains(BlockTags.CLIMBABLE)) {
             return true;

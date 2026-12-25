@@ -657,6 +657,7 @@ public class InteractWithProcess extends BaritoneProcessHelper {
         private final WeakReference<EntityLiving> entityRef;
         private final boolean leftClick;
         private boolean succeeded = false;
+        private int ladderTicks = 0;
 
         @Override
         public String toString() {
@@ -675,7 +676,7 @@ public class InteractWithProcess extends BaritoneProcessHelper {
                 info("Target entity not loaded, stopping");
                 return null;
             }
-            if (canInteract()) {
+            if (canInteract() && !waitToLeaveLadder()) {
                 interact();
                 return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
             }
@@ -711,6 +712,15 @@ public class InteractWithProcess extends BaritoneProcessHelper {
                 return false;
             }
             return true;
+        }
+
+        /**
+         * Clicking from halfway up a ladder lets go of it, and a villager's window closes as we drop out of reach.
+         * Finish the climb first, but click anyway if the ladder turns out to be the only place to do it from.
+         */
+        private boolean waitToLeaveLadder() {
+            if (leftClick || !BOT.onClimbable() || BOT.isOnGround()) return false;
+            return ladderTicks++ < 100;
         }
 
         public boolean canInteract() {
