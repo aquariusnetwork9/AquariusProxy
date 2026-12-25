@@ -127,10 +127,14 @@ public class Enchanter extends AbstractFieldModule {
     private int xpNeed;
     private int cyclesDone;
     private String doneReason = "stopped";
+    /** Why it last stopped or paused (shown on the dashboard). */
+    private volatile String lastReason = "";
     private boolean paused;
     private boolean complete;
     private boolean hazardPaused;
     private volatile boolean rescanRequested;
+    /** Scan the station, report it, then switch off without enchanting (`.enc scan` while the module is off). */
+    private volatile boolean scanOnly;
 
     @Override
     public boolean enabledSetting() { return CONFIG.client.extra.enchanter.enabled; }
@@ -162,6 +166,7 @@ public class Enchanter extends AbstractFieldModule {
     @Override
     public void onEnable() {
         paused = false; complete = false; hazardPaused = false;
+        lastReason = "";
         reconnectGrace = 0;
         cyclesDone = 0;
         anvilPos = null; inputChest = null; outputChest = null; xpChest = null;
@@ -206,6 +211,7 @@ public class Enchanter extends AbstractFieldModule {
         restoreBreaking();
         complete = true;
         state = State.IDLE;
+        lastReason = reason;
         info("Enchanter: {} ({} items enchanted).", reason, cyclesDone);
         inGameAlertActivePlayer("<green>Enchanter done: " + reason + " (" + cyclesDone + " items)");
         CONFIG.client.extra.enchanter.enabled = false;
@@ -214,10 +220,12 @@ public class Enchanter extends AbstractFieldModule {
     }
 
     private void abort(String reason) {
+        scanOnly = false;
         if (BARITONE.isActive()) BARITONE.stop();
         restoreBreaking();
         paused = true;
         state = State.IDLE;
+        lastReason = reason;
         warn("Enchanter paused: {}. Fix it and toggle /enc off/on.", reason);
         inGameAlertActivePlayer("<red>Enchanter paused: " + reason);
     }
@@ -226,6 +234,13 @@ public class Enchanter extends AbstractFieldModule {
 
     /** Ask the tick thread to re-discover the station from a clean state (consumed at the top of onTick). */
     public void requestRescan() { rescanRequested = true; }
+
+    /** With the module off: switch it on just to scan the station (layout, books in stock), then off again. */
+    public void scanOnlyRun() {
+        scanOnly = true;
+        CONFIG.client.extra.enchanter.enabled = true;
+        syncEnabledFromConfig();
+    }
 
     private void onTick(ClientBotTick event) {
         var cfg = CONFIG.client.extra.enchanter;
@@ -359,6 +374,11 @@ public class Enchanter extends AbstractFieldModule {
     }
 
     private void finishLayout() {
+        if (inputChest == null && outputChest != null && findInInv(this::isWorkedGear) != -1) {
+            // it still holds the piece it took (the gear chest is empty now): carry on with it, the chest is both
+            inputChest = outputChest;
+            info("Enchanter:  carrying on with the {} it holds; gear chest @ {}", workedGear, inputChest);
+        }
         if (inputChest == null) { abort("no chest holding only gear to enchant found (the input)"); return; }
         if (bookChests.isEmpty()) { abort("no chest of enchanted books found (the book source)"); return; }
         if (outputChest == null) {      // finished pieces go back where they came from; they're skipped there next time
@@ -366,6 +386,16 @@ public class Enchanter extends AbstractFieldModule {
             info("Enchanter:  no empty chest - finished gear goes back into the gear input @ {}", inputChest);
         }
         if (CONFIG.client.extra.enchanter.throwXp && xpChest == null) { abort("no XP-bottle chest found (or turn off /enc xp)"); return; }
+        if (scanOnly) {     // just looking: report and switch off, keeping what was found for the dashboard
+            scanOnly = false;
+            info("Enchanter: layout OK - {} book source(s){}. Scan only - not enchanting.", bookChests.size(), xpChest != null ? ", XP chest" : "");
+            complete = true;
+            state = State.IDLE;
+            lastReason = "station scanned";
+            CONFIG.client.extra.enchanter.enabled = false;
+            syncEnabledFromConfig();
+            return;
+        }
         info("Enchanter: layout OK - {} book source(s){}. Enchanting.", bookChests.size(), xpChest != null ? ", XP chest" : "");
         go(State.NEXT_ITEM);
     }
@@ -1105,6 +1135,82 @@ public class Enchanter extends AbstractFieldModule {
     /** Current XP level + carried bottles, for the command embed. */
     public String xpLine() {
         return "level " + curLevel() + ", bottles carried " + countBottlesInInv();
+    }
+
+    /** Live status for the dashboard (GET /control/state, modules[].status). Called off the tick thread, so it
+     *  copies what it reads and gives up quietly on a concurrent change. */
+    public Map<String, Object> statusJson() {
+        var cfg = CONFIG.client.extra.enchanter;
+        Map<String, Object> m = new LinkedHashMap<>();
+        try {
+            m.put("running", isEnabled() && state != State.IDLE && !complete && !paused);
+            m.put("paused", paused);
+            m.put("complete", complete);
+            m.put("hazardPaused", hazardPaused);
+            m.put("state", state.name().toLowerCase());
+            m.put("item", currentItemName == null ? "" : currentItemName);
+            var pl = plan;
+            m.put("step", pl != null && state == State.COMBINE ? stepIdx + 1 : 0);
+            m.put("steps", pl == null ? 0 : pl.steps.size());
+            m.put("planCost", pl == null ? 0 : pl.totalCost);
+            m.put("done", cyclesDone);
+            m.put("maxItems", cfg.maxItems);
+            m.put("reason", lastReason);
+            Map<String, Object> st = new LinkedHashMap<>();
+            st.put("scanned", anvilPos != null);
+            st.put("anvil", posJson(anvilPos));
+            st.put("input", posJson(inputChest));
+            st.put("output", posJson(outputChest));
+            st.put("outputIsInput", outputChest != null && outputChest.equals(inputChest));
+            st.put("xp", posJson(xpChest));
+            List<Object> books = new ArrayList<>();
+            for (BlockPos b : new ArrayList<>(bookChests)) books.add(posJson(b));
+            st.put("books", books);
+            m.put("station", st);
+            m.put("level", curLevel());
+            m.put("templates", templatesJson());
+        } catch (RuntimeException e) {
+            m.put("partial", true);
+        }
+        return m;
+    }
+
+    private static @Nullable List<Integer> posJson(@Nullable BlockPos p) {
+        return p == null ? null : List.of(p.x(), p.y(), p.z());
+    }
+
+    /** Level cost of a fresh piece's whole template, per resolved enchant set (the optimizer is too slow to rerun every poll). */
+    private final Map<String, int[]> costCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Every family's resolved template with its anvil cost on a fresh piece, and (after a scan) the books the station lacks. */
+    private List<Map<String, Object>> templatesJson() {
+        var cfg = CONFIG.client.extra.enchanter;
+        boolean scanned = !bookChests.isEmpty();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (String fam : EnchantTemplates.families()) {
+            Map<String, Integer> target = EnchantTemplates.resolveFamily(fam, cfg.variantChoices, cfg.curseChoices);
+            if (target == null) continue;
+            int[] cost = costCache.computeIfAbsent(fam + target, k -> {
+                List<EnchItem> leaves = new ArrayList<>();
+                for (var e : target.entrySet()) leaves.add(EnchItem.book(e.getKey(), e.getValue()));
+                var p = EnchantOptimizer.optimize(EnchItem.item(new LinkedHashMap<>(), 0), leaves);
+                return new int[]{p.totalCost, p.feasible ? 1 : 0};
+            });
+            Map<String, Object> t = new LinkedHashMap<>();
+            t.put("family", fam);
+            List<Object> en = new ArrayList<>();
+            List<Object> missing = new ArrayList<>();
+            for (var e : target.entrySet()) {
+                en.add(List.of(e.getKey(), e.getValue()));
+                if (scanned && !inStock(new Need(e.getKey(), e.getValue()))) missing.add(List.of(e.getKey(), e.getValue()));
+            }
+            t.put("enchants", en);
+            t.put("cost", cost[0]);
+            t.put("feasible", cost[1] == 1);
+            if (scanned) t.put("missing", missing);
+            out.add(t);
+        }
+        return out;
     }
 
     public boolean isPaused() { return paused; }

@@ -42,7 +42,7 @@ public class EnchanterCommand extends Command {
                 """)
             .usageLines(
                 "on/off",
-                "scan  (re-discover the station layout)",
+                "scan  (re-discover the station layout; with the module off, scan only and report)",
                 "radius <n>  (container/anvil discovery radius, max 32)",
                 "band <down> <up>  (Y range +/- feet to scan, default 3/3)",
                 "variant <group> <choice>  (e.g. sword_damage smite, tool_yield silk_touch)",
@@ -71,9 +71,14 @@ public class EnchanterCommand extends Command {
                 c.getSource().getEmbed().title("Enchanter " + toggleStrCaps(CONFIG.client.extra.enchanter.enabled));
             }))
             .then(literal("scan").executes(c -> {
-                MODULE.get(Enchanter.class).requestRescan();
-                c.getSource().getEmbed().title("Enchanter: re-scanning the station")
-                    .description(CONFIG.client.extra.enchanter.enabled ? "" : "(module is off — turn it on first)");
+                if (CONFIG.client.extra.enchanter.enabled) {
+                    MODULE.get(Enchanter.class).requestRescan();
+                    c.getSource().getEmbed().title("Enchanter: re-scanning the station");
+                } else {
+                    MODULE.get(Enchanter.class).scanOnlyRun();
+                    c.getSource().getEmbed().title("Enchanter: scanning the station")
+                        .description("Scan only: it reports the station and the books in stock, then switches off. Turn it on to enchant.");
+                }
             }))
             .then(literal("radius").then(argument("n", integer(1, 32)).executes(c -> {
                 CONFIG.client.extra.enchanter.scanRadius = getInteger(c, "n");
