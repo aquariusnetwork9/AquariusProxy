@@ -46,6 +46,7 @@ public class CommandManager {
         new OrderFillerCommand(),
         new OrderCommand(),
         new EnchanterCommand(),
+        new VillagerRollerCommand(),
         new AutoCrafterCommand(),
         new RenamerCommand(),
         new BundleMakerCommand(),

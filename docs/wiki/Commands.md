@@ -1850,7 +1850,7 @@ max template to each item using the cheapest anvil combine order. Alias: .enc
 
   ```enchanter on/off```
 
-  ```enchanter scan  (re-discover the station layout)```
+  ```enchanter scan  (re-discover the station layout; with the module off, scan only and report)```
 
   ```enchanter radius <n>  (container/anvil discovery radius, max 32)```
 
@@ -1881,6 +1881,79 @@ max template to each item using the cheapest anvil combine order. Alias: .enc
   ```enchanter status  (print the discovered layout + progress)```
 
   ```enchanter panel  (post an interactive enchanter panel to Discord: toggles + scan/XP modals + run)```
+
+
+### villagerRoller
+
+Re-rolls villager trades: breaks and replaces the workstation of a villager that has never traded until it
+
+offers something on the wanted list, then goes on to the next villager.
+
+
+
+Villagers that have traded, or that already sell something wanted, are left alone. A found trade is bought
+
+once if the bot carries the price, so the villager keeps it.
+
+Carry a spare workstation and an axe, and stand next to the villagers.
+
+**Aliases:** `roller`
+
+**Usage**
+
+  ```villagerRoller on/off```
+
+  ```villagerRoller want <enchantment or item>  (highest level, any price, one villager)```
+
+  ```villagerRoller want <enchantment or item> <level, 0 = highest> <maxPrice> <villagers>```
+
+  ```villagerRoller want <enchantment or item> level/price/villagers <n>  (change one of them)```
+
+  ```villagerRoller want <enchantment or item> on/off```
+
+  ```villagerRoller want del <enchantment or item>```
+
+  ```villagerRoller want clear```
+
+  ```villagerRoller list  (wanted list and finds)```
+
+  ```villagerRoller offers  (everything that can be asked for)```
+
+  ```villagerRoller workstation <block>  (lectern = books, fletching_table = sticks, ...)```
+
+  ```villagerRoller scan  (which villagers would be rolled; touches nothing)```
+
+  ```villagerRoller force <x> <y> <z>  (roll the villager at this workstation even if it sells a good book)```
+
+  ```villagerRoller radius <blocks>```
+
+  ```villagerRoller station add <x> <y> <z>  (roll only these workstations)```
+
+  ```villagerRoller station del <x> <y> <z>```
+
+  ```villagerRoller station clear  (back to every workstation in the radius)```
+
+  ```villagerRoller found del <villager uuid>  (allow rolling that villager again)```
+
+  ```villagerRoller found clear```
+
+  ```villagerRoller lock on/off  (buy a found trade once so the villager keeps it)```
+
+  ```villagerRoller keepGood on/off  (leave villagers alone that already sell a max-level book)```
+
+  ```villagerRoller maxRolls <n>  (per villager, 0 = no limit)```
+
+  ```villagerRoller retry <ticks> <tries>  (click again when the server doesn't answer)```
+
+  ```villagerRoller jobTimeout <seconds>```
+
+  ```villagerRoller pausePlayer on/off```
+
+  ```villagerRoller notify on/off  (Discord message for every find)```
+
+  ```villagerRoller autoDc on/off  (disconnect when finished)```
+
+  ```villagerRoller status```
 
 
 ### autocraft

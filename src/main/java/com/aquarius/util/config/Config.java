@@ -201,6 +201,7 @@ public final class Config {
             public final VillagerTrader villagerTrader = new VillagerTrader();
             public final PearlDrop pearlDrop = new PearlDrop();
             public final Enchanter enchanter = new Enchanter();
+            public final VillagerRoller villagerRoller = new VillagerRoller();
             public final AutoCrafter autoCrafter = new AutoCrafter();
             public final Renamer renamer = new Renamer();
             public final BundleMaker bundleMaker = new BundleMaker();
@@ -2594,6 +2595,58 @@ public final class Config {
                 /** Build without template enchants that have no book in the station, instead of pausing. */
                 public boolean skipMissing = false;
             }
+            /** Re-rolls first-level villagers by breaking and replacing their workstation until they offer a wanted trade. */
+            public static class VillagerRoller {
+                public boolean enabled = false;
+                /** The job block to roll with. A lectern makes librarians (enchanted books). */
+                public String workstation = "lectern";
+                /** Wanted trades: an enchantment (lectern) or an item of a first-level trade (any workstation). */
+                public final LinkedHashMap<String, Want> wants = new LinkedHashMap<>();
+                /** Workstations to roll. Empty = every one with a villager within {@link #scanRadius}. */
+                public final ArrayList<BlockPos> stations = new ArrayList<>();
+                public int scanRadius = 6;
+                /** Villagers that got a wanted trade, by UUID. Never rolled again, and counted against {@link Want#copies}. */
+                public final LinkedHashMap<String, Found> found = new LinkedHashMap<>();
+                /** The workstation being rolled, so one that is broken when the bot stops is put back on the next start. */
+                public BlockPos current = BlockPos.ZERO;
+                /** Buy a found trade once: a villager that has traded keeps its offers even if the workstation is lost. */
+                public boolean lockTrade = true;
+                /** Leave villagers alone that already sell a max-level book, wanted or not (not for {@link #stations}). */
+                public boolean keepGoodBooks = true;
+                /** Go on to the next villager after this many rolls. 0 = no limit. */
+                public int maxRolls = 0;
+                /** 2b2t sometimes doesn't answer the click on a villager: click again after this many ticks ... */
+                public int retryTicks = 15;
+                /** ... and re-roll after this many tries without an answer. */
+                public int maxRetries = 20;
+                /** How long a villager may take to lose or take the job. */
+                public int jobTimeoutSeconds = 15;
+                public boolean pauseOnPlayer = false;
+                public double playerPauseRange = 48.0;
+                public boolean autoDisconnect = false;
+                /** Send a Discord message for every find. */
+                public boolean notifyDiscord = true;
+
+                public static class Want {
+                    public boolean enabled = true;
+                    /** Lowest level to accept, 0 = the highest there is. */
+                    public int level = 0;
+                    /** Most of the first input (emeralds, for a book) to accept. */
+                    public int maxPrice = 64;
+                    /** How many villagers to get it on. */
+                    public int copies = 1;
+                }
+
+                public static class Found {
+                    public String want = "";
+                    public int level = 0;
+                    public int price = 0;
+                    public int x, y, z;
+                    public boolean locked = false;
+                    public long time = 0;
+                }
+            }
+
             public static class BundleMaker {
                 public boolean enabled = false;
                 public boolean craft = true;

@@ -49,7 +49,7 @@ public class PermissionsConfig {
         groups.put("combat", list("module.killaura", "module.autototem", "module.autoeat", "module.automend",
             "module.autoarmor", "module.autoomen", "module.spook", "module.autorespawn", "module.spawnpatrol", "module.basepatrol",
             "module.whispercontrol")); // whisper-command handler; verbs also need their own perm (pathfinder/aquariusminer/etc.)
-        groups.put("crafting", list("module.trader", "module.pearldrop", "module.aquariusminer",
+        groups.put("crafting", list("module.trader", "module.villagerroller", "module.pearldrop", "module.aquariusminer",
             "module.kitmaker", "module.enchanter", "module.stashscanner", "module.orderfiller", "module.regear",
             "module.litematica"));
         groups.put("automation", list("module.antiafk", "module.autofish", "module.autodrop", "module.tasks"));

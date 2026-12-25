@@ -27,6 +27,7 @@ public class ModuleManager {
             new StashScanner(),
             new OrderFiller(),
             new Enchanter(),
+            new VillagerRoller(),
             new AutoCrafter(),
             new Renamer(),
             new BundleMaker(),

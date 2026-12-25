@@ -376,7 +376,7 @@ public abstract class AbstractFieldModule extends Module {
         return false;
     }
 
-    private boolean playerBoxIntersects(BlockPos p) {
+    protected boolean playerBoxIntersects(BlockPos p) {
         double px = CACHE.getPlayerCache().getX(), py = CACHE.getPlayerCache().getY(), pz = CACHE.getPlayerCache().getZ();
         double half = 0.32, height = 1.8;
         boolean xo = p.x() < px + half && p.x() + 1 > px - half;

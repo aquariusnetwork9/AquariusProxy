@@ -1111,6 +1111,7 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
             // modules that expose a richer live status object for their control-plane page
             if (mod instanceof com.aquarius.module.impl.KitMaker km) mm.put("status", km.statusJson());
             if (mod instanceof com.aquarius.module.impl.Enchanter en) mm.put("status", en.statusJson());
+            if (mod instanceof com.aquarius.module.impl.VillagerRoller vr) mm.put("status", vr.statusJson());
             mods.add(mm);
         }
         mods.sort(Comparator.comparing(a -> (String) a.get("name")));
