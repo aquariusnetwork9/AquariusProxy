@@ -867,6 +867,8 @@ public class VillagerTraderCommand extends Command {
                 .addField("Villager Trader", toggleStr(CONFIG.client.extra.villagerTrader.enabled))
                 .addField("Wait For Interact Timeout", CONFIG.client.extra.villagerTrader.waitForInteractTimeoutTicks + " ticks")
                 .addField("Log Trade Status To Discord", CONFIG.client.extra.villagerTrader.logTradeStatusToDiscord);
+            var idle = CONFIG.client.extra.villagerTrader.enabled ? VillagerTrader.idleReason() : null;
+            if (idle != null) ctx.getEmbed().addField("Nothing To Do", idle);
         }
         ctx.getEmbed()
             .primaryColor();
@@ -1008,7 +1010,9 @@ public class VillagerTraderCommand extends Command {
             groupNotFound(c, id);
             return ERROR;
         }
+        boolean wasEnabled = group.enabled;
         mutator.accept(id, group);
+        if (group.enabled != wasEnabled) inEventLoop(() -> MODULE.get(VillagerTrader.class).onTradeListChange());
         c.getSource().getEmbed()
             .title(title)
             .description(printGroup(id, group));

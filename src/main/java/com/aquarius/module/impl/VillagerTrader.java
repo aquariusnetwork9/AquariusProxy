@@ -85,6 +85,7 @@ public class VillagerTrader extends Module {
     private Trade cooldownTrade = null;
     private boolean outputChestFull = false;
     private final Set<String> warnedUnset = new HashSet<>();
+    private @Nullable String reportedIdle = null;
     private final Map<UUID, Map<Integer, OfferSeen>> offersSeen = new HashMap<>();
     private final Map<UUID, Map<String, Long>> nothingToBuyUntil = new HashMap<>();
     private static final long REVISIT_MILLIS = 150_000;
@@ -113,8 +114,14 @@ public class VillagerTrader extends Module {
     }
 
     @Override
+    public void onEnable() {
+        reset();
+    }
+
+    @Override
     public void onDisable() {
         reset();
+        reportedIdle = null;
     }
 
     private int getPriority() {
@@ -131,11 +138,11 @@ public class VillagerTrader extends Module {
         return effectiveCooldownSeconds(trade) * 20L;
     }
 
-    private boolean isEarner(Trade trade) {
+    private static boolean isEarner(Trade trade) {
         return trade.getOutputItem() == ItemRegistry.EMERALD;
     }
 
-    private @Nullable TradeGroup groupOf(Trade trade) {
+    private static @Nullable TradeGroup groupOf(Trade trade) {
         if (trade.group == null || trade.group.isEmpty()) return null;
         var g = CONFIG.client.extra.villagerTrader.groups.get(trade.group);
         return (g != null && g.enabled) ? g : null;
@@ -149,7 +156,53 @@ public class VillagerTrader extends Module {
 
     private static boolean isUnset(BlockPos p) { return p == null || (p.x() == 0 && p.y() == 0 && p.z() == 0); }
 
-    private boolean chestsSet(Trade t) {
+    private void reportIdle() {
+        String reason = idleReason();
+        if (reason == null || reason.equals(reportedIdle)) return;
+        reportedIdle = reason;
+        warn("Nothing to do: {}", reason);
+        if (CONFIG.client.extra.villagerTrader.logTradeStatusToDiscord) {
+            discordNotification(Embed.builder()
+                .title("Villager Trader Has Nothing To Do")
+                .description(reason)
+                .errorColor());
+        }
+    }
+
+    public static @Nullable String idleReason() {
+        var trades = CONFIG.client.extra.villagerTrader.trades;
+        if (trades.isEmpty()) return "no trades are set up";
+        List<String> off = new ArrayList<>(), offInActiveGroup = new ArrayList<>(), noChest = new ArrayList<>();
+        Set<String> groupsOff = new TreeSet<>();
+        for (var e : trades.entrySet()) {
+            var t = e.getValue();
+            boolean grouped = t.group != null && !t.group.isEmpty();
+            if (!t.enabled) {
+                off.add(e.getKey());
+                if (grouped && groupActive(t)) offInActiveGroup.add(e.getKey());
+            } else if (!groupActive(t)) {
+                groupsOff.add(t.group);
+            } else if (chestsSet(t)) {
+                return null;
+            } else {
+                noChest.add(e.getKey());
+            }
+        }
+        List<String> parts = new ArrayList<>();
+        if (!noChest.isEmpty()) parts.add("no supply or output chest set for " + names(noChest));
+        if (!offInActiveGroup.isEmpty()) parts.add("switched off although the group is on: " + names(offInActiveGroup));
+        else if (!off.isEmpty()) parts.add("switched off: " + names(off));
+        if (!groupsOff.isEmpty()) parts.add("groups switched off: " + names(groupsOff));
+        String fix = !offInActiveGroup.isEmpty() ? offInActiveGroup.getFirst() : !off.isEmpty() ? off.getFirst() : null;
+        return String.join("; ", parts) + (fix != null ? ". Turn a trade on with `trader set " + fix + " on`" : "");
+    }
+
+    private static String names(Collection<String> names) {
+        String list = names.stream().limit(5).collect(java.util.stream.Collectors.joining(", "));
+        return names.size() > 5 ? list + " and " + (names.size() - 5) + " more" : list;
+    }
+
+    private static boolean chestsSet(Trade t) {
         if (isUnset(give1Chest(t))) return false;
         if (t.has2InputTrade() && isUnset(give2Chest(t))) return false;
         return isEarner(t) || !isUnset(t.outputChest);
@@ -166,15 +219,15 @@ public class VillagerTrader extends Module {
         return false;
     }
 
-    private @Nullable TradeGroup supplyGroup(Trade trade) {
+    private static @Nullable TradeGroup supplyGroup(Trade trade) {
         if (isEarner(trade)) return null;
         var g = groupOf(trade);
         if (g == null || isUnset(g.inputItem1Chest)) return null;
         return g;
     }
 
-    private BlockPos give1Chest(Trade t)        { var g = supplyGroup(t); return g != null ? g.inputItem1Chest : t.inputItem1Chest; }
-    private BlockPos give2Chest(Trade t)        { var g = supplyGroup(t); return g != null ? g.inputItem2Chest : t.inputItem2Chest; }
+    private static BlockPos give1Chest(Trade t)        { var g = supplyGroup(t); return g != null ? g.inputItem1Chest : t.inputItem1Chest; }
+    private static BlockPos give2Chest(Trade t)        { var g = supplyGroup(t); return g != null ? g.inputItem2Chest : t.inputItem2Chest; }
     private int give1RestockStacks(Trade t)     { var g = supplyGroup(t); return g != null ? g.inputItem1RestockStacks : t.inputItem1RestockStacks; }
     private int give1RestockThreshold(Trade t)  { var g = supplyGroup(t); return g != null ? g.inputItem1RestockCountThreshold : t.inputItem1RestockCountThreshold; }
     private int give2RestockStacks(Trade t)     { var g = supplyGroup(t); return g != null ? g.inputItem2RestockStacks : t.inputItem2RestockStacks; }
@@ -362,8 +415,11 @@ public class VillagerTrader extends Module {
         }
         switch (state) {
             case ENTRYPOINT -> {
-                if (!tradeIterator.hasNext() || !skipTradesWithoutChests())
+                if (!tradeIterator.hasNext() || !skipTradesWithoutChests()) {
+                    reportIdle();
                     return;
+                }
+                reportedIdle = null;
                 outputChestFull = false;
                 resetTradeCounter();
                 interactedVillagersCache.invalidateAll();
