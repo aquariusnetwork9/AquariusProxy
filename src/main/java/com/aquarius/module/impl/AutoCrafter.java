@@ -423,9 +423,10 @@ public class AutoCrafter extends AbstractFieldModule {
                 }
                 sources.clear(); snapshot.clear(); scanQueue.clear();
                 if (cfg.useSources) {
-                    for (BlockPos p : findBlocks(r, pf.y() - cfg.bandDown, pf.y() + cfg.bandUp, this::isContainerBlockName)) {
+                    // placed shulker boxes (a storage wall) are sources too; the one it placed itself to fill is not
+                    for (BlockPos p : findBlocks(r, pf.y() - cfg.bandDown, pf.y() + cfg.bandUp,
+                            n -> isContainerBlockName(n) || n.endsWith("shulker_box"))) {
                         if (p.equals(outputPos) || p.equals(placedShulker)) continue;
-                        if (World.getBlock(p.x(), p.y(), p.z()).name().endsWith("shulker_box")) continue;
                         scanQueue.add(p);
                     }
                 }

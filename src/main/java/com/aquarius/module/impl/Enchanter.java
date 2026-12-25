@@ -115,6 +115,7 @@ public class Enchanter extends AbstractFieldModule {
     private EnchantOptimizer.@Nullable Plan plan;
     private int stepIdx;        // which combine step
     private int bookChestIdx;   // which book chest during GATHER
+    private int gatherPass;     // 0 = loose books from every source first, 1 = then unpack shulkers for what's left
     private int lastGatherSlot = -1;   // last book slot we pulled from, to detect a stalled (un-moving) pull
 
     // shulker unpacking: books / bottles packed in shulkers inside a source chest. The shulker is taken out, placed
@@ -324,7 +325,7 @@ public class Enchanter extends AbstractFieldModule {
 
     /** Classify a container by its contents: XP-bottle source, book source, gear input, or finished output. */
     private void classify(BlockPos pos, Container c) {
-        boolean anyBottle = false, anyBook = false, anyGear = false, anyItem = false;
+        boolean anyBottle = false, anyBook = false, anyGear = false, anyItem = false, onlyGear = true;
         int chestSlots = Math.max(0, c.getSize() - 36);
         for (int i = 0; i < chestSlots; i++) {
             ItemStack s = c.getItemStack(i);
@@ -333,6 +334,7 @@ public class Enchanter extends AbstractFieldModule {
             if (isBottle(s)) anyBottle = true;
             else if (isEnchantedBook(s)) anyBook = true;
             else if (isBaseGear(s)) anyGear = true;
+            if (!isBaseGear(s)) onlyGear = false;
         }
         // Shulkers inside the chest are read from their CONTAINER component (no opening). Books and XP bottles in
         // them are usable: the bot unpacks such a shulker (see tickUnpack). Gear packed in shulkers isn't pulled,
@@ -351,7 +353,10 @@ public class Enchanter extends AbstractFieldModule {
             return;
         }
         if (claimed) return;
-        if (anyGear && inputChest == null) { inputChest = pos; info("Enchanter:  gear input @ {}", pos); return; }
+        // The gear input holds gear and nothing else: a storage chest with a sword or elytra among other things is
+        // somebody's kit, not gear left to be enchanted.
+        if (anyGear && onlyGear && inputChest == null) { inputChest = pos; info("Enchanter:  gear input @ {}", pos); return; }
+        if (anyGear && !onlyGear) info("Enchanter:  {} holds gear among other things - not used as the gear input", pos);
         // an empty chest/barrel beats an empty placed shulker (a spare one on a wall of book shulkers) for the output
         if (!anyItem && (outputChest == null || (isShulkerBlock(outputChest) && !isShulkerBlock(pos)))) {
             outputChest = pos; info("Enchanter:  finished output @ {}", pos);
@@ -366,9 +371,12 @@ public class Enchanter extends AbstractFieldModule {
     }
 
     private void finishLayout() {
-        if (inputChest == null) { abort("no chest of un-enchanted gear found (the input)"); return; }
+        if (inputChest == null) { abort("no chest holding only gear to enchant found (the input)"); return; }
         if (bookChests.isEmpty()) { abort("no chest of enchanted books found (the book source)"); return; }
-        if (outputChest == null) { abort("no empty chest found for finished gear (the output)"); return; }
+        if (outputChest == null) {      // finished pieces go back where they came from; they're skipped there next time
+            outputChest = inputChest;
+            info("Enchanter:  no empty chest - finished gear goes back into the gear input @ {}", inputChest);
+        }
         if (CONFIG.client.extra.enchanter.throwXp && xpChest == null) { abort("no XP-bottle chest found (or turn off /enc xp)"); return; }
         info("Enchanter: layout OK - {} book source(s){}. Enchanting.", bookChests.size(), xpChest != null ? ", XP chest" : "");
         go(State.NEXT_ITEM);
@@ -395,8 +403,8 @@ public class Enchanter extends AbstractFieldModule {
                     open(inputChest); timer = cfg.settleTicks; return;
                 }
                 Container c = openContainer();
-                int src = c == null ? -1 : findContainerSlot(c, this::isBaseGear);
-                if (src == -1) { closeContainer(); doneReason = "no more gear in the input chest"; go(State.DONE); return; }
+                int src = c == null ? -1 : findContainerSlot(c, st -> isBaseGear(st) && !atTemplate(st));
+                if (src == -1) { closeContainer(); doneReason = "no more gear to enchant in the input chest"; go(State.DONE); return; }
                 if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }
                 workedGear = gearSig(c.getItemStack(src));
                 shiftClick(c, src);
@@ -452,7 +460,7 @@ public class Enchanter extends AbstractFieldModule {
             abort("can't build " + currentItemName + " under the 40-level cap (" + neededBooks.size() + " enchants)");
             return;
         }
-        stepIdx = 0; bookChestIdx = 0;
+        stepIdx = 0; bookChestIdx = 0; gatherPass = 0;
         info("Enchanter: {} -> {} books, {} anvil steps, ~{} levels total.",
             currentItemName, neededBooks.size(), plan.steps.size(), plan.totalCost);
         go(State.GATHER);
@@ -465,6 +473,9 @@ public class Enchanter extends AbstractFieldModule {
         switch (step) {
             case 0 -> {
                 if (allBooksGathered()) { if (openContainerId() != 0) closeContainer(); afterGather(); return; }
+                if (bookChestIdx >= bookChests.size() && gatherPass == 0) { gatherPass = 1; bookChestIdx = 0; }
+                // the unpacking pass only revisits sources that had a shulker holding a book still needed
+                while (gatherPass == 1 && bookChestIdx < bookChests.size() && !holdsNeededShulker(bookChests.get(bookChestIdx))) bookChestIdx++;
                 if (bookChestIdx >= bookChests.size()) { if (openContainerId() != 0) closeContainer(); abort("missing books: " + missingBooksStr()); return; }
                 BlockPos src = bookChests.get(bookChestIdx);
                 if (!arrivedAt(new GoalNear(src, REACH_RANGE_SQ))) { pathGoal = pathToNear(src); timer = cfg.actionDelayTicks; return; }
@@ -495,7 +506,7 @@ public class Enchanter extends AbstractFieldModule {
                     return;
                 }
                 if (inventoryBusy()) { timer = cfg.fillDelayTicks; return; }   // let the last book land before looking in shulkers
-                int sh = neededBookShulkerSlot(c);
+                int sh = gatherPass == 0 ? -1 : neededBookShulkerSlot(c);
                 if (sh != -1) { startUnpack(c, sh, here, UnpackFor.BOOKS, State.GATHER); return; }
                 closeContainer(); bookChestIdx++; step = 0; lastGatherSlot = -1; timer = cfg.actionDelayTicks;
             }
@@ -848,6 +859,17 @@ public class Enchanter extends AbstractFieldModule {
         return best;
     }
 
+    /** From what was last read there: does this source hold a shulker with a book the plan still needs? */
+    private boolean holdsNeededShulker(BlockPos pos) {
+        Container open = openContainerId() != 0 ? openContainer() : null;
+        for (ItemStack s : seen.getOrDefault(pos, List.of())) {
+            if (!isShulkerBox(s)) continue;
+            for (ItemStack in : containerContents(s))
+                for (Need n : neededBooks) if (!liveHasSingleBook(open, n) && isSingleBook(in, n)) return true;
+        }
+        return false;
+    }
+
     /** Keep a copy of a book source's contents (container half), for {@link #unavailableBooks()}. */
     private void remember(@Nullable BlockPos pos, Container c) {
         if (pos == null) return;
@@ -1172,6 +1194,16 @@ public class Enchanter extends AbstractFieldModule {
     private @Nullable String gearSig(@Nullable ItemStack s) {
         if (!isRealItem(s) || isEnchantedBook(s)) return null;
         return itemName(s) + new java.util.TreeMap<>(enchMapOf(s));
+    }
+
+    /** Gear that already carries its whole template (left where it is in the gear input). */
+    private boolean atTemplate(@Nullable ItemStack s) {
+        var cfg = CONFIG.client.extra.enchanter;
+        Map<String, Integer> target = EnchantTemplates.forItem(itemName(s), cfg.variantChoices, cfg.curseChoices);
+        if (target == null) return false;
+        Map<String, Integer> have = enchMapOf(s);
+        for (var e : target.entrySet()) if (have.getOrDefault(e.getKey(), 0) < e.getValue()) return false;
+        return true;
     }
 
     /** The piece pulled from the gear input (as it stands after the anvil steps done so far). */
