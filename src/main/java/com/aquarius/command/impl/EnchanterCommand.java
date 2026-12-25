@@ -49,6 +49,7 @@ public class EnchanterCommand extends Command {
                 "curse <family> <vanishing|binding> on/off  (per-family curse opt-in; never on by default)",
                 "templates  (print the resolved max templates)",
                 "max <n>  (stop after n items, 0 = until input empty)",
+                "skipmissing on/off  (build without template enchants that have no book in the station, instead of pausing)",
                 "xp on/off  (throw XP bottles from the bottle chest to fund the anvil)",
                 "xpbuffer <levels>  (top up to step-cost + this before each anvil step)",
                 "xpreserve <n>  (bottles to keep carried)",
@@ -141,6 +142,13 @@ public class EnchanterCommand extends Command {
                 CONFIG.client.extra.enchanter.maxItems = getInteger(c, "n");
                 c.getSource().getEmbed().title("Max items: " + (getInteger(c, "n") == 0 ? "unlimited" : getInteger(c, "n")));
             })))
+            .then(literal("skipmissing").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.enchanter.skipMissing = getToggle(c, "toggle");
+                c.getSource().getEmbed().title("Skip missing books " + toggleStrCaps(CONFIG.client.extra.enchanter.skipMissing))
+                    .description(CONFIG.client.extra.enchanter.skipMissing
+                        ? "Enchants with no book in the station are left off (the piece can get them later)."
+                        : "Pauses when the station is missing a book the template needs.");
+            })))
             .then(literal("xp").then(argument("toggle", toggle()).executes(c -> {
                 CONFIG.client.extra.enchanter.throwXp = getToggle(c, "toggle");
                 c.getSource().getEmbed().title("Throw XP bottles " + toggleStrCaps(CONFIG.client.extra.enchanter.throwXp))
@@ -205,6 +213,7 @@ public class EnchanterCommand extends Command {
             .addField("Variants", variants.toString())
             .addField("Curses", cursesSummary(cfg.curseChoices))
             .addField("Max items", cfg.maxItems == 0 ? "unlimited" : String.valueOf(cfg.maxItems))
+            .addField("Missing books", cfg.skipMissing ? "skipped" : "pause")
             .addField("XP", cfg.throwXp ? "bottles on (buffer +" + cfg.xpBufferLevels + ", reserve " + cfg.xpBottleReserve + ")" : "off")
             .addField("Pace", "action " + cfg.actionDelayTicks + ", settle " + cfg.settleTicks
                 + ", fill " + cfg.fillDelayTicks + ", anvil " + cfg.anvilSettleTicks)

@@ -2603,6 +2603,8 @@ public final class Config {
                 public int anvilSettleTicks = 10;
                 /** Give up (pause) if no replacement anvil falls into the pillar within this many ticks. */
                 public int pillarTimeoutTicks = 200;
+                /** Build without template enchants that have no book in the station, instead of pausing. */
+                public boolean skipMissing = false;
             }
             public static class BundleMaker {
                 public boolean enabled = false;

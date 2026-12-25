@@ -446,10 +446,16 @@ public class Enchanter extends AbstractFieldModule {
             info("Enchanter: {} already matches its template - depositing.", currentItemName);
             go(State.DEPOSIT); return;
         }
-        String unavailable = unavailableBooks();
-        if (!unavailable.isEmpty()) {           // say so now, before carrying books (or unpacking shulkers) for nothing
-            abort("the book chests have no " + unavailable + " book (looked at loose books and inside shulkers)");
-            return;
+        List<Need> missing = unavailable(neededBooks);
+        if (!missing.isEmpty()) {               // say so now, before carrying books (or unpacking shulkers) for nothing
+            if (!CONFIG.client.extra.enchanter.skipMissing) {
+                abort("the book chests have no " + needList(missing) + " book (looked at loose books and inside shulkers)"
+                    + " - stock it, or .enc skipmissing on to build without it");
+                return;
+            }
+            neededBooks.removeAll(missing);
+            if (neededBooks.isEmpty()) { abort("none of the books " + currentItemName + " still needs are in the station"); return; }
+            info("Enchanter: no {} book - building {} without it (skipmissing on).", needList(missing), currentItemName);
         }
 
         EnchItem base = EnchItem.item(existing, repairCost);
@@ -870,7 +876,7 @@ public class Enchanter extends AbstractFieldModule {
         return false;
     }
 
-    /** Keep a copy of a book source's contents (container half), for {@link #unavailableBooks()}. */
+    /** Keep a copy of a book source's contents (container half), for {@link #unavailable}. */
     private void remember(@Nullable BlockPos pos, Container c) {
         if (pos == null) return;
         int chestSlots = Math.max(0, c.getSize() - 36);
@@ -879,25 +885,27 @@ public class Enchanter extends AbstractFieldModule {
         seen.put(pos, l);
     }
 
-    /** Needed books that neither the bot carries nor any book source holds (loose or in a shulker), as "thorns 3, ...". */
-    private String unavailableBooks() {
+    /** The needs that neither the bot carries nor any book source holds (loose or in a shulker). */
+    private List<Need> unavailable(List<Need> needs) {
         Container open = openContainerId() != 0 ? openContainer() : null;
-        StringBuilder sb = new StringBuilder();
-        for (Need n : neededBooks) {
-            if (liveHasSingleBook(open, n)) continue;
-            boolean found = false;
-            for (BlockPos b : bookChests) {
-                for (ItemStack s : seen.getOrDefault(b, List.of())) {
-                    if (isSingleBook(s, n)) { found = true; break; }
-                    if (isShulkerBox(s)) for (ItemStack in : containerContents(s)) if (isSingleBook(in, n)) { found = true; break; }
-                    if (found) break;
-                }
-                if (found) break;
+        List<Need> out = new ArrayList<>();
+        for (Need n : needs) if (!liveHasSingleBook(open, n) && !inStock(n)) out.add(n);
+        return out;
+    }
+
+    private boolean inStock(Need n) {
+        for (BlockPos b : bookChests) {
+            for (ItemStack s : seen.getOrDefault(b, List.of())) {
+                if (isSingleBook(s, n)) return true;
+                if (isShulkerBox(s)) for (ItemStack in : containerContents(s)) if (isSingleBook(in, n)) return true;
             }
-            if (found) continue;
-            if (sb.length() > 0) sb.append(", ");
-            sb.append(n.ench()).append(' ').append(n.level());
         }
+        return false;
+    }
+
+    private static String needList(List<Need> needs) {
+        StringBuilder sb = new StringBuilder();
+        for (Need n : needs) { if (sb.length() > 0) sb.append(", "); sb.append(n.ench()).append(' ').append(n.level()); }
         return sb.toString();
     }
 
@@ -1196,14 +1204,17 @@ public class Enchanter extends AbstractFieldModule {
         return itemName(s) + new java.util.TreeMap<>(enchMapOf(s));
     }
 
-    /** Gear that already carries its whole template (left where it is in the gear input). */
+    /** Gear with nothing left to add: its whole template, or (skipmissing on) all that the stocked books allow.
+     *  It's left where it is in the gear input. */
     private boolean atTemplate(@Nullable ItemStack s) {
         var cfg = CONFIG.client.extra.enchanter;
         Map<String, Integer> target = EnchantTemplates.forItem(itemName(s), cfg.variantChoices, cfg.curseChoices);
         if (target == null) return false;
         Map<String, Integer> have = enchMapOf(s);
-        for (var e : target.entrySet()) if (have.getOrDefault(e.getKey(), 0) < e.getValue()) return false;
-        return true;
+        List<Need> needs = new ArrayList<>();
+        for (var e : target.entrySet()) if (have.getOrDefault(e.getKey(), 0) < e.getValue()) needs.add(new Need(e.getKey(), e.getValue()));
+        if (needs.isEmpty()) return true;
+        return cfg.skipMissing && unavailable(needs).size() == needs.size();
     }
 
     /** The piece pulled from the gear input (as it stands after the anvil steps done so far). */
