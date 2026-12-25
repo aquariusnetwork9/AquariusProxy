@@ -1864,6 +1864,8 @@ max template to each item using the cheapest anvil combine order. Alias: .enc
 
   ```enchanter max <n>  (stop after n items, 0 = until input empty)```
 
+  ```enchanter skipmissing on/off  (build without template enchants that have no book in the station, instead of pausing)```
+
   ```enchanter xp on/off  (throw XP bottles from the bottle chest to fund the anvil)```
 
   ```enchanter xpbuffer <levels>  (top up to step-cost + this before each anvil step)```
