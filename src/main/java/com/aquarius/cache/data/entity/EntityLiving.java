@@ -115,7 +115,13 @@ public class EntityLiving extends Entity {
         } else if (entityType == EntityType.HOGLIN) {
             // https://minecraft.wiki/w/Java_Edition_protocol/Entity_metadata#Hoglin
             metadataIndex = 16;
-        } else if (entityType == EntityType.ZOMBIE) {
+        } else if (entityType == EntityType.ZOMBIE
+            || entityType == EntityType.ZOMBIFIED_PIGLIN
+            || entityType == EntityType.HUSK
+            || entityType == EntityType.DROWNED
+            || entityType == EntityType.ZOMBIE_VILLAGER
+            || entityType == EntityType.ZOGLIN
+        ) {
             // https://minecraft.wiki/w/Java_Edition_protocol/Entity_metadata#Zombie
             metadataIndex = 16;
         } else if (entityType == EntityType.PIGLIN) {
