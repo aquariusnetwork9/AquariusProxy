@@ -1,6 +1,6 @@
 package com.aquarius.feature.pathfinder;
 
-import com.aquarius.feature.pathfinder.goals.GoalBlock;
+import com.aquarius.feature.elytra.LandingSpots;
 import com.aquarius.feature.pathfinder.goals.GoalOpenSky;
 import com.aquarius.feature.pathfinder.goals.GoalSafeWalk;
 import com.aquarius.feature.pathfinder.goals.GoalXZ;
@@ -28,7 +28,7 @@ public final class SafeWalk {
     }
 
     public static void to(int x, int y, int z, BiConsumer<GoalSafeWalk, Boolean> onEnd) {
-        start(new GoalSafeWalk(new GoalBlock(x, y, z), new BlockPos(x, y, z)), onEnd);
+        start(new GoalSafeWalk(LandingSpots.goalFor(x, y, z), new BlockPos(x, y, z)), onEnd);
     }
 
     public static void outside(BiConsumer<GoalSafeWalk, Boolean> onEnd) {

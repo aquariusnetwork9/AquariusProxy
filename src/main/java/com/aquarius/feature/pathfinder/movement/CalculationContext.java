@@ -41,8 +41,8 @@ public class CalculationContext {
     public final boolean allowDiagonalAscend = CONFIG.client.extra.pathfinder.allowDiagonalAscend;
     public final boolean allowDownward = CONFIG.client.extra.pathfinder.allowDownward;
     public final int minFallHeight = 3;
-    public final int maxFallHeightNoWater = CONFIG.client.extra.pathfinder.maxFallHeightNoWater;
-    public final boolean allowLongFall = CONFIG.client.extra.pathfinder.allowLongFall;
+    public final int maxFallHeightNoWater;
+    public final boolean allowLongFall;
     public final double longFallCostLogMultiplier = CONFIG.client.extra.pathfinder.longFallCostLogMultiplier;
     public final double longFallCostAddCost = CONFIG.client.extra.pathfinder.longFallCostAddCost;
 //    public final int maxFallHeightBucket;
@@ -59,6 +59,8 @@ public class CalculationContext {
     public CalculationContext(Goal goal) {
         this.goal = goal;
         this.noEdits = goal instanceof GoalSafeWalk;
+        this.maxFallHeightNoWater = noEdits ? minFallHeight : CONFIG.client.extra.pathfinder.maxFallHeightNoWater;
+        this.allowLongFall = !noEdits && CONFIG.client.extra.pathfinder.allowLongFall;
         this.allowBreak = !noEdits && CONFIG.client.extra.pathfinder.allowBreak;
         this.hasThrowaway = !noEdits && CONFIG.client.extra.pathfinder.allowPlace && BARITONE.getInventoryBehavior().hasGenericThrowaway();
     }

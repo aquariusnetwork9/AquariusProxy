@@ -29,6 +29,7 @@ import com.aquarius.feature.pathfinder.SafeWalk;
 import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.module.api.Module;
 import com.aquarius.module.impl.ElytraPilot;
+import com.aquarius.module.impl.Travel;
 import com.aquarius.Proxy;
 import com.aquarius.feature.player.raycast.RaycastHelper;
 import com.google.gson.Gson;
@@ -405,6 +406,7 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         m.put("inv", inventorySignature());
 
         m.put("walk", SafeWalk.viewerState());
+        m.put("travel", MODULE.get(Travel.class).viewerState());
 
         final ElytraPilot pilot = MODULE.get(ElytraPilot.class);
         if (pilot != null) {

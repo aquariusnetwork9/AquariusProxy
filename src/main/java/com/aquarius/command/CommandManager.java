@@ -151,6 +151,7 @@ public class CommandManager {
         new ViaVersionCommand(),
         new VillagerTraderCommand(),
         new VisualRangeCommand(),
+        new TravelCommand(),
         new WaypointsCommand(),
         new WhitelistCommand()
     );

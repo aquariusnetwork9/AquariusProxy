@@ -173,6 +173,7 @@ public final class Config {
             public final SpawnPatrol spawnPatrol = new SpawnPatrol();
             public final WhisperControl whisperControl = new WhisperControl();
             public final PearlLoader pearlLoader = new PearlLoader();
+            public final Travel travel = new Travel();
             public final Waypoints waypoints = new Waypoints();
             public final AutoDrop autoDrop = new AutoDrop();
             public final SixB6TAutoLogin sixB6TAutoLogin = new SixB6TAutoLogin();
@@ -1392,6 +1393,10 @@ public final class Config {
                 public final java.util.Map<String, String> bannerDesigns = new java.util.LinkedHashMap<>();
                 public final java.util.Map<String, String> fireworkDesigns = new java.util.LinkedHashMap<>();
                 public boolean stations = true;
+            }
+
+            public static final class Travel {
+                public Map<String, BlockPos> landings = new LinkedHashMap<>();
             }
 
             public static final class Waypoints {

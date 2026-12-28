@@ -61,6 +61,7 @@ public class ModuleManager {
             new CoordObfuscation(),
             new ElytraPilot(),
             new ElytraTrip(),
+            new Travel(),
             new ExtraChat(),
             new KillAura(),
             new AutoBow(),

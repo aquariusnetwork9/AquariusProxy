@@ -3308,6 +3308,16 @@
       ]
     },
     {
+      "type": "com.aquarius.util.config.Config$Client$Extra$Travel",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "com.aquarius.util.config.Config$Client$Extra$Waypoints",
       "allDeclaredFields": true,
       "methods": [

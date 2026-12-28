@@ -22,6 +22,7 @@ import com.aquarius.feature.inventory.util.InventoryActionMacros;
 import com.aquarius.feature.player.ClickTarget;
 import com.aquarius.feature.player.Input;
 import com.aquarius.feature.player.InputRequest;
+import com.aquarius.feature.pathfinder.goals.GoalBlock;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.feature.pathfinder.goals.GoalOpenSky;
 import com.aquarius.feature.pathfinder.goals.GoalSafeWalk;
@@ -38,8 +39,12 @@ import com.aquarius.util.config.Config.Client.Extra.ElytraPilot.HighwayDir;
 import com.aquarius.util.config.Config.Client.Extra.ElytraPilot.BounceKick;
 import com.aquarius.util.config.Config.Client.Extra.ElytraPilot.BouncePitchMode;
 import com.aquarius.util.config.Config.Client.Extra.ElytraPilot.BounceStyle;
+import com.aquarius.feature.elytra.AirLane;
 import com.aquarius.feature.elytra.BouncePitchOptimizer;
+import com.aquarius.feature.elytra.LandingSpots;
+import com.aquarius.feature.elytra.SoftLanding;
 import com.aquarius.util.math.MathHelper;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerState;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ClickItemAction;
@@ -54,6 +59,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -70,7 +76,7 @@ import static com.aquarius.util.DisconnectMessages.PITSTOP_DISCONNECT;
 
 public class ElytraPilot extends Module {
 
-    private enum Phase { IDLE, TAKEOFF, CRUISE, BOUNCE, HOVER, HOP, PASS, REROUTE, DETOUR, SWAP, RESUPPLY, DESCEND, LAND, LANDWALK, WALKOUT, EMERGENCY, PITSTOP_LAND, STOP_ACT, DONE }
+    private enum Phase { IDLE, TAKEOFF, CRUISE, BOUNCE, HOVER, HOP, PASS, REROUTE, DETOUR, SWAP, RESUPPLY, DESCEND, LAND, FLYIN, LANDWALK, WALKOUT, FLYOUT, EMERGENCY, PITSTOP_LAND, STOP_ACT, DONE }
 
     private enum Band { CLEAR, GAP, WALL }
 
@@ -88,6 +94,14 @@ public class ElytraPilot extends Module {
     private static final int CHESTPLATE_SLOT = 6;
     private static final int TAKEOFF_TIMEOUT_TICKS = 200;
     private static final int LAND_TIMEOUT_TICKS = 300;
+    private static final double SPOT_NEAR = 40;
+    private static final int MAX_SPOT_MISSES = 3;
+    private static final int MAX_LANE_MISSES = 3;
+    private static final int LANE_MARGIN = 5;
+    private static final int FLYOUT_LOOK = 10;
+    private static final int SOFT_STEER_RANGE = 160;
+    private static final int UNKNOWN_TERRAIN_Y = 170;
+    private static final int OBSTACLE_RANGE = 48;
     private static final int SWAP_EQUIP_TIMEOUT_TICKS = 100;
     private static final int SWAP_REDEPLOY_TIMEOUT_TICKS = 100;
     private static final int PROBE_INTERVAL = 10;
@@ -195,10 +209,25 @@ public class ElytraPilot extends Module {
     private boolean landWalkSafe;
     private boolean roofChecked;
     private boolean launching;
-    private boolean safeWalkRunway;
     private String failure = "";
     private @Nullable GoalSafeWalk safeWalk;
     private int landWalkTicks;
+    private boolean landOnly;
+    private Integer landTargetY;
+    private BlockPos wantedLanding;
+    private LandingSpots.Spot spot;
+    private CompletableFuture<LandingSpots.Spot> spotSearch;
+    private double spotSearchDist;
+    private boolean noSpot;
+    private int laneMisses;
+    private CompletableFuture<LandingSpots.WayOut> wayOutSearch;
+    private AirLane wayOut;
+    private int wayOutTries;
+    private int transitFloor;
+    private final Long2ObjectOpenHashMap<Integer> transitTops = new Long2ObjectOpenHashMap<>();
+    private int spotMisses;
+    private int nextSpotSearch;
+    private int airTicks;
     private int hopTicks;
     private List<int[]> netherPath;
     private int pathIdx;
@@ -366,8 +395,39 @@ public class ElytraPilot extends Module {
         syncEnabledFromConfig();
     }
 
+    /** Flies there, lands softly and leaves the walk in to the caller. */
+    public void beginFlightTo(int x, Integer y, int z, BlockPos landing) {
+        var cfg = CONFIG.client.extra.elytraPilot;
+        cfg.hasTarget = true;
+        cfg.highway = false;
+        cfg.ebounce = false;
+        cfg.hoverFlight = false;
+        cfg.targetX = x;
+        cfg.targetZ = z;
+        beginFlight();
+        landOnly = true;
+        landTargetY = y;
+        wantedLanding = landing;
+    }
+
     private void reset() {
         phase = Phase.IDLE;
+        landOnly = false;
+        landTargetY = null;
+        wantedLanding = null;
+        spot = null;
+        spotSearch = null;
+        spotSearchDist = Double.MAX_VALUE;
+        noSpot = false;
+        laneMisses = 0;
+        wayOutSearch = null;
+        wayOut = null;
+        wayOutTries = 0;
+        spotMisses = 0;
+        nextSpotSearch = 0;
+        airTicks = 0;
+        transitFloor = Integer.MIN_VALUE;
+        transitTops.clear();
         flightTicks = 0;
         takeoffTicks = 0;
         landTicks = 0;
@@ -551,7 +611,9 @@ public class ElytraPilot extends Module {
 
             checkPitstopGeofence(x, y, z);
 
-            if ((phase == Phase.CRUISE || phase == Phase.DESCEND || phase == Phase.DETOUR) && !BOT.isFallFlying()) {
+            if (softLanding() && (phase == Phase.DESCEND || phase == Phase.LAND || phase == Phase.FLYIN) && touchedDown(x, y, z)) {
+                onTouchdown(x, z);
+            } else if ((phase == Phase.CRUISE || phase == Phase.DESCEND || phase == Phase.DETOUR) && !BOT.isFallFlying()) {
                 handleLostFlight(x, y, z);
             } else {
                 switch (phase) {
@@ -565,8 +627,10 @@ public class ElytraPilot extends Module {
                     case DETOUR       -> tickDetour(x, y, z, speed);
                     case SWAP         -> tickSwap(x, y, z);
                     case RESUPPLY     -> tickResupply(x, y, z, speed);
-                    case DESCEND      -> tickDescend(x, y, z, speed);
-                    case LAND         -> tickLand(x, y, z, speed);
+                    case DESCEND      -> { if (softLanding()) tickSoftLanding(x, y, z); else tickDescend(x, y, z, speed); }
+                    case LAND         -> { if (softLanding()) tickSoftLanding(x, y, z); else tickLand(x, y, z, speed); }
+                    case FLYIN        -> tickFlyIn(x, y, z);
+                    case FLYOUT       -> tickFlyOut(x, y, z);
                     case LANDWALK     -> tickLandWalk(x, y, z);
                     case WALKOUT      -> tickWalkout(x, y, z);
                     case EMERGENCY    -> tickEmergency(x, y, z);
@@ -603,7 +667,7 @@ public class ElytraPilot extends Module {
 
     private void tickTakeoff() {
         if (BOT.isFallFlying()) {
-            phase = resumePhase();
+            phase = wayOut != null ? Phase.FLYOUT : resumePhase();
             ticksSinceFire = Integer.MAX_VALUE / 2;
             pinTicks = 0;
             info("Airborne — entering " + phase.name().toLowerCase());
@@ -620,7 +684,6 @@ public class ElytraPilot extends Module {
             roofChecked = true;
             if (underRoof(pc.getX(), pc.getY(), pc.getZ())) {
                 launching = !cfg.tripActive || MODULE.get(ElytraTrip.class).isDirectLeg();
-                safeWalkRunway = true;
                 baritoneStarted = false;
                 phase = Phase.WALKOUT;
                 return;
@@ -630,6 +693,11 @@ public class ElytraPilot extends Module {
         boolean inLava = BOT.isTouchingLava();
         if (inLava && headInLava(pc.getX(), pc.getY(), pc.getZ())) {
             submitMove(false, true, false, false, desiredYaw(pc.getX(), pc.getZ()), cfg.relaunchPitchUp);
+            takeoffTicks++;
+            return;
+        }
+        if (!inNether()) {
+            launch(pc.getX(), pc.getY(), pc.getZ(), onGround);
             takeoffTicks++;
             return;
         }
@@ -647,6 +715,92 @@ public class ElytraPilot extends Module {
         float pitch = BOT.isFallFlying() ? (clearAbove ? cfg.relaunchPitchUp : cfg.relaunchPitch) : 0f;
         submitMove(forward, jump, forward, fire, desiredYaw(pc.getX(), pc.getZ()), pitch);
         takeoffTicks++;
+    }
+
+    /** Jumps, lets go of the key, then presses it again to open the wings: anything else is set back. */
+    private void launch(double x, double y, double z, boolean onGround) {
+        var cfg = CONFIG.client.extra.elytraPilot;
+        boolean ready = heldIsFirework() || !hasAnyFirework();
+        if (!ready) ensureFireworkHeld();
+        boolean jump;
+        if (onGround) {
+            airTicks = 0;
+            boostMaxTicks = 0;
+            ticksSinceFire = Integer.MAX_VALUE / 2;
+            jump = ready && setbackHoldTicks <= 0;
+        } else {
+            jump = ++airTicks >= 5 && airTicks % 2 == 1;
+        }
+        boolean clearAbove = clearAboveCount(x, y, z) >= cfg.relaunchClearUp;
+        if (wayOut != null) {
+            submitMove(false, jump, false, false, laneYaw(wayOut), lanePitch(wayOut.slope()));
+            return;
+        }
+        submitMove(!clearAbove, jump, !clearAbove, false, desiredYaw(x, z), clearAbove ? cfg.relaunchPitchUp : cfg.relaunchPitch);
+    }
+
+    private static float laneYaw(AirLane lane) {
+        return (float) Math.toDegrees(Math.atan2(-lane.ux(), lane.uz()));
+    }
+
+    private static float lanePitch(double slope) {
+        return (float) -Math.toDegrees(Math.atan(slope));
+    }
+
+    private void tickFlyOut(double x, double y, double z) {
+        double along = wayOut.along(x, z);
+        if (!BOT.isFallFlying()) {
+            if (!BOT.isOnGround()) return;
+            wayOut = null;
+            roofChecked = false;
+            if (++wayOutTries >= MAX_LANE_MISSES) abort("could not fly out from under the roof");
+            else takeoffAgain();
+            return;
+        }
+        if (along >= wayOut.length() - 2) {
+            info("Out in the open");
+            wayOut = null;
+            phase = resumePhase();
+            return;
+        }
+        double next = along + FLYOUT_LOOK;
+        double dx = wayOut.pointX(next) - x, dz = wayOut.pointZ(next) - z;
+        float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        float pitch = lanePitch((wayOut.heightAt(next) - y) / FLYOUT_LOOK);
+        boolean fire = boostMaxTicks <= 0 && fireSpaced(true) && heldIsFirework();
+        if (!heldIsFirework()) ensureFireworkHeld();
+        if (fire) noteRocketFired();
+        submitInput(false, fire, yaw, clampF(pitch, -55f, 10f));
+    }
+
+    private void tickFlyIn(double x, double y, double z) {
+        var lane = spot.lane();
+        double along = lane.along(x, z), below = lane.heightAt(along) - y;
+        if (!BOT.isFallFlying()) {
+            if (BOT.isOnGround() && Math.abs(y - spot.y()) < 5 && along < lane.length()) { BOT.stopFallFlying(); complete("landed"); return; }
+            missedLane();
+            handleLostFlight(x, y, z);
+            return;
+        }
+        if (LandingSpots.top(MathHelper.floorI(x), MathHelper.floorI(z)) < y && (lane.aside(x, z) > 2.5 || below > 4 || below < -3)) {
+            missedLane();
+            return;
+        }
+        var v = BOT.getVelocity();
+        var aim = SoftLanding.follow(lane, x, y, z, v.getX(), v.getY(), v.getZ());
+        submitInput(false, false, aim.yaw(), aim.pitch());
+    }
+
+    private void missedLane() {
+        warn("Missed the way in under the roof — going around");
+        phase = Phase.DESCEND;
+        if (++laneMisses >= MAX_LANE_MISSES) forgetSpot();
+    }
+
+    private void forgetSpot() {
+        spot = null;
+        spotSearchDist = Double.MAX_VALUE;
+        wantedLanding = null;
     }
 
     private void tickCruise(double x, double y, double z, double speed) {
@@ -698,6 +852,11 @@ public class ElytraPilot extends Module {
         if (terrainBlockedAhead(x, y, z, yaw, cfg.lookAheadBlocks)) {
             pitch = -cfg.climbPitch;
             wantFire = !overCap;
+        }
+        float over = softLanding() && horizDist(x, z, cfg.targetX, cfg.targetZ) < 100 ? -86f : pitchOverObstacle(x, y, z, yaw);
+        if (over < pitch) {
+            pitch = over;
+            wantFire = boostMaxTicks <= 0;
         }
         wantFire = fireSpaced(wantFire);
         boolean fire = wantFire && heldIsFirework();
@@ -2084,6 +2243,160 @@ public class ElytraPilot extends Module {
             enterEmergencyLanding();
     }
 
+    private boolean softLanding() {
+        var cfg = CONFIG.client.extra.elytraPilot;
+        return cfg.hasTarget && !cfg.highway && !noSpot && !inNether();
+    }
+
+    private boolean touchedDown(double x, double y, double z) {
+        return spot != null && BOT.isOnGround() && Math.abs(y - spot.y()) < 2
+            && horizDist(x, z, spot.x() + 0.5, spot.z() + 0.5) < 3;
+    }
+
+    private void onTouchdown(double x, double z) {
+        var cfg = CONFIG.client.extra.elytraPilot;
+        BOT.stopFallFlying();
+        if (landOnly) complete("landed");
+        else if (cfg.baritoneLand && horizDist(x, z, cfg.targetX + 0.5, cfg.targetZ + 0.5) > cfg.arriveRadius) enterLandWalk();
+        else onArrivedAtGoal("landed");
+    }
+
+    private void tickSoftLanding(double x, double y, double z) {
+        var cfg = CONFIG.client.extra.elytraPilot;
+        if (!BOT.isFallFlying()) { handleLostFlight(x, y, z); return; }
+        searchSpot(x, z);
+        if (noSpot) { warn("No open ground to land on near the target"); phase = Phase.DESCEND; return; }
+        boolean settled = spot != null && (spot.reachesTarget() || spotSearch == null && spotMisses >= MAX_SPOT_MISSES && spotSearchDist <= SPOT_NEAR);
+        var lane = settled ? spot.lane() : null;
+        double aimX = lane != null ? lane.pointX(lane.length()) : (settled ? spot.x() : cfg.targetX) + 0.5;
+        double aimZ = lane != null ? lane.pointZ(lane.length()) : (settled ? spot.z() : cfg.targetZ) + 0.5;
+        double horiz = horizDist(x, z, aimX, aimZ);
+        var v = BOT.getVelocity();
+
+        boolean tooLow = lane != null && y < lane.heightAt(lane.length()) - 0.5;
+        if (settled && !tooLow && boostMaxTicks <= 0 && horiz < (phase == Phase.LAND ? 3 : SoftLanding.COLUMN_RADIUS)) {
+            if (phase != Phase.LAND) {
+                if (lane != null ? !lane.isClear() : !LandingSpots.isOpen(spot.x(), spot.y(), spot.z())) { forgetSpot(); return; }
+                phase = Phase.LAND;
+                info(lane != null ? "Beside the building — going down to fly in under the roof" : "Over the landing spot — going down");
+            }
+            double bottom = lane != null ? lane.heightAt(lane.length()) : spot.y();
+            if (lane != null && y < bottom + 1) { phase = Phase.FLYIN; tickFlyIn(x, y, z); return; }
+            var aim = SoftLanding.steer(v.getX(), v.getY(), v.getZ(), aimX - x, aimZ - z, y - bottom, horiz < SoftLanding.COLUMN_RADIUS);
+            submitInput(false, false, aim.yaw(), aim.pitch());
+            return;
+        }
+        phase = Phase.DESCEND;
+
+        if (transitFloor == Integer.MIN_VALUE || flightTicks % PROBE_INTERVAL == 0) {
+            transitFloor = transitFloor(x, y, z, aimX, aimZ);
+            if (lane != null) transitFloor = Math.max(transitFloor, MathHelper.ceilI(lane.heightAt(lane.length())) + LANE_MARGIN);
+        }
+        float climbYaw = (float) Math.toDegrees(Math.atan2(-(aimX - x), aimZ - z));
+        float climbPitch = horiz > 100 && y > transitFloor ? -35f : -86f;
+        if (boostMaxTicks > 0) { submitInput(false, false, climbYaw, climbPitch); return; }
+        boolean low = y < transitFloor + Math.min(horiz * 0.12, 40);
+        if (low && hasAnyFirework() && clearAboveCount(x, y, z) >= cfg.relaunchClearUp) {
+            boolean fire = fireSpaced(true) && heldIsFirework();
+            if (!heldIsFirework()) ensureFireworkHeld();
+            if (fire) noteRocketFired();
+            submitInput(false, fire, climbYaw, climbPitch);
+            return;
+        }
+        if (horiz > SOFT_STEER_RANGE) {
+            float down = (float) Math.toDegrees(Math.atan2(y - transitFloor - 40, horiz));
+            submitInput(false, false, climbYaw, clampF(down, cfg.glidePitch, 30f));
+            return;
+        }
+        double room = y - transitFloor - Math.max(0, horiz - 12) / 5;
+        var aim = SoftLanding.steer(v.getX(), v.getY(), v.getZ(), aimX - x, aimZ - z, room, false);
+        submitInput(false, false, aim.yaw(), aim.pitch());
+    }
+
+    private void searchSpot(double x, double z) {
+        var cfg = CONFIG.client.extra.elytraPilot;
+        if (spotSearch != null) {
+            if (!spotSearch.isDone()) return;
+            var found = spotSearch.isCompletedExceptionally() ? null : spotSearch.join();
+            spotSearch = null;
+            if (found != null) {
+                spot = found;
+                if (!found.reachesTarget() && ++spotMisses < MAX_SPOT_MISSES) {
+                    spotSearchDist = Double.MAX_VALUE;
+                    nextSpotSearch = flightTicks + 20;
+                    return;
+                }
+                info("Landing spot found" + (found.reachesTarget() ? "" : ", but no open way from there to the target"));
+            } else if (spotSearchDist <= SPOT_NEAR && ++spotMisses >= MAX_SPOT_MISSES) {
+                noSpot = true;
+            } else {
+                spotSearchDist = Double.MAX_VALUE;
+                nextSpotSearch = flightTicks + 20;
+            }
+            return;
+        }
+        if (spot != null && spot.reachesTarget() || flightTicks < nextSpotSearch || !World.isChunkLoadedBlockPos(cfg.targetX, cfg.targetZ)) return;
+        double dist = horizDist(x, z, cfg.targetX, cfg.targetZ);
+        if (spotSearchDist <= SPOT_NEAR || (dist > SPOT_NEAR && spotSearchDist - dist < SPOT_NEAR)) return;
+        var wanted = wantedLanding;
+        if (wanted != null && World.isChunkLoadedBlockPos(wanted.x(), wanted.z())) {
+            if (LandingSpots.isOpen(wanted.x(), wanted.y(), wanted.z())) {
+                spot = new LandingSpots.Spot(wanted.x(), wanted.y(), wanted.z(), true);
+                return;
+            }
+            warn("The saved landing spot is blocked — looking for another one");
+            wantedLanding = null;
+        }
+        spotSearchDist = dist;
+        int tx = cfg.targetX, tz = cfg.targetZ;
+        Integer ty = landTargetY;
+        boolean underRoofs = laneMisses < MAX_LANE_MISSES;
+        spotSearch = CompletableFuture.supplyAsync(() -> LandingSpots.find(tx, ty, tz, underRoofs), solverExec);
+    }
+
+    /** Height that clears everything between here and the landing spot. */
+    private int transitFloor(double x, double y, double z, double aimX, double aimZ) {
+        if (flightTicks % 100 == 0) transitTops.clear();
+        double dist = Math.max(1, horizDist(x, z, aimX, aimZ));
+        double ux = (aimX - x) / dist, uz = (aimZ - z) / dist;
+        int floor = -64;
+        boolean unknown = false;
+        for (int d = 0; d <= Math.min(dist + 3, SOFT_STEER_RANGE); d++) {
+            for (int side = -2; side <= 2; side++) {
+                int bx = MathHelper.floorI(x + ux * d - uz * side), bz = MathHelper.floorI(z + uz * d + ux * side);
+                if (!World.isChunkLoadedBlockPos(bx, bz)) unknown = true;
+                else floor = Math.max(floor, transitTop(bx, bz));
+            }
+        }
+        floor += 5;
+        return unknown ? Math.max(floor, Math.min(MathHelper.floorI(y), UNKNOWN_TERRAIN_Y)) : floor;
+    }
+
+    private int transitTop(int x, int z) {
+        long key = BlockPos.asLong(x, 0, z);
+        Integer known = transitTops.get(key);
+        if (known != null) return known;
+        int top = LandingSpots.top(x, z);
+        transitTops.put(key, Integer.valueOf(top));
+        return top;
+    }
+
+    /** Pitch that gets over the first thing in the way, or flat when nothing is. */
+    private float pitchOverObstacle(double x, double y, double z, float yaw) {
+        if (flightTicks % 100 == 0) transitTops.clear();
+        double r = Math.toRadians(yaw), lx = -Math.sin(r), lz = Math.cos(r);
+        float steepest = 90f;
+        for (int d = 2; d <= OBSTACLE_RANGE; d++) {
+            for (int side = -1; side <= 1; side++) {
+                int bx = MathHelper.floorI(x + lx * d - lz * side), bz = MathHelper.floorI(z + lz * d + lx * side);
+                if (!World.isChunkLoadedBlockPos(bx, bz)) return steepest;
+                double rise = transitTop(bx, bz) + 6 - y;
+                if (rise > 0) steepest = Math.min(steepest, -clampF((float) Math.toDegrees(Math.atan2(rise, Math.max(0.5, d - 6))) + 5f, 20f, 88f));
+            }
+        }
+        return steepest;
+    }
+
     private void tickDescend(double x, double y, double z, double speed) {
         var cfg = CONFIG.client.extra.elytraPilot;
         if (!haveLandSpot || flightTicks % PROBE_INTERVAL == 0) computeLandSpot();
@@ -2198,11 +2511,29 @@ public class ElytraPilot extends Module {
     }
 
     private void tickWalkout(double x, double y, double z) {
+        if (wayOutSearch != null) {
+            if (!wayOutSearch.isDone()) return;
+            var way = wayOutSearch.isCompletedExceptionally() ? new LandingSpots.WayOut(null, null) : wayOutSearch.join();
+            wayOutSearch = null;
+            if (way.sky() != null) { startSafeWalkout(way.sky()); return; }
+            wayOut = way.lane();
+            if (wayOut == null) {
+                if (launching) abort("no way outside without breaking blocks — open a door or move the bot outside first");
+                else walkoutAttempts++;
+                baritoneStarted = false;
+                return;
+            }
+            info("Flying out through the open side");
+            safeWalk = new GoalSafeWalk(new GoalBlock(wayOut.x(), wayOut.y(), wayOut.z()), null);
+            BARITONE.pathTo(safeWalk);
+            baritoneStarted = true;
+            walkoutTicks = 0;
+            return;
+        }
         if (!baritoneStarted) {
             if (walkoutAttempts == 0 && underRoof(x, y, z)) {
                 info("Under a roof — walking outside first, without breaking blocks");
-                double[] ahead = unitToTarget(x, z);
-                startSafeWalkout(new GoalOpenSky(ahead[0], ahead[1]));
+                searchWayOut(x, y, z);
                 return;
             }
             double[] u = unitToTarget(x, z);
@@ -2221,7 +2552,6 @@ public class ElytraPilot extends Module {
             int wy = Math.min(Math.max(MathHelper.floorI(y), 50), 95);
             BARITONE.pathTo(new GoalNear(wx, wy, wz, 12));
             safeWalk = null;
-            safeWalkRunway = false;
             baritoneStarted = true;
             walkoutTicks = 0;
             return;
@@ -2230,14 +2560,16 @@ public class ElytraPilot extends Module {
         if (safeWalk != null) {
             if (walkoutTicks < 5 || (BARITONE.isActive() && walkoutTicks <= SAFE_WALKOUT_TIMEOUT_TICKS)) return;
             BARITONE.stop();
-            if (!underRoof(x, y, z)) {
+            if (wayOut != null) {
+                if (horizDist(x, z, wayOut.pointX(0), wayOut.pointZ(0)) < 1.5) takeoffAgain();
+                else abort("could not walk to the open side to take off");
+            } else if (!underRoof(x, y, z)) {
                 info("Outside — taking off");
                 takeoffAgain();
-            } else if (safeWalkRunway) {
-                safeWalkRunway = false;
-                startSafeWalkout(new GoalOpenSky());
+            } else if (++wayOutTries < MAX_LANE_MISSES) {
+                searchWayOut(x, y, z);
             } else if (launching) {
-                abort("no way outside without breaking blocks — open a door or move the bot outside first");
+                abort("could not get outside without breaking blocks");
             } else {
                 baritoneStarted = false;
                 walkoutAttempts++;
@@ -2262,6 +2594,14 @@ public class ElytraPilot extends Module {
 
     private boolean underRoof(double x, double y, double z) {
         return !inNether() && GoalOpenSky.isRoofed(MathHelper.floorI(x), MathHelper.floorI(y), MathHelper.floorI(z));
+    }
+
+    private void searchWayOut(double x, double y, double z) {
+        int bx = MathHelper.floorI(x), by = MathHelper.floorI(y), bz = MathHelper.floorI(z);
+        double[] ahead = unitToTarget(x, z);
+        safeWalk = null;
+        boolean walkFirst = wayOutTries > 0;
+        wayOutSearch = CompletableFuture.supplyAsync(() -> LandingSpots.wayOut(bx, by, bz, ahead[0], ahead[1], walkFirst), solverExec);
     }
 
     private void startSafeWalkout(GoalOpenSky sky) {
@@ -2493,6 +2833,10 @@ public class ElytraPilot extends Module {
         if (inLava && headInLava(x, y, z)) {
             pinTicks = 0;
             submitMove(false, true, false, false, desiredYaw(x, z), cfg.relaunchPitchUp);
+            return;
+        }
+        if (!inNether() && !inLava) {
+            launch(x, y, z, onGround);
             return;
         }
 
