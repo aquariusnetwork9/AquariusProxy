@@ -1,0 +1,13 @@
+{
+  "entrypoint": "com.shallowplague.amethyst.AutoAmethystPlugin",
+  "id": "auto-amethyst",
+  "version": "1.0.0",
+  "description": "Harvests fully grown amethyst clusters from a fixed geode rig",
+  "url": "https://github.com/aquariusnetwork9/AutoAmethyst",
+  "authors": [
+    "Shallowplague"
+  ],
+  "mcVersions": [
+    "1.21.4"
+  ]
+}

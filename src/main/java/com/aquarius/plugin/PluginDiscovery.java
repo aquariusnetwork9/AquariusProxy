@@ -19,7 +19,7 @@ public final class PluginDiscovery {
     public static final String LEGACY_PLUGIN_INFO_FILE = "plugin.json";
 
     private static final Path CLASSPATH_PLUGIN_PATH = Path.of("");
-    public static final List<String> BUILTIN_PLUGIN_IDS = List.of("aquarius-sentry", "world-saver");
+    public static final List<String> BUILTIN_PLUGIN_IDS = List.of("aquarius-sentry", "world-saver", "auto-amethyst");
     private static final String BUILTIN_PLUGIN_DIR = "aquarius-builtin-plugins/";
     private static final Map<String, String> REPLACED_PLUGIN_IDS = Map.of(
         "pearlplus", "PearlPlus is built into AquariusProxy (pearlPlus config / pp command)",
