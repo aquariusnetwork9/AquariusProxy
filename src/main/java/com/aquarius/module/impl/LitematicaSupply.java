@@ -1254,7 +1254,7 @@ final class LitematicaSupply {
             var below = World.getBlock(best[0], yy - 1, best[1]);
             if (!below.isAir() && !World.isFluid(below)) { y = yy; break; }
         }
-        return new GoalNear(best[0], y, best[1], 2);
+        return new GoalNear(best[0], y, best[1], 1);
     }
 
     private @Nullable BlockPos unpackSpot(BuildPlan p) {
