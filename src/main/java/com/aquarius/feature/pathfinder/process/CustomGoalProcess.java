@@ -5,6 +5,8 @@ import com.aquarius.feature.pathfinder.PathingCommand;
 import com.aquarius.feature.pathfinder.PathingCommandType;
 import com.aquarius.feature.pathfinder.PathingRequestFuture;
 import com.aquarius.feature.pathfinder.goals.Goal;
+import com.aquarius.feature.pathfinder.goals.GoalSafeWalk;
+import com.aquarius.mc.block.BlockPos;
 import lombok.Getter;
 import org.jspecify.annotations.Nullable;
 
@@ -26,6 +28,9 @@ public final class CustomGoalProcess extends BaritoneProcessHelper implements IB
      * @see State
      */
     private State state;
+    private static final int STUCK_TICKS = 600;
+    private @Nullable BlockPos lastSpot;
+    private int ticksAtSpot;
 
     public CustomGoalProcess(Baritone baritone) {
         super(baritone);
@@ -34,6 +39,7 @@ public final class CustomGoalProcess extends BaritoneProcessHelper implements IB
     public PathingRequestFuture setGoalAndPath(Goal goal) {
         onLostControl();
         this.goal = goal;
+        this.lastSpot = null;
         this.future = new PathingRequestFuture();
         this.future.setGoal(goal);
         if (this.state == State.NONE) {
@@ -68,7 +74,16 @@ public final class CustomGoalProcess extends BaritoneProcessHelper implements IB
                 return ret;
             }
             case EXECUTING -> {
-                if (calcFailed) {
+                if (this.goal instanceof GoalSafeWalk safe) {
+                    if (stuck()) safe.stuck();
+                    // a failure without a verdict belongs to the search of an earlier goal
+                    if (safe.isStuck() || safe.isNoWay() || (calcFailed && !safe.isFullSearch())) {
+                        future.complete(false);
+                        future.notifyListeners();
+                        onLostControl();
+                        return new PathingCommand(this.goal, PathingCommandType.CANCEL_AND_SET_GOAL);
+                    }
+                } else if (calcFailed) {
                     onLostControl();
                     return new PathingCommand(this.goal, PathingCommandType.CANCEL_AND_SET_GOAL);
                 }
@@ -83,6 +98,15 @@ public final class CustomGoalProcess extends BaritoneProcessHelper implements IB
             }
             default -> throw new IllegalStateException();
         }
+    }
+
+    private boolean stuck() {
+        BlockPos feet = ctx.playerFeet();
+        if (lastSpot == null || Math.abs(feet.x() - lastSpot.x()) > 1 || Math.abs(feet.y() - lastSpot.y()) > 1 || Math.abs(feet.z() - lastSpot.z()) > 1) {
+            lastSpot = feet;
+            ticksAtSpot = 0;
+        }
+        return ++ticksAtSpot > STUCK_TICKS;
     }
 
     @Override

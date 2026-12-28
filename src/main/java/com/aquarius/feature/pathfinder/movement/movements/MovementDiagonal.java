@@ -219,6 +219,8 @@ public class MovementDiagonal extends Movement {
             return;
         }
         if (optionA != 0 || optionB != 0) {
+            // squeezing past a corner can wedge on fences, and a safe walk can't dig itself free
+            if (context.noEdits) return;
             multiplier *= SQRT_2 - 0.001; // TODO tune
             if (startIn == BlockRegistry.LADDER
                 || startIn == BlockRegistry.VINE

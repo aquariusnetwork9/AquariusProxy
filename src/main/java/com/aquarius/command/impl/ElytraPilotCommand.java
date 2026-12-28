@@ -128,6 +128,7 @@ public class ElytraPilotCommand extends Command {
                 "trip route leg <name> <ride|fly> coord <nx> <nz> [roadY]   (append a leg to a nether endpoint; ride=e-bounce a road, fly=open-nether)",
                 "trip route leg <name> <ride|fly> head <dir> <dist> [roadY] (append a leg by heading+distance from the last waypoint)",
                 "trip route run|show|del|dellast <name> / trip route list   (run / inspect / manage saved routes)",
+                "stop                  (end the flight and cancel the trip)",
                 "trip off              (cancel/reset an in-progress trip)",
                 "trip startonconnect <on/off> (armed trip starts/resumes when the bot enters the world)",
                 "panel                 (post an interactive trip panel to Discord: dimension dropdown + typed X/Y/Z modal + launch)",
@@ -168,6 +169,13 @@ public class ElytraPilotCommand extends Command {
                 MODULE.get(ElytraPilot.class).syncEnabledFromConfig();
                 c.getSource().getEmbed()
                     .title("ElytraPilot " + toggleStrCaps(CONFIG.client.extra.elytraPilot.enabled));
+            }))
+            .then(literal("stop").executes(c -> {
+                CONFIG.client.extra.elytraPilot.tripActive = false;
+                CONFIG.client.extra.elytraPilot.enabled = false;
+                MODULE.get(ElytraTrip.class).syncEnabledFromConfig();
+                MODULE.get(ElytraPilot.class).syncEnabledFromConfig();
+                c.getSource().getEmbed().title("ElytraPilot stopped");
             }))
             .then(literal("restart").executes(c -> {
                 MODULE.get(ElytraPilot.class).beginFlight();

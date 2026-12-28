@@ -25,6 +25,7 @@ import com.aquarius.command.api.CommandSources;
 import com.aquarius.feature.highways.GriefMap;
 import com.aquarius.feature.map.Brightness;
 import com.aquarius.feature.map.MapGenerator;
+import com.aquarius.feature.pathfinder.SafeWalk;
 import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.module.api.Module;
 import com.aquarius.module.impl.ElytraPilot;
@@ -403,9 +404,12 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         if (!selfEquip.isEmpty()) m.put("equip", selfEquip);
         m.put("inv", inventorySignature());
 
+        m.put("walk", SafeWalk.viewerState());
+
         final ElytraPilot pilot = MODULE.get(ElytraPilot.class);
         if (pilot != null) {
             m.put("flightPhase", pilot.viewerPhase());
+            if (!pilot.lastFailure().isEmpty()) m.put("flightFailure", pilot.lastFailure());
             m.put("band", pilot.viewerBand());
             List<int[]> reroute = pilot.viewerReroute();
             if (!reroute.isEmpty()) {

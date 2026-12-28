@@ -11,7 +11,9 @@ import com.aquarius.command.api.CommandUsage;
 import com.aquarius.discord.Embed;
 import com.aquarius.feature.inventory.util.InventoryUtil;
 import com.aquarius.feature.pathfinder.BlockStateInterface;
+import com.aquarius.feature.pathfinder.SafeWalk;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
+import com.aquarius.feature.pathfinder.goals.GoalSafeWalk;
 import com.aquarius.feature.pathfinder.movement.MovementHelper;
 import com.aquarius.feature.player.World;
 import com.aquarius.mc.block.Block;
@@ -62,6 +64,9 @@ public class PathfinderCommand extends Command {
                 "goto <x> <z>",
                 "goto <x> <y> <z>",
                 "goto <waypointId>",
+                "walk <x> <z>  (never breaks or places blocks)",
+                "walk <x> <y> <z>",
+                "walk outside",
                 "elytra <x> <z>",
                 "elytra <x> <y> <z>",
                 "stop",
@@ -192,6 +197,31 @@ public class PathfinderCommand extends Command {
                             ? "||[" + x + ", " + y + ", " + z + "]||"
                             : "Coords disabled")
                         .primaryColor();
+                    return OK;
+                })))
+            .then(literal("walk")
+                .then(literal("outside").executes(c -> {
+                    if (!verifyAbleToPathfind(c.getSource().getEmbed())) return ERROR;
+                    SafeWalk.outside((goal, arrived) -> logWalkEnd(c.getSource(), goal, arrived));
+                    c.getSource().getEmbed()
+                        .title("Walking Outside")
+                        .description("To the nearest spot with open sky, without breaking blocks")
+                        .primaryColor();
+                    return OK;
+                }))
+                .then(argument("xz", vec2()).executes(c -> {
+                    if (!verifyAbleToPathfind(c.getSource().getEmbed())) return ERROR;
+                    var pos = getVec2(c, "xz");
+                    int x = MathHelper.floorI(pos.getX()), z = MathHelper.floorI(pos.getY());
+                    SafeWalk.to(x, z, (goal, arrived) -> logWalkEnd(c.getSource(), goal, arrived));
+                    walkEmbed(c.getSource().getEmbed(), x + ", " + z);
+                    return OK;
+                }))
+                .then(argument("xyz", blockPos()).executes(c -> {
+                    if (!verifyAbleToPathfind(c.getSource().getEmbed())) return ERROR;
+                    var pos = getBlockPos(c, "xyz");
+                    SafeWalk.to(pos.x(), pos.y(), pos.z(), (goal, arrived) -> logWalkEnd(c.getSource(), goal, arrived));
+                    walkEmbed(c.getSource().getEmbed(), pos.x() + ", " + pos.y() + ", " + pos.z());
                     return OK;
                 })))
             .then(literal("elytra")
@@ -1209,6 +1239,34 @@ public class PathfinderCommand extends Command {
         settingsMap.put("mineProcessMinY", String.valueOf(CONFIG.client.extra.pathfinder.mineProcessMinY));
         settingsMap.put("mineProcessAvoidBiomes", String.join(",", CONFIG.client.extra.pathfinder.mineProcessAvoidBiomes));
         return settingsMap;
+    }
+
+    private static void walkEmbed(Embed embed, String goal) {
+        embed
+            .title("Walking")
+            .description("Without breaking or placing blocks")
+            .addField("Goal", CONFIG.discord.reportCoords ? "||[" + goal + "]||" : "Coords disabled")
+            .primaryColor();
+    }
+
+    private static void logWalkEnd(CommandContext ctx, GoalSafeWalk goal, boolean arrived) {
+        var embed = Embed.builder();
+        if (arrived) {
+            embed.title("Walk Completed!").primaryColor();
+        } else if (!goal.isNoWay()) {
+            embed.title("Walk Failed")
+                .description("The bot got stuck or lost the way, so it stopped walking")
+                .errorColor();
+        } else {
+            embed.title("No Way There")
+                .description("Can't get there without breaking blocks, so the bot stayed where it was")
+                .errorColor();
+            var closest = goal.closest();
+            if (closest != null && CONFIG.discord.reportCoords) {
+                embed.addField("Closest reachable", "||[" + closest.x() + ", " + closest.y() + ", " + closest.z() + "]||");
+            }
+        }
+        ctx.getSource().logEmbed(ctx, embed);
     }
 
     private boolean verifyAbleToPathfind(final Embed embed) {

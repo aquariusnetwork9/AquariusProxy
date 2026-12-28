@@ -270,11 +270,15 @@ public class ElytraTrip extends Module {
         gearUsedProfile = false;
     }
 
+    boolean isDirectLeg() {
+        return phase == Phase.OW_DIRECT;
+    }
+
     private void tickOwDirect(int tx, int tz) {
         if (!legStarted) { startFlightTo(tx, tz); return; }
         if (elytra().isFlightDone()) {
             if (elytra().wasFlightSuccessful()) finish("arrived (overworld-direct)");
-            else abort("the flight leg failed before reaching the destination");
+            else abort("the flight leg failed before reaching the destination" + (elytra().lastFailure().isEmpty() ? "" : ": " + elytra().lastFailure()));
         }
     }
 

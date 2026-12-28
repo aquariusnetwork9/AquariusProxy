@@ -3,12 +3,14 @@ package com.aquarius.feature.pathfinder.calc;
 import com.aquarius.feature.pathfinder.MutableMoveResult;
 import com.aquarius.feature.pathfinder.calc.openset.BinaryHeapOpenSet;
 import com.aquarius.feature.pathfinder.goals.Goal;
+import com.aquarius.feature.pathfinder.goals.GoalSafeWalk;
 import com.aquarius.feature.pathfinder.movement.ActionCosts;
 import com.aquarius.feature.pathfinder.movement.CalculationContext;
 import com.aquarius.feature.pathfinder.movement.Moves;
 import com.aquarius.feature.pathfinder.util.Favoring;
 import com.aquarius.feature.player.World;
 import com.aquarius.mc.block.BlockPos;
+import com.aquarius.mc.block.BlockRegistry;
 
 import java.util.Optional;
 
@@ -16,6 +18,7 @@ import static com.aquarius.Globals.PATH_LOG;
 
 public class AStarPathFinder extends AbstractNodeCostSearch {
     private static final int MAX_MAP_SIZE = 1_000_000;
+    private static final long SAFE_WALK_TIMEOUT_MS = 5000;
     private final Favoring favoring;
     private final CalculationContext calcContext;
 
@@ -45,8 +48,11 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
 //        if (slowPath) {
 //            logDebug("slowPath is on, path timeout will be " + Baritone.settings().slowPathTimeoutMS.value + "ms instead of " + primaryTimeout + "ms");
 //        }
-        long primaryTimeoutTime = startTime + primaryTimeout;
-        long failureTimeoutTime = startTime + failureTimeout;
+        // a safe walk to a loaded spot is all or nothing: search everything reachable, never head off on a partial path
+        GoalSafeWalk fullSearch = goal instanceof GoalSafeWalk safe && safe.isFullSearch() ? safe : null;
+        PathNode closest = startNode;
+        long primaryTimeoutTime = startTime + (fullSearch != null ? SAFE_WALK_TIMEOUT_MS : primaryTimeout);
+        long failureTimeoutTime = startTime + (fullSearch != null ? SAFE_WALK_TIMEOUT_MS : failureTimeout);
         boolean failing = true;
         int numNodes = 0;
         int numMovementsConsidered = 0;
@@ -71,6 +77,7 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
             PathNode currentNode = openSet.removeLowest();
             mostRecentConsidered = currentNode;
             numNodes++;
+            if (currentNode.estimatedCostToGoal < closest.estimatedCostToGoal) closest = currentNode;
             if (goal.isInGoal(currentNode.x(), currentNode.y(), currentNode.z())) {
                 PATH_LOG.info("Calculated path to goal in {}ms, {} movements considered", System.currentTimeMillis() - startTime, numMovementsConsidered);
                 return Optional.of(new Path(realStart, startNode, currentNode, numNodes, goal, calcContext));
@@ -82,7 +89,7 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                 if ((newX >> 4 != currentNode.x() >> 4 || newZ >> 4 != currentNode.z() >> 4)
                     && !calcContext.isLoaded(newX, newZ)) {
                     // only need to check if the destination is a loaded chunk if it's in a different chunk than the start of the movement
-                    if (!moves.dynamicXZ) { // only increment the counter if the movement would have gone out of bounds guaranteed
+                    if (!moves.dynamicXZ && fullSearch == null) { // only increment the counter if the movement would have gone out of bounds guaranteed
                         numEmptyChunk++;
                     }
                     continue;
@@ -112,6 +119,10 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                 }
                 if (!moves.dynamicY && res.y != currentNode.y() + moves.yOffset) {
                     throw new IllegalStateException(moves + " " + res.y + " " + (currentNode.y() + moves.yOffset));
+                }
+                // landing on farmland tramples it
+                if (calcContext.noEdits && res.y < currentNode.y() && calcContext.getBlock(res.x, res.y - 1, res.z) == BlockRegistry.FARMLAND) {
+                    continue;
                 }
                 long hashCode = BlockPos.longHash(res.x, res.y, res.z);
                 if (isFavoring) {
@@ -145,6 +156,11 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
             PATH_LOG.info("Path node map too large: {}", mapSize());
         }
         if (cancelRequested) {
+            return Optional.empty();
+        }
+        if (fullSearch != null) {
+            PATH_LOG.info("No way without breaking blocks, {} spots checked in {}ms", numNodes, System.currentTimeMillis() - startTime);
+            fullSearch.noWay(fullSearch.targetPos() == null ? null : new BlockPos(closest.x(), closest.y(), closest.z()));
             return Optional.empty();
         }
         PATH_LOG.debug("{} movements considered", numMovementsConsidered);

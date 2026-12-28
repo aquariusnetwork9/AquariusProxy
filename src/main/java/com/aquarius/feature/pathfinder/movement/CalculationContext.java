@@ -3,6 +3,7 @@ package com.aquarius.feature.pathfinder.movement;
 import com.aquarius.feature.pathfinder.BlockStateInterface;
 import com.aquarius.feature.pathfinder.PrecomputedData;
 import com.aquarius.feature.pathfinder.goals.Goal;
+import com.aquarius.feature.pathfinder.goals.GoalSafeWalk;
 import com.aquarius.feature.pathfinder.util.ToolSet;
 import com.aquarius.feature.player.World;
 import com.aquarius.mc.block.Block;
@@ -19,11 +20,12 @@ import static com.aquarius.feature.pathfinder.movement.ActionCosts.COST_INF;
 public class CalculationContext {
 
     public final ToolSet toolSet = new ToolSet();
-    public final boolean hasThrowaway = CONFIG.client.extra.pathfinder.allowPlace && BARITONE.getInventoryBehavior().hasGenericThrowaway();
+    public final boolean noEdits;
+    public final boolean hasThrowaway;
 //    public final boolean hasWaterBucket = Baritone.settings().allowWaterBucketFall.value && Inventory.isHotbarSlot(player.getInventory().findSlotMatchingItem(STACK_BUCKET_WATER)) && world.dimension() != Level.NETHER;
     public final boolean canSprint = CONFIG.client.extra.pathfinder.allowSprint && CACHE.getPlayerCache().getThePlayer().getFood() > 6;
     protected final double placeBlockCost = CONFIG.client.extra.pathfinder.blockPlacementPenalty; // protected because you should call the function instead
-    public final boolean allowBreak = CONFIG.client.extra.pathfinder.allowBreak;
+    public final boolean allowBreak;
     public final List<Block> allowBreakAnyway = CONFIG.client.extra.pathfinder.allowBreakAnyway.stream()
         .map(BlockRegistry.REGISTRY::get)
         .filter(Objects::nonNull)
@@ -56,6 +58,9 @@ public class CalculationContext {
 
     public CalculationContext(Goal goal) {
         this.goal = goal;
+        this.noEdits = goal instanceof GoalSafeWalk;
+        this.allowBreak = !noEdits && CONFIG.client.extra.pathfinder.allowBreak;
+        this.hasThrowaway = !noEdits && CONFIG.client.extra.pathfinder.allowPlace && BARITONE.getInventoryBehavior().hasGenericThrowaway();
     }
     public CalculationContext() {
         this(null);
@@ -74,6 +79,7 @@ public class CalculationContext {
     }
 
     public double breakCostMultiplierAt(int x, int y, int z, int current) {
+        if (noEdits) return COST_INF;
         if (!allowBreak && !allowBreakAnyway.contains(BlockStateInterface.getBlock(current))) {
             return COST_INF;
         }

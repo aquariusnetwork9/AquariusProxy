@@ -3,11 +3,13 @@ package com.aquarius.feature.pathfinder.movement;
 import com.aquarius.feature.pathfinder.BlockStateInterface;
 import com.aquarius.feature.pathfinder.PathInput;
 import com.aquarius.feature.pathfinder.PlayerContext;
+import com.aquarius.feature.pathfinder.goals.GoalSafeWalk;
 import com.aquarius.feature.pathfinder.util.RotationUtils;
 import com.aquarius.feature.pathfinder.util.VecUtils;
 import com.aquarius.feature.player.Rotation;
 import com.aquarius.feature.player.World;
 import com.aquarius.mc.block.BlockPos;
+import com.aquarius.mc.block.BlockTags;
 import com.aquarius.mc.block.CollisionBox;
 import com.aquarius.mc.block.Direction;
 import com.aquarius.mc.block.LocalizedCollisionBox;
@@ -117,6 +119,8 @@ public abstract class Movement implements IMovement {
 //            currentState.setInput(Input.CLICK_LEFT, true);
 //        }
 
+        if (onSafeWalk()) dropBlockEdits(currentState);
+
         // todo: apply inputs
         // If the movement target has to force the new rotations, or we aren't using silent move, then force the rotations
         Rotation currentTargetRotation = currentState.getTarget().rotation();
@@ -139,6 +143,20 @@ public abstract class Movement implements IMovement {
         }
 
         return currentState.getStatus();
+    }
+
+    private static boolean onSafeWalk() {
+        var executor = BARITONE.getPathingBehavior().getCurrent();
+        return executor != null && executor.getPath().getGoal() instanceof GoalSafeWalk;
+    }
+
+    private static void dropBlockEdits(MovementState state) {
+        state.getInputStates().remove(PathInput.LEFT_CLICK_BLOCK);
+        var clicked = state.getClickTarget();
+        var tags = clicked == null ? null : BlockStateInterface.getBlock(clicked).blockTags();
+        if (tags == null || !(tags.contains(BlockTags.DOORS) || tags.contains(BlockTags.FENCE_GATES))) {
+            state.getInputStates().remove(PathInput.RIGHT_CLICK_BLOCK);
+        }
     }
 
     protected boolean autoJumpInLiquid() {

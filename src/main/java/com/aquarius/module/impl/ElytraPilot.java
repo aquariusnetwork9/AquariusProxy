@@ -23,7 +23,11 @@ import com.aquarius.feature.player.ClickTarget;
 import com.aquarius.feature.player.Input;
 import com.aquarius.feature.player.InputRequest;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
+import com.aquarius.feature.pathfinder.goals.GoalOpenSky;
+import com.aquarius.feature.pathfinder.goals.GoalSafeWalk;
+import com.aquarius.feature.pathfinder.goals.GoalXZ;
 import com.aquarius.feature.player.World;
+import com.aquarius.mc.block.BlockPos;
 import com.aquarius.mc.block.LocalizedCollisionBox;
 import com.aquarius.mc.block.Direction;
 import com.aquarius.mc.dimension.DimensionRegistry;
@@ -45,6 +49,8 @@ import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 import org.geysermc.mcprotocollib.protocol.data.game.item.component.DataComponentTypes;
 import org.geysermc.mcprotocollib.protocol.data.game.item.component.Fireworks;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerCommandPacket;
+
+import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.List;
@@ -101,6 +107,7 @@ public class ElytraPilot extends Module {
     private static final int WALKOUT_LEG_BLOCKS = 48;
     private static final int WALKOUT_OPEN_SKY = 16;
     private static final int WALKOUT_TIMEOUT_TICKS = 1200;
+    private static final int SAFE_WALKOUT_TIMEOUT_TICKS = 2400;
     private static final int MAX_WALKOUT_ATTEMPTS = 4;
     private static final float HIGHWAY_FRONTIER_FACTOR = 0.7f;
     private static final int STOP_ACT_TIMEOUT_TICKS = 200;
@@ -185,6 +192,12 @@ public class ElytraPilot extends Module {
     private float rerouteYaw;
     private boolean haveReroute;
     private boolean baritoneStarted;
+    private boolean landWalkSafe;
+    private boolean roofChecked;
+    private boolean launching;
+    private boolean safeWalkRunway;
+    private String failure = "";
+    private @Nullable GoalSafeWalk safeWalk;
     private int landWalkTicks;
     private int hopTicks;
     private List<int[]> netherPath;
@@ -299,7 +312,12 @@ public class ElytraPilot extends Module {
 
     @Override
     public void onDisable() {
+        if (phase == Phase.WALKOUT || phase == Phase.LANDWALK) BARITONE.stop();
         reset();
+    }
+
+    public String lastFailure() {
+        return failure;
     }
 
     public String viewerPhase() {
@@ -339,6 +357,7 @@ public class ElytraPilot extends Module {
         CONFIG.client.extra.elytraPilot.enabled = true;
         syncEnabledFromConfig();
         reset();
+        failure = "";
         phase = CONFIG.client.extra.elytraPilot.ebounce ? Phase.BOUNCE : Phase.TAKEOFF;
     }
 
@@ -426,6 +445,10 @@ public class ElytraPilot extends Module {
         pinTicks = 0;
         walkoutTicks = 0;
         walkoutAttempts = 0;
+        roofChecked = false;
+        launching = false;
+        safeWalk = null;
+        baritoneStarted = false;
         loopCount = 0;
         walkoutFar = false;
         totemPops = 0;
@@ -593,6 +616,17 @@ public class ElytraPilot extends Module {
         }
         var pc = CACHE.getPlayerCache();
         boolean onGround = BOT.isOnGround();
+        if (!roofChecked && onGround) {
+            roofChecked = true;
+            if (underRoof(pc.getX(), pc.getY(), pc.getZ())) {
+                launching = !cfg.tripActive || MODULE.get(ElytraTrip.class).isDirectLeg();
+                safeWalkRunway = true;
+                baritoneStarted = false;
+                phase = Phase.WALKOUT;
+                return;
+            }
+        }
+        launching = false;
         boolean inLava = BOT.isTouchingLava();
         if (inLava && headInLava(pc.getX(), pc.getY(), pc.getZ())) {
             submitMove(false, true, false, false, desiredYaw(pc.getX(), pc.getZ()), cfg.relaunchPitchUp);
@@ -2115,6 +2149,7 @@ public class ElytraPilot extends Module {
     private void enterLandWalk() {
         phase = Phase.LANDWALK;
         baritoneStarted = false;
+        landWalkSafe = true;
         landWalkTicks = 0;
         BARITONE.stop();
         info("Landed near target — walking in with Baritone");
@@ -2126,9 +2161,15 @@ public class ElytraPilot extends Module {
         if (horiz <= cfg.arriveRadius) { BARITONE.stop(); onArrivedAtGoal("walked to target"); return; }
         if (!baritoneStarted) {
             int rsq = Math.max(1, cfg.arriveRadius * cfg.arriveRadius);
-            BARITONE.pathTo(new GoalNear(cfg.targetX, cfg.approxGroundY, cfg.targetZ, rsq));
+            safeWalk = landWalkSafe ? new GoalSafeWalk(new GoalXZ(cfg.targetX, cfg.targetZ), new BlockPos(cfg.targetX, 0, cfg.targetZ)) : null;
+            BARITONE.pathTo(safeWalk != null ? safeWalk : new GoalNear(cfg.targetX, cfg.approxGroundY, cfg.targetZ, rsq));
             baritoneStarted = true;
             landWalkTicks = 0;
+            return;
+        }
+        if (safeWalk != null && !BARITONE.isActive()) {
+            landWalkSafe = false;
+            baritoneStarted = false;
             return;
         }
         if (!BARITONE.isActive() || ++landWalkTicks > LANDWALK_TIMEOUT_TICKS) {
@@ -2158,6 +2199,12 @@ public class ElytraPilot extends Module {
 
     private void tickWalkout(double x, double y, double z) {
         if (!baritoneStarted) {
+            if (walkoutAttempts == 0 && underRoof(x, y, z)) {
+                info("Under a roof — walking outside first, without breaking blocks");
+                double[] ahead = unitToTarget(x, z);
+                startSafeWalkout(new GoalOpenSky(ahead[0], ahead[1]));
+                return;
+            }
             double[] u = unitToTarget(x, z);
             double ang = switch (walkoutAttempts % 4) {
                 case 1  -> Math.toRadians(50);
@@ -2173,26 +2220,37 @@ public class ElytraPilot extends Module {
             int wz = MathHelper.floorI(z + u[1] * WALKOUT_LEG_BLOCKS);
             int wy = Math.min(Math.max(MathHelper.floorI(y), 50), 95);
             BARITONE.pathTo(new GoalNear(wx, wy, wz, 12));
+            safeWalk = null;
+            safeWalkRunway = false;
             baritoneStarted = true;
             walkoutTicks = 0;
             return;
         }
         walkoutTicks++;
+        if (safeWalk != null) {
+            if (walkoutTicks < 5 || (BARITONE.isActive() && walkoutTicks <= SAFE_WALKOUT_TIMEOUT_TICKS)) return;
+            BARITONE.stop();
+            if (!underRoof(x, y, z)) {
+                info("Outside — taking off");
+                takeoffAgain();
+            } else if (safeWalkRunway) {
+                safeWalkRunway = false;
+                startSafeWalkout(new GoalOpenSky());
+            } else if (launching) {
+                abort("no way outside without breaking blocks — open a door or move the bot outside first");
+            } else {
+                baritoneStarted = false;
+                walkoutAttempts++;
+            }
+            return;
+        }
         if (walkoutTicks > 20 && !BOT.isFallFlying()
                 && clearAboveCount(x, y, z) >= WALKOUT_OPEN_SKY
                 && clearDistAhead(x, y + 2, z, desiredYaw(x, z), 8) >= 8
                 && (!walkoutFar || horizDist(x, z, loopX, loopZ) > 24)) {
             BARITONE.stop();
             info("Walked clear (open sky above at {}, {}, {}) — taking off again", (int) x, (int) y, (int) z);
-            lostEpisodes = 0;
-            lostFlightTicks = 0;
-            lostLogged = false;
-            healthyTicks = 0;
-            pinTicks = 0;
-            takeoffTicks = 0;
-            jumpToggle = false;
-            baritoneStarted = false;
-            phase = Phase.TAKEOFF;
+            takeoffAgain();
             return;
         }
         if ((walkoutTicks > 60 && !BARITONE.isActive()) || walkoutTicks > WALKOUT_TIMEOUT_TICKS) {
@@ -2200,6 +2258,29 @@ public class ElytraPilot extends Module {
             if (++walkoutAttempts >= MAX_WALKOUT_ATTEMPTS)
                 abort("could not walk clear of the terrain (after " + walkoutAttempts + " walk-out legs)");
         }
+    }
+
+    private boolean underRoof(double x, double y, double z) {
+        return !inNether() && GoalOpenSky.isRoofed(MathHelper.floorI(x), MathHelper.floorI(y), MathHelper.floorI(z));
+    }
+
+    private void startSafeWalkout(GoalOpenSky sky) {
+        safeWalk = new GoalSafeWalk(sky, null);
+        BARITONE.pathTo(safeWalk);
+        baritoneStarted = true;
+        walkoutTicks = 0;
+    }
+
+    private void takeoffAgain() {
+        lostEpisodes = 0;
+        lostFlightTicks = 0;
+        lostLogged = false;
+        healthyTicks = 0;
+        pinTicks = 0;
+        takeoffTicks = 0;
+        jumpToggle = false;
+        baritoneStarted = false;
+        phase = Phase.TAKEOFF;
     }
 
     private double[] unitToTarget(double x, double z) {
@@ -3232,6 +3313,7 @@ public class ElytraPilot extends Module {
     }
 
     private void abort(String why) {
+        failure = why;
         phase = Phase.DONE;
         lastFlightSuccess = false;
         endDetour();
