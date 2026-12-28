@@ -119,7 +119,7 @@ public class PluginManager {
             DISCORD.sendEmbedMessage(Embed.builder()
                 .title("Potential Plugins Found")
                 .description("""
-                External plugin JARs are not supported on the `linux` release channel.
+                External plugin JARs are not supported on the native (`linux` and `windows`) release channels.
 
                 To use plugins, switch to the `java` release channel:
 

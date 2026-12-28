@@ -88,6 +88,15 @@ def linux_native_get_version(config: LaunchConfig, api: GitHubAPI, target_versio
     rest_get_version(config, api, "AquariusProxy.zip", target_version)
 
 
+def windows_native_update_check(config: LaunchConfig, api: GitHubAPI):
+    rest_update_check(config, api, "AquariusProxy-windows.zip", "AquariusProxy.exe")
+
+
+def windows_native_get_version(config: LaunchConfig, api: GitHubAPI, target_version):
+    info(f"Getting version: {target_version}")
+    rest_get_version(config, api, "AquariusProxy-windows.zip", target_version)
+
+
 def git_read_version(config: LaunchConfig):
     try:
         info("> git rev-parse --short=8 HEAD")
@@ -113,12 +122,16 @@ def update_aquarius_exec(config, api):
                 java_update_check(config, api)
             elif config.release_channel.startswith("linux"):
                 linux_native_update_check(config, api)
+            elif config.release_channel.startswith("windows"):
+                windows_native_update_check(config, api)
         elif config.release_channel != "git" and config.version != config.local_version:
             info(f"Desired version is different from local version, attempting to download version: {config.version}")
             if config.release_channel.startswith("java"):
                 java_get_version(config, api, config.version)
             elif config.release_channel.startswith("linux"):
                 linux_native_get_version(config, api, config.version)
+            elif config.release_channel.startswith("windows"):
+                windows_native_get_version(config, api, config.version)
         else:
             info("Did not check for update, AutoUpdate is disabled")
         if config.release_channel == "git":

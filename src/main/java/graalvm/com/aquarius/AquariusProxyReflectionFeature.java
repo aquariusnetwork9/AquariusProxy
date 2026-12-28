@@ -20,7 +20,21 @@ public class AquariusProxyReflectionFeature extends AbstractGraalVMReflectionFea
             "com.aquarius.feature.queue.mcping",
             "com.aquarius.terminal",
             "com.aquarius.util.config",
-            "com.aquarius.via"
+            "com.aquarius.via",
+            "com.aquariusnetwork.sentry",
+            "net.aquariusnetwork.worldsaver",
+            "com.shallowplague.amethyst",
+            "com.aquarius.feature.viewer",
+            "com.aquarius.feature.chatschema",
+            "com.aquarius.feature.tasks",
+            "com.aquarius.feature.waypoints",
+            "com.aquarius.feature.whitelist",
+            "com.aquarius.feature.highways",
+            "com.aquarius.feature.litematica",
+            "com.aquarius.feature.pearlapi",
+            "com.aquarius.feature.replay",
+            "com.aquarius.module.impl",
+            "com.aquarius.plugin.api"
         ));
     }
 }

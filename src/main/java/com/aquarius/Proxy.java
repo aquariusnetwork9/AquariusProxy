@@ -149,8 +149,8 @@ public class Proxy {
             DEFAULT_LOG.warn("launch_config.json version: {} and embedded AquariusProxy version: {} do not match!", LAUNCH_CONFIG.version, exeReleaseVersion);
             var correctedVersion = "%s+%s.%s".formatted(
                 exeReleaseVersion.split("\\+")[0],
-                ImageInfo.inImageRuntimeCode() ? "linux" : "java",
-                exeReleaseVersion.split("\\+")[1]
+                ImageInfo.releasePlatform(),
+                exeReleaseVersion.split("\\+")[1].replaceFirst("^(java|linux|windows)\\.", "")
             );
             LAUNCH_CONFIG.version = correctedVersion;
             LAUNCH_CONFIG.local_version = correctedVersion;

@@ -24,7 +24,7 @@ def _version_looks_valid(ver: str) -> bool:
     return contains_semver or matches_git_ver_fmt
 
 def _valid_release_channel(channel: str) -> bool:
-    return channel.startswith("git") or channel.startswith("java") or channel.startswith("linux")
+    return channel.startswith(("git", "java", "linux", "windows"))
 
 class LaunchConfig:
 
@@ -93,8 +93,6 @@ class LaunchConfig:
         channel = self.release_channel
         if channel.endswith(".pre") or channel.endswith(".dev"):
             channel = channel[:-4]
-        java = channel.startswith("java")
-        linux = channel.startswith("linux")
-        if channel.find(".") == -1 or (not java and not linux):
+        if channel.find(".") == -1 or not channel.startswith(("java", "linux", "windows")):
             return "1.21.4"
         return channel[channel.find(".") + 1 :]

@@ -9043,6 +9043,597 @@
           "sun.misc.SignalHandler"
         ]
       }
+    },
+    {
+      "type": "com.aquarius.feature.viewer.ViewerConfig",
+      "fields": [
+        {
+          "name": "bindHost"
+        },
+        {
+          "name": "control"
+        },
+        {
+          "name": "enabled"
+        },
+        {
+          "name": "port"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.aquarius.feature.viewer.ViewerHttpHandler"
+    },
+    {
+      "type": "com.aquarius.feature.viewer.ViewerHttpHandler$ControlCommandRequest",
+      "fields": [
+        {
+          "name": "command"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.aquarius.feature.viewer.ViewerHttpServer$1"
+    },
+    {
+      "type": "com.aquarius.mc.block.PushReaction"
+    },
+    {
+      "type": "com.aquarius.module.impl.VillagerTrader$VillagerProfession",
+      "fields": [
+        {
+          "name": "ARMORER"
+        },
+        {
+          "name": "BUTCHER"
+        },
+        {
+          "name": "CARTOGRAPHER"
+        },
+        {
+          "name": "CLERIC"
+        },
+        {
+          "name": "FARMER"
+        },
+        {
+          "name": "FISHERMAN"
+        },
+        {
+          "name": "FLETCHER"
+        },
+        {
+          "name": "LEATHERWORKER"
+        },
+        {
+          "name": "LIBRARIAN"
+        },
+        {
+          "name": "MASON"
+        },
+        {
+          "name": "NITWIT"
+        },
+        {
+          "name": "NONE"
+        },
+        {
+          "name": "SHEPHERD"
+        },
+        {
+          "name": "TOOLSMITH"
+        },
+        {
+          "name": "WEAPONSMITH"
+        }
+      ]
+    },
+    {
+      "type": "io.netty.bootstrap.ServerBootstrap$1"
+    },
+    {
+      "type": "io.netty.bootstrap.ServerBootstrap$ServerBootstrapAcceptor"
+    },
+    {
+      "type": "io.netty.buffer.AbstractByteBufAllocator"
+    },
+    {
+      "type": "io.netty.channel.epoll.EpollServerSocketChannel",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "io.netty.handler.codec.http.HttpObjectAggregator"
+    },
+    {
+      "type": "io.netty.handler.codec.http.HttpServerCodec"
+    },
+    {
+      "type": "io.netty.util.internal.NativeLibraryUtil",
+      "methods": [
+        {
+          "name": "loadLibrary",
+          "parameterTypes": [
+            "java.lang.String",
+            "boolean"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "io.netty.util.internal.RefCnt",
+      "fields": [
+        {
+          "name": "value"
+        }
+      ]
+    },
+    {
+      "type": "java.util.Collections$EmptyList"
+    },
+    {
+      "type": "java.util.ImmutableCollections$List12"
+    },
+    {
+      "type": "dev.babbaj.pathfinder.PathSegment",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "boolean",
+            "long[]"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.IllegalArgumentException",
+      "jniAccessible": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "com.shallowplague.amethyst.AutoAmethystConfig",
+      "fields": [
+        {
+          "name": "collection"
+        },
+        {
+          "name": "deposit"
+        },
+        {
+          "name": "harvest"
+        },
+        {
+          "name": "internal"
+        },
+        {
+          "name": "movement"
+        },
+        {
+          "name": "stats"
+        },
+        {
+          "name": "tool"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.shallowplague.amethyst.AutoAmethystConfig$Collection",
+      "fields": [
+        {
+          "name": "boxMargin"
+        },
+        {
+          "name": "chaseTimeoutTicks"
+        },
+        {
+          "name": "enabled"
+        },
+        {
+          "name": "maxGoalsPerSweep"
+        },
+        {
+          "name": "nudgeHeight"
+        },
+        {
+          "name": "nudgeRadius"
+        },
+        {
+          "name": "nudgeRetryTicks"
+        },
+        {
+          "name": "nudgeStuckTicks"
+        },
+        {
+          "name": "nudgeTimeoutTicks"
+        },
+        {
+          "name": "pathGiveUpTicks"
+        },
+        {
+          "name": "retryCooldownTicks"
+        }
+      ]
+    },
+    {
+      "type": "com.shallowplague.amethyst.AutoAmethystConfig$Deposit",
+      "fields": [
+        {
+          "name": "breakTimeoutTicks"
+        },
+        {
+          "name": "chestSet"
+        },
+        {
+          "name": "chestX"
+        },
+        {
+          "name": "chestY"
+        },
+        {
+          "name": "chestZ"
+        },
+        {
+          "name": "collectRadius"
+        },
+        {
+          "name": "collectTimeoutTicks"
+        },
+        {
+          "name": "depositAtStacks"
+        },
+        {
+          "name": "enabled"
+        },
+        {
+          "name": "haulToChest"
+        },
+        {
+          "name": "maxPlaceAttempts"
+        },
+        {
+          "name": "maxStalledSteps"
+        },
+        {
+          "name": "maxSupplyTrips"
+        },
+        {
+          "name": "maxTravelDistance"
+        },
+        {
+          "name": "phaseTimeoutTicks"
+        },
+        {
+          "name": "placeTimeoutTicks"
+        },
+        {
+          "name": "posSet"
+        },
+        {
+          "name": "replaceWhenFull"
+        },
+        {
+          "name": "returnTolerance"
+        },
+        {
+          "name": "stepSettleTicks"
+        },
+        {
+          "name": "supplySet"
+        },
+        {
+          "name": "supplyX"
+        },
+        {
+          "name": "supplyY"
+        },
+        {
+          "name": "supplyZ"
+        },
+        {
+          "name": "triggerFreeSlots"
+        },
+        {
+          "name": "x"
+        },
+        {
+          "name": "y"
+        },
+        {
+          "name": "z"
+        }
+      ]
+    },
+    {
+      "type": "com.shallowplague.amethyst.AutoAmethystConfig$Harvest",
+      "fields": [
+        {
+          "name": "boxSet"
+        },
+        {
+          "name": "censusIntervalTicks"
+        },
+        {
+          "name": "enabled"
+        },
+        {
+          "name": "inputPriority"
+        },
+        {
+          "name": "interBreakDelayTicks"
+        },
+        {
+          "name": "maxBreakTicks"
+        },
+        {
+          "name": "maxConsecutiveFailures"
+        },
+        {
+          "name": "maxReach"
+        },
+        {
+          "name": "maxX"
+        },
+        {
+          "name": "maxY"
+        },
+        {
+          "name": "maxZ"
+        },
+        {
+          "name": "minMatureToHarvest"
+        },
+        {
+          "name": "minX"
+        },
+        {
+          "name": "minY"
+        },
+        {
+          "name": "minZ"
+        },
+        {
+          "name": "mode"
+        },
+        {
+          "name": "protectBuds"
+        },
+        {
+          "name": "requireLineOfSight"
+        },
+        {
+          "name": "revertWindowTicks"
+        },
+        {
+          "name": "scanIntervalTicks"
+        },
+        {
+          "name": "silkHarvestCluster"
+        },
+        {
+          "name": "silkHarvestLargeBud"
+        },
+        {
+          "name": "silkHarvestMediumBud"
+        },
+        {
+          "name": "silkHarvestSmallBud"
+        },
+        {
+          "name": "skipCooldownTicks"
+        },
+        {
+          "name": "unreachableCooldownTicks"
+        }
+      ]
+    },
+    {
+      "type": "com.shallowplague.amethyst.AutoAmethystConfig$Internal",
+      "fields": [
+        {
+          "name": "pathfinderClampActive"
+        },
+        {
+          "name": "savedAllowBreak"
+        },
+        {
+          "name": "savedAllowBreakAnyway"
+        },
+        {
+          "name": "savedAllowParkourPlace"
+        },
+        {
+          "name": "savedAllowPlace"
+        },
+        {
+          "name": "savedAllowSprint"
+        }
+      ]
+    },
+    {
+      "type": "com.shallowplague.amethyst.AutoAmethystConfig$Movement",
+      "fields": [
+        {
+          "name": "homeSet"
+        },
+        {
+          "name": "homeTolerance"
+        },
+        {
+          "name": "homeX"
+        },
+        {
+          "name": "homeY"
+        },
+        {
+          "name": "homeZ"
+        },
+        {
+          "name": "legTimeoutTicks"
+        },
+        {
+          "name": "maxTravelDistance"
+        },
+        {
+          "name": "returnHome"
+        },
+        {
+          "name": "sprint"
+        }
+      ]
+    },
+    {
+      "type": "com.shallowplague.amethyst.AutoAmethystConfig$Stats",
+      "fields": [
+        {
+          "name": "debug"
+        },
+        {
+          "name": "debugIntervalTicks"
+        },
+        {
+          "name": "logFile"
+        },
+        {
+          "name": "logRealCoords"
+        },
+        {
+          "name": "logToFile"
+        },
+        {
+          "name": "summaryIntervalTicks"
+        }
+      ]
+    },
+    {
+      "type": "com.shallowplague.amethyst.AutoAmethystConfig$Tool",
+      "fields": [
+        {
+          "name": "enabled"
+        },
+        {
+          "name": "noToolGraceTicks"
+        },
+        {
+          "name": "pauseWhenNoTool"
+        },
+        {
+          "name": "refuseSilkTouch"
+        },
+        {
+          "name": "swapAtDurabilityPercent"
+        }
+      ]
+    },
+    {
+      "type": "com.shallowplague.amethyst.AutoAmethystPlugin",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "io.netty.channel.socket.nio.NioDatagramChannel",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "io.netty.handler.codec.dns.DatagramDnsQueryEncoder"
+    },
+    {
+      "type": "io.netty.handler.timeout.ReadTimeoutHandler"
+    },
+    {
+      "type": "io.netty.resolver.dns.Cache$Entries"
+    },
+    {
+      "type": "io.netty.resolver.dns.DnsNameResolver$2"
+    },
+    {
+      "type": "io.netty.resolver.dns.DnsNameResolver$3"
+    },
+    {
+      "type": "io.netty.resolver.dns.DnsNameResolver$DnsResponseHandler"
+    },
+    {
+      "type": "net.aquariusnetwork.worldsaver.WorldSaverConfig",
+      "fields": [
+        {
+          "name": "enabled"
+        },
+        {
+          "name": "outputFolder"
+        },
+        {
+          "name": "safeGameRules"
+        },
+        {
+          "name": "saveContainers"
+        },
+        {
+          "name": "saveInQueue"
+        },
+        {
+          "name": "saveIntervalSeconds"
+        },
+        {
+          "name": "skipEmptyChunks"
+        },
+        {
+          "name": "worldName"
+        }
+      ],
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "net.aquariusnetwork.worldsaver.WorldSaverPlugin",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
     }
   ],
   "serialization": [
@@ -9283,6 +9874,105 @@
           "void*",
           "void*",
           "void*",
+          "void*",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "struct(jshort,jshort)"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "jshort",
+          "jint",
+          "struct(jshort,jshort)",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "jshort"
+        ]
+      },
+      {
+        "returnType": "void*",
+        "parameterTypes": [
+          "jint"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "jchar",
+          "jint",
+          "struct(jshort,jshort)",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "jint"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "void*",
+          "struct(jshort,jshort)",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": []
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "jint",
+          "void*",
+          "jint",
+          "jint",
+          "void*",
+          "jint",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "jint",
+          "void*"
+        ]
+      },
+      {
+        "returnType": "jint",
+        "parameterTypes": [
+          "void*",
+          "void*",
+          "jint",
           "void*",
           "void*"
         ]

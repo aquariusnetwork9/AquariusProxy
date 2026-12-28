@@ -140,5 +140,9 @@ public final class ImageInfo {
         }
         return false;
     }
-}
 
+    public static String releasePlatform() {
+        if (!inImageRuntimeCode()) return "java";
+        return System.getProperty("os.name").startsWith("Windows") ? "windows" : "linux";
+    }
+}

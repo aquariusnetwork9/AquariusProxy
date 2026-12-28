@@ -128,7 +128,7 @@ public class StatusCommand extends Command {
                                     : CONFIG.theme.success.discord())
                                : CONFIG.theme.error.discord())
                     .thumbnail(getThumbnailImage())
-                    .addField("Plugins", ImageInfo.inImageCode() ? "N/A (`java` required)" : toggleStr(CONFIG.plugins.enabled), true)
+                    .addField("Plugins", toggleStr(CONFIG.plugins.enabled) + (ImageInfo.inImageCode() ? " (built-in only)" : ""), true)
                     .addField("AutoDisconnect", toggleStr(MODULE.get(AutoDisconnect.class).isEnabled()), true)
                     .addField("AutoReconnect", toggleStr(MODULE.get(AutoReconnect.class).isEnabled()), true)
                     .addField("KillAura", toggleStr(MODULE.get(KillAura.class).isEnabled()), true)

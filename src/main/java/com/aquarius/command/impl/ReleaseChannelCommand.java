@@ -24,7 +24,7 @@ import static com.aquarius.Globals.*;
 import static java.util.Arrays.asList;
 
 public class ReleaseChannelCommand extends Command {
-    private static final List<String> PLATFORMS = asList("java", "linux");
+    private static final List<String> PLATFORMS = asList("java", "linux", "windows");
     private static final List<String> MINECRAFT_VERSIONS = asList(
         "1.12.2",
         "1.20.1",
@@ -53,7 +53,7 @@ public class ReleaseChannelCommand extends Command {
             .description("""
             Configures the current AutoUpdater release channel.
 
-            The release channel is a combination of a platform (java or linux) and a Minecraft protocol version.
+            The release channel is a combination of a platform (java, linux or windows) and a Minecraft protocol version.
             Append `pre` to opt into release-candidate prereleases, or `dev` to opt into unversioned dev builds
             published from dev/* branches (untested, no version bump per build).
             """)
@@ -164,6 +164,13 @@ public class ReleaseChannelCommand extends Command {
                 return;
             }
         }
+        if (platform.equals("windows") && !force && !validateWindowsPlatform()) {
+            c.getSource().getEmbed()
+                .title("Invalid Platform!")
+                .description("Invalid system for windows channel")
+                .errorColor();
+            return;
+        }
         LAUNCH_CONFIG.release_channel = platform + "." + minecraft_version;
         if (suffix != null) LAUNCH_CONFIG.release_channel += "." + suffix;
         c.getSource().getEmbed()
@@ -174,6 +181,10 @@ public class ReleaseChannelCommand extends Command {
     }
 
     private static final List<String> amd64CpuFlags = List.of("avx", "avx2", "bmi1", "bmi2", "fma", "sse4_1", "sse4_2", "ssse3");
+
+    private boolean validateWindowsPlatform() {
+        return System.getProperty("os.name").startsWith("Windows") && System.getProperty("os.arch").equals("amd64");
+    }
 
     private boolean validateLinuxPlatform() {
         if (LAUNCH_CONFIG.release_channel.startsWith("linux")) {

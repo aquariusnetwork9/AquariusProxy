@@ -10,24 +10,25 @@ from jdk_install import JavaInstallType, get_java_instance
 from launch_config import read_launch_config_file, LaunchConfig
 from launch_platform import get_public_ip, check_port_in_use
 from launch_platform import min_java_version
-from launch_platform import validate_linux_system
+from launch_platform import validate_linux_system, validate_windows_system
 from launcher_paths import CONFIG_FILE
 from log import info, error, critical_error, exception
 
 
 def setup_execute(config: LaunchConfig):
-    if validate_linux_system(config):  # otherwise we will always select java
+    native = "linux" if validate_linux_system(config) else "windows" if validate_windows_system() else None
+    if native:  # otherwise we will always select java
         while True:
             info("Select a AquariusProxy platform: (1/2)")
             info("More info: https://wiki.2b2t.vc/Setup/#release-channels")
             info("1. java")
-            info("2. linux (Recommended)")
+            info(f"2. {native}" + (" (Recommended)" if native == "linux" else ""))
             i1 = input("> ")
             if i1 == "1":
                 release_channel = "java"
                 break
             elif i1 == "2":
-                release_channel = "linux"
+                release_channel = native
                 break
             else:
                 error("Invalid input. Enter 1 or 2")
@@ -411,18 +412,21 @@ def setup_unattended(config):
             critical_error(f"Invalid ZENITH_MC_VERSION: {mc_version}. Must be formatted like: '1.21.4'")
         if os.getenv("ZENITH_PLATFORM") is not None:
             platform = os.getenv("ZENITH_PLATFORM").lower()
-            if platform not in ["java", "linux"]:
-                critical_error("Invalid ZENITH_PLATFORM. Must be one of: java, linux")
+            if platform not in ["java", "linux", "windows"]:
+                critical_error("Invalid ZENITH_PLATFORM. Must be one of: java, linux, windows")
             config.release_channel = platform + "." + mc_version
             if platform == "linux":
                 if not validate_linux_system(config):
                     critical_error("Cannot use linux on current system")
+            elif platform == "windows":
+                if not validate_windows_system():
+                    critical_error("Cannot use windows on current system")
             elif platform == "java":
                 java_instance = get_java_instance(min_java_version(config), install_type=JavaInstallType.AUTO_INSTALL)
                 if java_instance is None:
                     critical_error("Java not found and auto install failed")
             else:
-                critical_error("Invalid ZENITH_PLATFORM. Must be one of: java, linux")
+                critical_error("Invalid ZENITH_PLATFORM. Must be one of: java, linux, windows")
         else:
             config.release_channel = "java." + mc_version
             if validate_linux_system(config):

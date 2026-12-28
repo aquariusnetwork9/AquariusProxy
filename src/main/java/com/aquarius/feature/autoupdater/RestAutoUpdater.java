@@ -38,7 +38,7 @@ public class RestAutoUpdater extends AutoUpdater {
     }
 
     public boolean validReleaseChannel(final String in) {
-        return Stream.of("git", "java", "linux")
+        return Stream.of("git", "java", "linux", "windows")
             .anyMatch(in::startsWith);
     }
 

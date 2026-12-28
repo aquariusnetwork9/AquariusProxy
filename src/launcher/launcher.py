@@ -26,9 +26,7 @@ java24_addnl_args = """\
 java26_addnl_args = """\
 --enable-final-field-mutation=ALL-UNNAMED"""
 
-default_linux_xmx = 225
-
-default_linux_args = ""
+default_native_xmx = 225
 
 bootloop_threshold = 10
 bootloop_window = 60
@@ -45,19 +43,22 @@ def git_build():
         critical_exception("Error building application")
 
 
-def launch_linux(config):
-    if not (LAUNCH_DIR / "AquariusProxy").is_file():
-        critical_error("AquariusProxy executable not found")
-    if config.custom_jvm_args is not None and config.custom_jvm_args != "":
-        jvm_args = config.custom_jvm_args
-        # no default args to set yet
-        # if jvm_args.startswith("-Xmx") and len(jvm_args.split(" ")) == 1:
-        #     jvm_args += " " + default_linux_args
-    else:
-        jvm_args = default_linux_args
-    if "-Xmx" not in jvm_args:
-        jvm_args += f" -Xmx{default_linux_xmx}M"
-    command = f"{_quote_path(LAUNCH_DIR / 'AquariusProxy')} {jvm_args}"
+def native_args(custom):
+    # args saved for java would stop the native build from starting
+    args = (custom or "").split()
+    kept = [a for a in args if a.startswith(("-Xmx", "-Xms", "-Xmn", "-D"))]
+    if len(kept) != len(args):
+        info(f"Ignoring Java-only JVM args: {' '.join(a for a in args if a not in kept)}")
+    if not any(a.startswith("-Xmx") for a in kept):
+        kept.append(f"-Xmx{default_native_xmx}M")
+    return " ".join(kept)
+
+
+def launch_native(config, executable_name):
+    executable = LAUNCH_DIR / executable_name
+    if not executable.is_file():
+        critical_error(f"{executable_name} executable not found")
+    command = f"{_quote_path(executable)} {native_args(config.custom_jvm_args)}"
     info(f"> {command}")
     _record_launch()
     before = time.time()
@@ -160,7 +161,9 @@ def launcher_exec(config):
     elif config.release_channel.startswith("java"):
         launch_java(config)
     elif config.release_channel.startswith("linux"):
-        launch_linux(config)
+        launch_native(config, "AquariusProxy")
+    elif config.release_channel.startswith("windows"):
+        launch_native(config, "AquariusProxy.exe")
     else:
         critical_error(f"Invalid release channel: {config.release_channel}")
 

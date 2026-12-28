@@ -80,6 +80,13 @@ def validate_linux_system(config: LaunchConfig) -> bool:
         return False
 
 
+def validate_windows_system() -> bool:
+    try:
+        return get_platform_os() == OperatingSystem.WINDOWS and get_platform_arch() == CpuArch.AMD64
+    except Exception:
+        return False
+
+
 def validate_java_system(config: LaunchConfig, install_type) -> bool:
     java_version = min_java_version(config)
     import jdk_install
@@ -111,6 +118,8 @@ def validate_system_with_config(config: LaunchConfig) -> bool:
         return validate_java_system(config, jdk_install.JavaInstallType.AUTO_INSTALL)
     elif config.release_channel.startswith("linux"):
         return validate_linux_system(config)
+    elif config.release_channel.startswith("windows"):
+        return validate_windows_system()
     else:
         return False
 

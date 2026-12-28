@@ -276,7 +276,7 @@ graalvmNative {
             "-H:-ReduceImplicitExceptionStackTraceInformation",
             "--future-defaults=all",
             "-R:MaxHeapSize=225m",
-            "-march=x86-64-v3",
+            "-march=x86-64-v2",
             "--gc=serial",
             "-J-XX:MaxRAMPercentage=90",
 //          "--enable-monitoring=nmt,jfr",
@@ -285,6 +285,9 @@ graalvmNative {
         named("main") {
             javaLauncher = graalVMJavaLauncher
             imageName = "AquariusProxy"
+            buildArgs.addAll((findProperty("nativeArgs") as String?)?.split(" ") ?: emptyList())
+            // the nether router's dll commits memory from its own exception handler; ours would abort first
+            if (System.getProperty("os.name").startsWith("Windows")) buildArgs.add("-R:-InstallSegfaultHandler")
             mainClass = "com.aquarius.Proxy"
             quickBuild = false
             verbose = true
@@ -298,7 +301,7 @@ graalvmNative {
                 "-H:+UsePredicates",
                 "--future-defaults=all",
                 "-R:MaxHeapSize=200m",
-                "-march=x86-64-v3",
+                "-march=x86-64-v2",
                 "--gc=serial",
                 "-J-XX:MaxRAMPercentage=90",
 //                "--enable-monitoring=nmt,jfr",
@@ -342,7 +345,7 @@ graalvmNative {
                 "-H:+UsePredicates",
                 "--future-defaults=all",
                 "-R:MaxHeapSize=200m",
-                "-march=x86-64-v3",
+                "-march=x86-64-v2",
                 "--gc=serial",
                 "-J-XX:MaxRAMPercentage=90",
             )
