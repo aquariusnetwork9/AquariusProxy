@@ -6,7 +6,6 @@ import com.aquarius.feature.pathfinder.movement.CalculationContext;
 import com.aquarius.feature.player.World;
 import com.aquarius.mc.block.BlockPos;
 import com.aquarius.mc.block.BlockRegistry;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
@@ -33,7 +32,8 @@ final class TerrainGuide {
     private final float walk;
     private final float work;
 
-    private final Long2IntOpenHashMap index = new Long2IntOpenHashMap(1024);
+    /** Hash table from cube to its number, plus one. */
+    private int[] table = new int[4096];
     private long[] cube = new long[1024];
     private float[] cost = new float[1024];
     private int[] next = new int[1024];
@@ -64,7 +64,6 @@ final class TerrainGuide {
         this.startZ = startZ;
         this.walk = (float) (CONFIG.client.extra.pathfinder.allowSprint ? ActionCosts.SPRINT_ONE_BLOCK_COST : ActionCosts.WALK_ONE_BLOCK_COST);
         this.work = workPerBlock();
-        index.defaultReturnValue(-1);
     }
 
     /** Ticks to get one block ahead where there is no way yet, by digging or by building a bridge. */
@@ -153,7 +152,7 @@ final class TerrainGuide {
 
     private void relax(int cx, int cy, int cz, float total, int to) {
         long key = key(cx, cy, cz);
-        int i = index.get(key);
+        int i = find(key);
         if (i < 0) {
             i = count++;
             if (i == cube.length) {
@@ -163,8 +162,12 @@ final class TerrainGuide {
                 next = Arrays.copyOf(next, size);
                 settled = Arrays.copyOf(settled, size);
             }
-            index.put(key, i);
             cube[i] = key;
+            if (count * 2 > table.length) {
+                table = new int[table.length * 4];
+                for (int k = 0; k < i; k++) store(k);
+            }
+            store(i);
         } else if (settled[i] || cost[i] <= total) {
             return;
         }
@@ -229,7 +232,7 @@ final class TerrainGuide {
 
     private float[] lookAround(long key, int cx, int cy, int cz) {
         exits = 0;
-        int own = index.get(key);
+        int own = find(key);
         if (own >= 0 && settled[own] && next[own] < 0) return NONE;
         int links = map.links(cx, cy, cz, survey);
         for (int d = 0; d < DIRECTIONS; d++) {
@@ -247,7 +250,7 @@ final class TerrainGuide {
     private void addExit(int cx, int cy, int cz, float rate, float extra) {
         if (cy < 0 || cy >= layers()) return;
         int bx = (cx << SHIFT) + SIZE / 2, bz = (cz << SHIFT) + SIZE / 2;
-        int i = index.get(key(cx, cy, cz));
+        int i = find(key(cx, cy, cz));
         float rest = i >= 0 && settled[i] ? cost[i] : frontier == Float.MAX_VALUE ? Float.MAX_VALUE : Math.max(0, frontier - toStart(bx, bz));
         if (rest == Float.MAX_VALUE) return;
         exit[exits++] = bx;
@@ -258,6 +261,24 @@ final class TerrainGuide {
 
     int cubes() {
         return surveyed;
+    }
+
+    private static int spread(long key) {
+        key *= 0x9E3779B97F4A7C15L;
+        return (int) (key >>> 32);
+    }
+
+    private int find(long key) {
+        for (int at = spread(key) & table.length - 1; table[at] != 0; at = at + 1 & table.length - 1) {
+            if (cube[table[at] - 1] == key) return table[at] - 1;
+        }
+        return -1;
+    }
+
+    private void store(int i) {
+        int at = spread(cube[i]) & table.length - 1;
+        while (table[at] != 0) at = at + 1 & table.length - 1;
+        table[at] = i + 1;
     }
 
     private static long key(int cx, int cy, int cz) {

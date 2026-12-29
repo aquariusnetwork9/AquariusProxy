@@ -42,6 +42,27 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
 
     private static final int AIR_LEVELS = 4;
 
+    private boolean isDeep(int x, int y, int z) {
+        return MovementHelper.isWater(calcContext.getId(x, y, z)) && MovementHelper.isWater(calcContext.getId(x, y + 1, z));
+    }
+
+    private int airLevel(float held) {
+        return (int) Math.min(AIR_LEVELS, held / calcContext.endurance.dive * AIR_LEVELS);
+    }
+
+    private static long atLevel(long hash, int level) {
+        return hash ^ level * 0x9E3779B97F4A7C15L;
+    }
+
+    /** Whether some other way gets there no later and with at least as much air. */
+    private boolean isBeaten(long hash, int level, float cost) {
+        for (; level >= 0; level--) {
+            var other = nodeIfPresent(atLevel(hash, level));
+            if (other != null && other.cost <= cost) return true;
+        }
+        return false;
+    }
+
     /** Air used up by the time the bot gets to the start, which may be the end of the path it is still on. */
     private float heldAtStart() {
         if (!calcContext.endurance.canSwim || !MovementHelper.isWater(calcContext.getId(startX, startY + 1, startZ))) return 0;
@@ -168,9 +189,15 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                     continue;
                 }
                 boolean skip = false;
-                if (moves.leastCost > 0 && !canSwim) {
-                    PathNode known = nodeIfPresent(BlockPos.longHash(newX, currentNode.y() + moves.yOffset, newZ));
+                if (moves.leastCost > 0) {
                     float least = isFavoring ? moves.leastCost * (float) calcContext.backtrackCostFavoringCoefficient : moves.leastCost;
+                    int newY = currentNode.y() + moves.yOffset;
+                    long there = BlockPos.longHash(newX, newY, newZ);
+                    if (canSwim && isDeep(newX, newY, newZ)) {
+                        if (isBeaten(there, airLevel(currentNode.held + least), currentNode.cost + least)) continue;
+                        there = 0;
+                    }
+                    PathNode known = there == 0 ? null : nodeIfPresent(there);
                     skip = known != null && known.cost - (currentNode.cost + least) <= minimumImprovement;
                     if (skip) {
                         if (!CHECK_SKIPS) continue;
@@ -196,7 +223,7 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                 float held = 0;
                 if (calcContext.endurance.canSwim && MovementHelper.isWater(calcContext.getId(res.x, res.y, res.z))) {
                     held = currentNode.held + actionCost;
-                    deep = MovementHelper.isWater(calcContext.getId(res.x, res.y + 1, res.z));
+                    deep = isDeep(res.x, res.y, res.z);
                     if (deep) {
                         float drowning = calcContext.endurance.drown(held) - calcContext.endurance.drown(currentNode.held);
                         if (drowning > 0) {
@@ -223,11 +250,15 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                     continue;
                 }
                 long hashCode = BlockPos.longHash(res.x, res.y, res.z);
-                // the quickest way down here may leave no air to go on, so keep a slower one with more air as well
-                if (deep) hashCode ^= (long) Math.min(AIR_LEVELS, held / calcContext.endurance.dive * AIR_LEVELS) * 0x9E3779B97F4A7C15L;
                 if (isFavoring) {
                     // see issue #18
                     actionCost = (float) (actionCost * favoring.calculate(hashCode));
+                }
+                // the quickest way down here may leave no air to go on, so keep a slower one with more air as well
+                if (deep) {
+                    int level = airLevel(held);
+                    if (level > 0 && isBeaten(hashCode, level - 1, currentNode.cost + actionCost)) continue;
+                    hashCode = atLevel(hashCode, level);
                 }
                 PathNode neighbor = getNodeAtPosition(res.x, res.y, res.z, hashCode);
                 var tentativeCost = currentNode.cost + actionCost;
