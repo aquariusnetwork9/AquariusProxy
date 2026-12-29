@@ -27,6 +27,10 @@ public final class GoalSafeWalk implements Goal {
         return target.heuristic(x, y, z);
     }
 
+    public Goal target() {
+        return target;
+    }
+
     public @Nullable BlockPos targetPos() {
         return targetPos;
     }

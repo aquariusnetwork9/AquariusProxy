@@ -6,6 +6,8 @@ import com.aquarius.feature.pathfinder.util.PathCalculationResult;
 import com.aquarius.mc.block.BlockPos;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.Optional;
 
 import static com.aquarius.Globals.PATH_LOG;
@@ -26,6 +28,8 @@ public abstract class AbstractNodeCostSearch {
     private final Long2ObjectOpenHashMap<PathNode> map;
 
     protected PathNode startNode;
+
+    protected @Nullable TerrainGuide guide;
 
     protected PathNode mostRecentConsidered;
 
@@ -143,10 +147,26 @@ public abstract class AbstractNodeCostSearch {
     protected PathNode getNodeAtPosition(int x, int y, int z, long hashCode) {
         PathNode node = map.get(hashCode);
         if (node == null) {
-            node = new PathNode(x, y, z, goal);
+            node = new PathNode(x, y, z, estimate(x, y, z));
             map.put(hashCode, node);
         }
         return node;
+    }
+
+    private float estimate(int x, int y, int z) {
+        float straight = (float) goal.heuristic(x, y, z);
+        if (Float.isNaN(straight)) {
+            throw new IllegalStateException(goal + " calculated implausible heuristic");
+        }
+        return guide == null ? straight : guide.estimate(x, y, z, straight);
+    }
+
+    /** Forgets everything looked at so far and searches again with a better estimate. */
+    protected void restartWith(TerrainGuide guide) {
+        this.guide = guide;
+        map.clear();
+        startNode = getNodeAtPosition(startX, startY, startZ, BlockPos.longHash(startX, startY, startZ));
+        startNode.cost = 0;
     }
 
     protected PathNode nodeIfPresent(long hashCode) {

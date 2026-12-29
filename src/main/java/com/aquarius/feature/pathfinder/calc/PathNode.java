@@ -40,13 +40,10 @@ public final class PathNode {
      */
     public int heapPosition;
 
-    public PathNode(int x, int y, int z, Goal goal) {
+    public PathNode(int x, int y, int z, float estimatedCostToGoal) {
         this.previous = null;
         this.cost = (float) ActionCosts.COST_INF;
-        this.estimatedCostToGoal = (float) goal.heuristic(x, y, z);
-        if (Float.isNaN(estimatedCostToGoal)) {
-            throw new IllegalStateException(goal + " calculated implausible heuristic");
-        }
+        this.estimatedCostToGoal = estimatedCostToGoal;
         this.heapPosition = -1;
         this.pos = BlockPos.asLong(x, y, z);
     }

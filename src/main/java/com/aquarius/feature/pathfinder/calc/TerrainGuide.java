@@ -1,0 +1,308 @@
+package com.aquarius.feature.pathfinder.calc;
+
+import com.aquarius.feature.pathfinder.goals.*;
+import com.aquarius.feature.pathfinder.movement.ActionCosts;
+import com.aquarius.feature.pathfinder.movement.CalculationContext;
+import com.aquarius.feature.player.World;
+import com.aquarius.mc.block.BlockPos;
+import com.aquarius.mc.block.BlockRegistry;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import org.jspecify.annotations.Nullable;
+
+import java.util.Arrays;
+
+import static com.aquarius.Globals.CONFIG;
+import static com.aquarius.feature.pathfinder.calc.TerrainMap.*;
+
+/**
+ * How far it really is to the goal, roughly: a search over the cubes of {@link TerrainMap} from the goal back to the start.
+ * The block by block search uses it as its estimate, so it follows the tunnel instead of pushing against the wall.
+ * Beyond the terrain the bot has seen it falls back to the straight line.
+ */
+final class TerrainGuide {
+    private static final int MAX_CUBES = Integer.getInteger("aquarius.pathfinder.guideCubes", 12000);
+    private static final float DIAGONAL = (float) Math.sqrt(2);
+    private static final float CLIMB = 12, DROP = 4;
+
+    private final TerrainMap map = TerrainMap.INSTANCE;
+    private final Survey survey = new Survey();
+    private final Goal goal;
+    private final CalculationContext context;
+    private final int startX, startZ;
+    private final float walk;
+    private final float work;
+
+    private final Long2IntOpenHashMap index = new Long2IntOpenHashMap(1024);
+    private long[] cube = new long[1024];
+    private float[] cost = new float[1024];
+    private int[] next = new int[1024];
+    private boolean[] settled = new boolean[1024];
+    private int count;
+
+    private float[] heapKey = new float[1024];
+    private long[] heapItem = new long[1024];
+    private int heapSize;
+
+    /** The goal is in terrain that is loaded now, so there is no reason to stop at the edge of it. */
+    boolean goalLoaded;
+    private float frontier;
+    private int surveyed;
+
+    /** The ways out of the cubes asked about lately, four numbers each: x, z, cost from there, cost per block to get there. */
+    private static final int RECENT = 1024;
+    private static final float[] NONE = {};
+    private final long[] recentCube = new long[RECENT];
+    private final float[][] recentExits = new float[RECENT][];
+    private final float[] exit = new float[(DIRECTIONS + 1) * 4];
+    private int exits;
+
+    private TerrainGuide(Goal goal, CalculationContext context, int startX, int startZ) {
+        this.goal = goal;
+        this.context = context;
+        this.startX = startX;
+        this.startZ = startZ;
+        this.walk = (float) (CONFIG.client.extra.pathfinder.allowSprint ? ActionCosts.SPRINT_ONE_BLOCK_COST : ActionCosts.WALK_ONE_BLOCK_COST);
+        this.work = workPerBlock();
+        index.defaultReturnValue(-1);
+    }
+
+    /** Ticks to get one block ahead where there is no way yet, by digging or by building a bridge. */
+    private float workPerBlock() {
+        double least = ActionCosts.COST_INF;
+        if (!context.noEdits && context.allowBreak) {
+            var rock = World.getCurrentDimension().name().contains("nether") ? BlockRegistry.NETHERRACK : BlockRegistry.STONE;
+            double speed = context.toolSet.getStrVsBlock(rock);
+            if (speed > 0) least = 2 * (1 / speed + context.breakBlockAdditionalCost) + walk;
+        }
+        if (context.hasThrowaway) least = Math.min(least, CONFIG.client.extra.pathfinder.blockPlacementPenalty + ActionCosts.SNEAK_ONE_BLOCK_COST);
+        return (float) least;
+    }
+
+    static @Nullable TerrainGuide to(Goal goal, CalculationContext context, int x, int y, int z) {
+        var target = goal instanceof GoalSafeWalk safe ? safe.target() : goal;
+        if (!(target instanceof PosGoal) && !(target instanceof GoalXZ)) return null;
+        var guide = new TerrainGuide(goal, context, x, z);
+        long t = System.nanoTime();
+        boolean ok = guide.build(target, x, y, z);
+        if (Boolean.getBoolean("aquarius.pathfinder.guideLog")) System.out.printf("GUIDE ok=%b cubes=%d known=%d sections=%d us=%d work=%.0f%n", ok, guide.surveyed, guide.count, guide.survey.read(), (System.nanoTime() - t) / 1000, guide.work);
+        return ok ? guide : null;
+    }
+
+    private boolean build(Goal target, int x, int y, int z) {
+        int goalX = target instanceof GoalXZ xz ? xz.x() : ((PosGoal) target).getGoalPos().x();
+        int goalZ = target instanceof GoalXZ xz ? xz.z() : ((PosGoal) target).getGoalPos().z();
+        goalLoaded = World.isChunkLoadedBlockPos(goalX, goalZ);
+        if (goalLoaded) {
+            if (target instanceof PosGoal at) relax(goalX >> SHIFT, layer(at.getGoalPos().y()), goalZ >> SHIFT, 0, -1);
+            else for (int cy = 0; cy < layers(); cy++) if ((map.links(goalX >> SHIFT, cy, goalZ >> SHIFT, survey) & HAS_FLOOR) != 0) relax(goalX >> SHIFT, cy, goalZ >> SHIFT, 0, -1);
+        } else {
+            addRim(y);
+        }
+        long start = key(x >> SHIFT, layer(y), z >> SHIFT);
+        float enough = Float.MAX_VALUE;
+        while (heapSize > 0 && surveyed < MAX_CUBES) {
+            frontier = heapKey[1];
+            if (frontier > enough) break;
+            long item = pop();
+            if (item < 0) {
+                openRim(-item - 1);
+                continue;
+            }
+            int i = (int) item;
+            if (settled[i]) continue;
+            settled[i] = true;
+            surveyed++;
+            if (cube[i] == start) enough = frontier + 4 * SIZE * walk;
+            expand(i);
+        }
+        if (heapSize == 0) frontier = Float.MAX_VALUE;
+        return enough != Float.MAX_VALUE;
+    }
+
+    private void expand(int i) {
+        int cx = cubeX(cube[i]), cy = cubeY(cube[i]), cz = cubeZ(cube[i]);
+        for (int d = 0; d < DIRECTIONS; d++) {
+            // the cube that would walk in this direction to get here
+            int fx = cx - DX[d], fy = cy - DY[d], fz = cz - DZ[d];
+            if (fy < 0 || fy >= layers()) continue;
+            int links = map.links(fx, fy, fz, survey);
+            if (links == 0) continue;
+            boolean open = (links & 1 << d) != 0;
+            if (!open && (work >= ActionCosts.COST_INF || d >= 4 && d < UP)) continue;
+            float step = SIZE * (open ? walk : work) + rise(d);
+            int to = i;
+            float total = cost[i] + step;
+            int after = next[i];
+            if (open && after >= 0 && d < UP) {
+                int ax = cubeX(cube[after]) - fx, az = cubeZ(cube[after]) - fz;
+                // two steps around a corner are really one diagonal
+                if (Math.abs(ax) == 1 && Math.abs(az) == 1 && cost[i] - cost[after] < SIZE * walk + CLIMB + 1) {
+                    total = Math.min(total, cost[after] + SIZE * walk * DIAGONAL + rise(d));
+                    to = after;
+                }
+            }
+            relax(fx, fy, fz, total, to);
+        }
+    }
+
+    private static float rise(int d) {
+        return DY[d] > 0 ? CLIMB : DY[d] < 0 ? DROP : 0;
+    }
+
+    private void relax(int cx, int cy, int cz, float total, int to) {
+        long key = key(cx, cy, cz);
+        int i = index.get(key);
+        if (i < 0) {
+            i = count++;
+            if (i == cube.length) {
+                int size = i * 2;
+                cube = Arrays.copyOf(cube, size);
+                cost = Arrays.copyOf(cost, size);
+                next = Arrays.copyOf(next, size);
+                settled = Arrays.copyOf(settled, size);
+            }
+            index.put(key, i);
+            cube[i] = key;
+        } else if (settled[i] || cost[i] <= total) {
+            return;
+        }
+        cost[i] = total;
+        next[i] = to;
+        push(total + toStart((cx << SHIFT) + SIZE / 2, (cz << SHIFT) + SIZE / 2), i);
+    }
+
+    /** Where the seen terrain ends, the straight line takes over. Columns are only looked at when they are next in line. */
+    private void addRim(int y) {
+        for (int chunkX = (startX >> 4) - RIM_CHUNKS; chunkX <= (startX >> 4) + RIM_CHUNKS; chunkX++) {
+            for (int chunkZ = (startZ >> 4) - RIM_CHUNKS; chunkZ <= (startZ >> 4) + RIM_CHUNKS; chunkZ++) {
+                int per = 16 >> SHIFT;
+                if (!map.seen(chunkX * per, chunkZ * per)) continue;
+                for (int d = 0; d < 4; d++) {
+                    if (map.seen((chunkX + DX[d]) * per, (chunkZ + DZ[d]) * per)) continue;
+                    for (int k = 0; k < per; k++) {
+                        int cx = chunkX * per + (DX[d] > 0 ? per - 1 : DX[d] < 0 ? 0 : k), cz = chunkZ * per + (DZ[d] > 0 ? per - 1 : DZ[d] < 0 ? 0 : k);
+                        int bx = (cx << SHIFT) + SIZE / 2, bz = (cz << SHIFT) + SIZE / 2;
+                        push((float) goal.heuristic(bx, y, bz) + toStart(bx, bz), -key(cx, 0, cz) - 1);
+                    }
+                }
+            }
+        }
+    }
+
+    private static final int RIM_CHUNKS = 48;
+
+    private void openRim(long column) {
+        int cx = cubeX(column), cz = cubeZ(column);
+        for (int cy = 0; cy < layers(); cy++) {
+            if ((map.links(cx, cy, cz, survey) & HAS_FLOOR) == 0) continue;
+            relax(cx, cy, cz, (float) goal.heuristic((cx << SHIFT) + SIZE / 2, bottom(cy) + SIZE / 2, (cz << SHIFT) + SIZE / 2), -1);
+        }
+    }
+
+    private float toStart(int x, int z) {
+        return octile(x - startX, z - startZ) * walk;
+    }
+
+    private static float octile(float dx, float dz) {
+        dx = Math.abs(dx);
+        dz = Math.abs(dz);
+        return Math.max(dx, dz) + (DIAGONAL - 1) * Math.min(dx, dz);
+    }
+
+    /** Never less than the straight line. */
+    float estimate(int x, int y, int z, float straight) {
+        int cx = x >> SHIFT, cy = layer(y), cz = z >> SHIFT;
+        long key = key(cx, cy, cz);
+        int slot = (cx * 31 + cz) * 31 + cy & RECENT - 1;
+        var ways = recentExits[slot];
+        if (ways == null || recentCube[slot] != key) {
+            recentCube[slot] = key;
+            recentExits[slot] = ways = lookAround(key, cx, cy, cz);
+        }
+        if (ways.length == 0) return straight;
+        float least = Float.MAX_VALUE;
+        for (int e = 0; e < ways.length; e += 4) least = Math.min(least, ways[e + 2] + octile(ways[e] - x, ways[e + 1] - z) * ways[e + 3]);
+        return Math.max(straight, least);
+    }
+
+    private float[] lookAround(long key, int cx, int cy, int cz) {
+        exits = 0;
+        int own = index.get(key);
+        if (own >= 0 && settled[own] && next[own] < 0) return NONE;
+        int links = map.links(cx, cy, cz, survey);
+        for (int d = 0; d < DIRECTIONS; d++) {
+            boolean open = (links & 1 << d) != 0;
+            if (!open && (work >= ActionCosts.COST_INF || d >= 4 && d < UP)) continue;
+            addExit(cx + DX[d], cy + DY[d], cz + DZ[d], open ? walk : work, rise(d) + (d < UP ? 0 : SIZE * (open ? walk : work)));
+        }
+        if (own >= 0 && settled[own] && next[own] >= 0) {
+            long to = cube[next[own]];
+            addExit(cubeX(to), cubeY(to), cubeZ(to), walk, 0);
+        }
+        return Arrays.copyOf(exit, exits);
+    }
+
+    private void addExit(int cx, int cy, int cz, float rate, float extra) {
+        if (cy < 0 || cy >= layers()) return;
+        int bx = (cx << SHIFT) + SIZE / 2, bz = (cz << SHIFT) + SIZE / 2;
+        int i = index.get(key(cx, cy, cz));
+        float rest = i >= 0 && settled[i] ? cost[i] : frontier == Float.MAX_VALUE ? Float.MAX_VALUE : Math.max(0, frontier - toStart(bx, bz));
+        if (rest == Float.MAX_VALUE) return;
+        exit[exits++] = bx;
+        exit[exits++] = bz;
+        exit[exits++] = rest + extra;
+        exit[exits++] = rate;
+    }
+
+    int cubes() {
+        return surveyed;
+    }
+
+    private static long key(int cx, int cy, int cz) {
+        return BlockPos.asLong(cx, cy, cz) & Long.MAX_VALUE;
+    }
+
+    private static int cubeX(long key) {
+        return BlockPos.getX(key << 1 >> 1);
+    }
+
+    private static int cubeY(long key) {
+        return BlockPos.getY(key);
+    }
+
+    private static int cubeZ(long key) {
+        return BlockPos.getZ(key);
+    }
+
+    private void push(float key, long item) {
+        if (++heapSize == heapKey.length) {
+            heapKey = Arrays.copyOf(heapKey, heapSize * 2);
+            heapItem = Arrays.copyOf(heapItem, heapSize * 2);
+        }
+        int i = heapSize;
+        for (; i > 1 && heapKey[i >> 1] > key; i >>= 1) {
+            heapKey[i] = heapKey[i >> 1];
+            heapItem[i] = heapItem[i >> 1];
+        }
+        heapKey[i] = key;
+        heapItem[i] = item;
+    }
+
+    private long pop() {
+        long top = heapItem[1];
+        float key = heapKey[heapSize];
+        long item = heapItem[heapSize--];
+        int i = 1;
+        while (i * 2 <= heapSize) {
+            int child = i * 2;
+            if (child < heapSize && heapKey[child + 1] < heapKey[child]) child++;
+            if (heapKey[child] >= key) break;
+            heapKey[i] = heapKey[child];
+            heapItem[i] = heapItem[child];
+            i = child;
+        }
+        heapKey[i] = key;
+        heapItem[i] = item;
+        return top;
+    }
+}

@@ -12,6 +12,7 @@ import com.aquarius.feature.player.World;
 import com.aquarius.mc.block.BlockPos;
 import com.aquarius.mc.block.BlockRegistry;
 
+import java.util.Arrays;
 import java.util.Optional;
 
 import static com.aquarius.Globals.PATH_LOG;
@@ -19,6 +20,13 @@ import static com.aquarius.Globals.PATH_LOG;
 public class AStarPathFinder extends AbstractNodeCostSearch {
     private static final int MAX_MAP_SIZE = 1_000_000;
     private static final long SAFE_WALK_TIMEOUT_MS = 5000;
+    private static final int GUIDE_AFTER = Integer.getInteger("aquarius.pathfinder.guideAfter", 1500);
+    private static final int FLOOD_AFTER = Integer.getInteger("aquarius.pathfinder.floodAfter", 256);
+    private static final int FLOOD_EVERY = 32;
+    private static final int FLOOD_SPOTS = 12;
+    private static final int FLOOD_EASE = Integer.getInteger("aquarius.pathfinder.floodEase", 2000);
+    private static final int FLOOD_UNTIL = Integer.getInteger("aquarius.pathfinder.floodUntil", 40000);
+    public static long floods, noWays, wrongNoWays, guides, guideMicros, guideCubes;
     private static final boolean CHECK_SKIPS = Boolean.getBoolean("aquarius.pathfinder.checkSkips");
     public static long skipped, wrongSkips;
     private final Favoring favoring;
@@ -64,6 +72,8 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
         int pathingMaxChunkBorderFetch = 50;
         float minimumImprovement = MIN_IMPROVEMENT;
         Moves[] allMoves = Moves.values();
+        GoalFlood flood = null;
+        boolean noWay = false;
         while (!openSet.isEmpty() && numEmptyChunk < pathingMaxChunkBorderFetch && !cancelRequested && mapSize() < MAX_MAP_SIZE) {
             if ((numNodes & (timeCheckInterval - 1)) == 0) { // only call this once every 64 nodes (about half a millisecond)
                 long now = System.currentTimeMillis(); // since nanoTime is slow on windows (takes many microseconds)
@@ -76,11 +86,42 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
 //                    Thread.sleep(Baritone.settings().slowPathTimeDelayMS.value);
 //                } catch (InterruptedException ignored) {}
 //            }
+            if (numNodes == FLOOD_AFTER) {
+                flood = GoalFlood.from(goal, calcContext);
+                if (flood != null) floods++;
+            }
+            if (flood != null && numNodes % FLOOD_EVERY == 0) {
+                var verdict = flood.spread(numNodes < FLOOD_EASE ? FLOOD_SPOTS : FLOOD_SPOTS / 6, pos -> nodeIfPresent(pos) != null);
+                if (verdict != GoalFlood.Verdict.OPEN || numNodes >= FLOOD_UNTIL) flood = null;
+                if (verdict == GoalFlood.Verdict.NO_WAY) {
+                    noWay = true;
+                    noWays++;
+                    if (!CHECK_SKIPS) break;
+                }
+            }
+            if (numNodes == GUIDE_AFTER && !calcContext.noEdits) {
+                long t = System.nanoTime();
+                var guide = TerrainGuide.to(goal, calcContext, startX, startY, startZ);
+                guides++;
+                guideMicros += (System.nanoTime() - t) / 1000;
+                if (guide != null) {
+                    guideCubes += guide.cubes();
+                    if (guide.goalLoaded) pathingMaxChunkBorderFetch = Integer.MAX_VALUE;
+                    restartWith(guide);
+                    openSet = new BinaryHeapOpenSet();
+                    openSet.insert(startNode);
+                    closest = startNode;
+                    failing = true;
+                    Arrays.fill(bestHeuristicSoFar, startNode.estimatedCostToGoal);
+                    Arrays.fill(bestSoFar, startNode);
+                }
+            }
             PathNode currentNode = openSet.removeLowest();
             mostRecentConsidered = currentNode;
             numNodes++;
             if (currentNode.estimatedCostToGoal < closest.estimatedCostToGoal) closest = currentNode;
             if (goal.isInGoal(currentNode.x(), currentNode.y(), currentNode.z())) {
+                if (noWay) wrongNoWays++;
                 PATH_LOG.info("Calculated path to goal in {}ms, {} movements considered", System.currentTimeMillis() - startTime, numMovementsConsidered);
                 return Optional.of(new Path(realStart, startNode, currentNode, numNodes, goal, calcContext));
             }
@@ -174,6 +215,7 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
         if (cancelRequested) {
             return Optional.empty();
         }
+        if (noWay) PATH_LOG.info("There is no way to {}, {} spots checked in {}ms", goal, numNodes, System.currentTimeMillis() - startTime);
         if (fullSearch != null) {
             PATH_LOG.info("No way without breaking blocks, {} spots checked in {}ms", numNodes, System.currentTimeMillis() - startTime);
             fullSearch.noWay(fullSearch.targetPos() == null ? null : new BlockPos(closest.x(), closest.y(), closest.z()));

@@ -6,6 +6,7 @@ import com.aquarius.Proxy;
 import com.aquarius.cache.CacheResetType;
 import com.aquarius.cache.CachedData;
 import com.aquarius.event.client.ClientTickEvent;
+import com.aquarius.feature.pathfinder.calc.TerrainMap;
 import com.aquarius.feature.player.tickable.block_entity.TickableBlockEntity;
 import com.aquarius.mc.block.BlockPos;
 import com.aquarius.mc.dimension.DimensionData;
@@ -159,6 +160,7 @@ public class ChunkCache implements CachedData {
             int currentBlockId = chunkSection.getBlock(relativeX, relativeY, relativeZ);
             chunkSection.setBlock(relativeX, relativeY, relativeZ, blockStateId);
             if (currentBlockId != blockStateId) {
+                TerrainMap.INSTANCE.blockChanged(x, y, z);
                 removeInvalidTickableBlockEntity(x, y, z, blockStateId);
             }
             handleBlockUpdateBlockEntity(blockStateId, relativeX, y, relativeZ, chunk);
@@ -404,6 +406,7 @@ public class ChunkCache implements CachedData {
         // chunk reset, i.e. from changing worlds
         this.cache.clear();
         Arrays.fill(nearby, null);
+        TerrainMap.INSTANCE.clear();
         this.tickableBlockEntities.clear();
         this.isRaining = false;
         this.thunderStrength = 0.0f;
@@ -450,6 +453,7 @@ public class ChunkCache implements CachedData {
         );
         this.cache.put(pos, chunk);
         nearby[nearbySlot(chunkX, chunkZ)] = chunk;
+        TerrainMap.INSTANCE.chunkLoaded(chunkX, chunkZ);
         removeTickableBlockEntitiesInChunk(chunkX, chunkZ); // might be incorrect
     }
 
