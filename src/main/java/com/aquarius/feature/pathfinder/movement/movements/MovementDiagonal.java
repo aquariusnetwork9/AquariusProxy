@@ -129,7 +129,8 @@ public class MovementDiagonal extends Movement {
             multiplier += context.walkOnWaterOnePenalty * SQRT_2;
         }
         Block fromDownBlock = BlockStateInterface.getBlock(fromDown);
-        if (fromDownBlock == BlockRegistry.LADDER || fromDownBlock == BlockRegistry.VINE) {
+        if (fromDownBlock == BlockRegistry.LADDER || fromDownBlock == BlockRegistry.VINE
+            || Openables.isOpenHatch(x, y - 1, z) || Openables.isIronDoor(x, y, z)) {
             return;
         }
         if (fromDownBlock == BlockRegistry.SOUL_SAND) {

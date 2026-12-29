@@ -97,7 +97,7 @@ public class MovementAscend extends Movement {
         }
         int srcDown = context.getId(x, y - 1, z);
         Block srcDownBlock = BlockStateInterface.getBlock(srcDown);
-        if (srcDownBlock == BlockRegistry.LADDER || srcDownBlock == BlockRegistry.VINE) {
+        if (srcDownBlock == BlockRegistry.LADDER || srcDownBlock == BlockRegistry.VINE || Openables.isOpenHatch(x, y - 1, z)) {
             return COST_INF;
         }
         // we can jump from soul sand, but not from a bottom slab

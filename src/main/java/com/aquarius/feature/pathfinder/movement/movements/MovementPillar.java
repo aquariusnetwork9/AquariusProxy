@@ -15,6 +15,7 @@ import com.aquarius.mc.block.BlockTags;
 import lombok.ToString;
 import org.cloudburstmc.math.vector.Vector3d;
 
+import java.util.List;
 import java.util.Set;
 
 import static com.aquarius.Globals.BARITONE;
@@ -46,11 +47,12 @@ public class MovementPillar extends Movement {
             || fromBlock == BlockRegistry.TWISTING_VINES
             || fromBlock == BlockRegistry.TWISTING_VINES_PLANT
             || fromBlock == BlockRegistry.WEEPING_VINES
-            || fromBlock == BlockRegistry.WEEPING_VINES_PLANT;
+            || fromBlock == BlockRegistry.WEEPING_VINES_PLANT
+            || Openables.climbsOn(x, y, z);
         int fromDown = context.getId(x, y - 1, z);
         Block fromDownBlock = BlockStateInterface.getBlock(fromDown);
         if (!ladder) {
-            if (fromDownBlock.blockTags().contains(BlockTags.CLIMBABLE)) {
+            if (MovementHelper.isClimbable(x, y - 1, z)) {
                 return COST_INF; // can't pillar from a ladder or vine onto something that isn't also climbable
             }
             if (BlockStateInterface.isBottomSlab(fromDown)) {
@@ -99,6 +101,7 @@ public class MovementPillar extends Movement {
             // to ascend here we'd have to break the block we are standing on
             return COST_INF;
         }
+        if (ladder && Openables.isHatch(x, y + 2, z)) return LADDER_UP_ONE_COST;
         double hardness = MovementHelper.getMiningDurationTicks(context, x, y + 2, z, toBreak, true);
         if (hardness >= COST_INF) {
             return COST_INF;
@@ -221,7 +224,7 @@ public class MovementPillar extends Movement {
             }
             return state;
         }
-        boolean climbing = fromDownBlock.blockTags().contains(BlockTags.CLIMBABLE);
+        boolean climbing = MovementHelper.isClimbable(src.x(), src.y(), src.z());
         Rotation rotation = RotationUtils.calcRotationFromVec3d(
             ctx.playerHead(),
             VecUtils.getBlockPosCenter(positionToPlace),
@@ -292,6 +295,16 @@ public class MovementPillar extends Movement {
         }
 
         return state;
+    }
+
+    @Override
+    protected boolean inTheWay(BlockPos pos) {
+        return super.inTheWay(pos) && !Openables.isHatch(pos.x(), pos.y(), pos.z());
+    }
+
+    @Override
+    protected List<BlockPos> hatches() {
+        return List.of(src, dest.above());
     }
 
     @Override

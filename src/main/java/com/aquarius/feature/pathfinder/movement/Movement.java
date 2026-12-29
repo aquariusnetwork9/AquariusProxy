@@ -38,12 +38,15 @@ public abstract class Movement implements IMovement {
      */
     protected final BlockPos[] positionsToBreak;
 
+    private static final int OPEN_CLICK_TICKS = 12;
+
     /**
      * The position where we need to place a block before this movement can ensue
      */
     protected final BlockPos positionToPlace;
     private Boolean calculatedWhileLoaded;
     private Set<BlockPos> validPositionsCached = null;
+    private int openingTicks;
     public List<BlockPos> toWalkIntoCached = null;
     public List<BlockPos> toBreakCached = null;
     public List<BlockPos> toPlaceCached = null;
@@ -154,13 +157,33 @@ public abstract class Movement implements IMovement {
         state.getInputStates().remove(PathInput.LEFT_CLICK_BLOCK);
         var clicked = state.getClickTarget();
         var tags = clicked == null ? null : BlockStateInterface.getBlock(clicked).blockTags();
-        if (tags == null || !(tags.contains(BlockTags.DOORS) || tags.contains(BlockTags.FENCE_GATES))) {
+        if (tags == null || !(tags.contains(BlockTags.DOORS) || tags.contains(BlockTags.FENCE_GATES)
+            || tags.contains(BlockTags.TRAPDOORS) || Openables.isSwitch(BlockStateInterface.getBlock(clicked)))) {
             state.getInputStates().remove(PathInput.RIGHT_CLICK_BLOCK);
         }
     }
 
     protected boolean inTheWay(BlockPos pos) {
         return !MovementHelper.canWalkThrough(pos);
+    }
+
+    protected List<BlockPos> hatches() {
+        return List.of();
+    }
+
+    private boolean openHatch(MovementState state) {
+        for (var pos : hatches()) {
+            if (!Openables.isClosedHatch(pos.x(), pos.y(), pos.z())) continue;
+            click(state, pos);
+            if (MovementHelper.isClimbable(src.x(), src.y(), src.z()) && ctx.player().getY() < src.y() + 0.1) state.setInput(PathInput.JUMP, true);
+            return true;
+        }
+        return false;
+    }
+
+    /** Waits between clicks, a second one before the server answers would close it again. */
+    protected void click(MovementState state, BlockPos pos) {
+        if (Openables.click(state, pos, openingTicks % OPEN_CLICK_TICKS == 1)) openingTicks++;
     }
 
     protected boolean autoJumpInLiquid() {
@@ -171,6 +194,7 @@ public abstract class Movement implements IMovement {
         if (state.getStatus() == MovementStatus.WAITING) {
             return true;
         }
+        if (openHatch(state)) return false;
         boolean somethingInTheWay = false;
         for (BlockPos blockPos : positionsToBreak) {
             if (CONFIG.client.extra.pathfinder.pauseMiningForFallingBlocks) {

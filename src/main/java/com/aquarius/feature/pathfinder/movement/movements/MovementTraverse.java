@@ -17,6 +17,7 @@ import com.aquarius.mc.block.BlockTags;
 import lombok.ToString;
 import org.cloudburstmc.math.vector.Vector3d;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -26,6 +27,9 @@ import static com.aquarius.feature.pathfinder.movement.ActionCosts.*;
 
 @ToString(callSuper = true)
 public class MovementTraverse extends Movement {
+
+    private static final double HATCH_PENALTY = 20;
+    private static final double IRON_DOOR_PENALTY = 20;
 
     /**
      * Did we have to place a bridge block or was it always there
@@ -83,6 +87,14 @@ public class MovementTraverse extends Movement {
                 if (srcDownBlock == BlockRegistry.SOUL_SAND) {
                     WC += (WALK_ONE_OVER_SOUL_SAND_COST - WALK_ONE_BLOCK_COST) / 2;
                 }
+            }
+            if (Openables.isHatch(x, y, z) && Openables.blocksSide(x, y, z, destX - x, destZ - z)) return COST_INF;
+            if (Openables.isHatch(destX, y, destZ)) {
+                return Openables.blocksSide(destX, y, destZ, x - destX, z - destZ) || !MovementHelper.canWalkThrough(context, destX, y + 1, destZ, pb0)
+                    ? COST_INF : WC + HATCH_PENALTY;
+            }
+            if (pb1Block == BlockRegistry.IRON_DOOR) {
+                return Openables.canEnterIronDoor(new BlockPos(destX, y, destZ), new BlockPos(x, y, z)) ? WC + IRON_DOOR_PENALTY : COST_INF;
             }
             double hardness1 = MovementHelper.getMiningDurationTicks(context, destX, y, destZ, pb1, false);
             if (hardness1 >= COST_INF) {
@@ -157,7 +169,32 @@ public class MovementTraverse extends Movement {
 
     @Override
     protected boolean inTheWay(BlockPos pos) {
-        return super.inTheWay(pos) && !(pos.equals(positionsToBreak[0]) && MovementHelper.fitsUnder(dest.x(), dest.y(), dest.z()));
+        return super.inTheWay(pos)
+            && !Openables.isIronDoor(pos.x(), pos.y(), pos.z())
+            && !(pos.equals(dest) && Openables.isHatch(pos.x(), pos.y(), pos.z()))
+            && !(pos.equals(positionsToBreak[0]) && MovementHelper.fitsUnder(dest.x(), dest.y(), dest.z()));
+    }
+
+    @Override
+    protected List<BlockPos> hatches() {
+        return List.of(dest);
+    }
+
+    private boolean clickCleanly(MovementState state, BlockPos pos) {
+        if (!Openables.canClick(pos)) return false;
+        click(state, pos);
+        return true;
+    }
+
+    /** Waits for the door, so a closed one ahead is never walked into. */
+    private boolean openIronDoor(MovementState state) {
+        BlockPos door = Openables.isIronDoor(src.x(), src.y(), src.z()) && Openables.blocksWayOut(src, dest.x() - src.x(), dest.z() - src.z()) ? src
+            : Openables.isIronDoor(dest.x(), dest.y(), dest.z()) && !MovementHelper.isDoorPassable(dest, src) ? dest : null;
+        if (door == null) return false;
+        var opener = Openables.switchFor(door, src);
+        if (opener != null && !Openables.isPressed(opener)) click(state, opener);
+        else MovementHelper.moveToBlockCenter(state, ctx, src);
+        return true;
     }
 
     @Override
@@ -212,14 +249,16 @@ public class MovementTraverse extends Movement {
         //sneak may have been set to true in the PREPPING state while mining an adjacent block
         state.setInput(PathInput.SNEAK, false);
 
-        Block fd = BlockStateInterface.getBlock(src.below());
-        boolean ladder = fd.blockTags().contains(BlockTags.CLIMBABLE);
+        if (openIronDoor(state)) return state;
+
+        boolean ladder = MovementHelper.isClimbable(src.x(), src.y() - 1, src.z());
 
         if (pb0Block.blockTags().contains(BlockTags.DOORS) || pb1Block.blockTags().contains(BlockTags.DOORS)) {
             boolean notPassable = pb0Block.blockTags().contains(BlockTags.DOORS) && !MovementHelper.isDoorPassable(src, dest) || pb1Block.blockTags().contains(BlockTags.DOORS) && !MovementHelper.isDoorPassable(dest, src);
             boolean canOpen = !(BlockRegistry.IRON_DOOR.equals(pb0Block) || BlockRegistry.IRON_DOOR.equals(pb1Block));
 
             if (notPassable && canOpen) {
+                if (clickCleanly(state, positionsToBreak[0]) || clickCleanly(state, positionsToBreak[1])) return state;
                 return state.setTarget(new MovementState.MovementTarget(RotationUtils.calcRotationFromVec3d(ctx.playerHead(), VecUtils.calculateBlockCenter(positionsToBreak[0]), ctx.playerRotations()), true))
                     .setInput(PathInput.RIGHT_CLICK_BLOCK, true)
                     .setClickTarget(positionsToBreak[0]);
@@ -232,6 +271,7 @@ public class MovementTraverse extends Movement {
             boolean notPassable = src0Block.blockTags().contains(BlockTags.DOORS) && !MovementHelper.isDoorPassable(src, dest) || src1Block.blockTags().contains(BlockTags.DOORS) && !MovementHelper.isDoorPassable(dest, src);
             boolean canOpen = !(BlockRegistry.IRON_DOOR.equals(src0Block) || BlockRegistry.IRON_DOOR.equals(src1Block));
             if (notPassable && canOpen) {
+                if (clickCleanly(state, src) || clickCleanly(state, src.above())) return state;
                 return state.setTarget(new MovementState.MovementTarget(RotationUtils.calcRotationFromVec3d(ctx.playerHead(), VecUtils.calculateBlockCenter(src), ctx.playerRotations()), true))
                     .setInput(PathInput.RIGHT_CLICK_BLOCK, true)
                     .setClickTarget(src);
@@ -243,6 +283,7 @@ public class MovementTraverse extends Movement {
                 : !MovementHelper.isGatePassable(positionsToBreak[1], src) ? positionsToBreak[1]
                 : null;
             if (blocked != null) {
+                if (clickCleanly(state, blocked)) return state;
                 Optional<Rotation> rotation = RotationUtils.reachable(ctx, blocked);
                 if (rotation.isPresent()) {
                     return state.setTarget(new MovementState.MovementTarget(rotation.get(), true))
@@ -275,7 +316,7 @@ public class MovementTraverse extends Movement {
                 && !ctx.player().isOnGround()
                 && !ctx.player().isTouchingWater()
                 && (low.blockTags().contains(BlockTags.CLIMBABLE) || high.blockTags().contains(BlockTags.CLIMBABLE))
-                && !BlockStateInterface.getBlock(src.below()).blockTags().contains(BlockTags.CLIMBABLE)) {
+                && !ladder) {
                 // hitting W could cause us to climb the ladder instead of going forward
                 // wait until we're on the ground
                 return state;
@@ -288,7 +329,7 @@ public class MovementTraverse extends Movement {
             }
 
             // hold the height, climbing on would leave the path
-            if (low.blockTags().contains(BlockTags.CLIMBABLE) && ctx.player().getY() < src.y() + 0.15) {
+            if (MovementHelper.isClimbable(src.x(), src.y(), src.z()) && ctx.player().getY() < src.y() + 0.15) {
                 state.setInput(PathInput.JUMP, true);
             }
             if (MovementHelper.mustSneakUnder(src.x(), src.y(), src.z()) || MovementHelper.mustSneakUnder(dest.x(), dest.y(), dest.z())) {

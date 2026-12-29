@@ -134,6 +134,10 @@ public final class MovementHelper {
         return room >= SNEAK_HEIGHT && room < STAND_HEIGHT;
     }
 
+    public static boolean isClimbable(int x, int y, int z) {
+        return World.getBlock(x, y, z).blockTags().contains(BlockTags.CLIMBABLE) || Openables.isOpenHatch(x, y, z);
+    }
+
     /** Zero unless a partial block hangs over the head. */
     private static double headroom(int x, int y, int z) {
         if (canWalkThrough(x, y + 1, z)) return 0;
@@ -213,11 +217,20 @@ public final class MovementHelper {
         if (block.blockTags().contains(BlockTags.CAULDRONS)) {
             return NO;
         }
-        if (BlockStateInterface.isPathfindable(blockStateId)) {
+        if (BlockStateInterface.isPathfindable(blockStateId) && !raisesFeet(blockStateId)) {
             return YES;
         } else {
             return NO;
         }
+    }
+
+    /** Low blocks like daylight detectors, same height limit as {@link PlayerContext#playerFeet()}. */
+    private static boolean raisesFeet(int blockStateId) {
+        if (BlockStateInterface.getBlock(blockStateId).blockTags().contains(BlockTags.CLIMBABLE)) return false;
+        for (var box : BLOCK_DATA.getCollisionBoxesFromBlockStateId(blockStateId)) {
+            if (box.maxY() > 0.25) return true;
+        }
+        return false;
     }
 
     public static boolean canWalkThroughPosition(int x, int y, int z, int blockStateId) {
@@ -474,7 +487,7 @@ public final class MovementHelper {
         if (block.blockTags().contains(BlockTags.TRAPDOORS)) {
             var openProperty = World.getBlockStateProperty(blockStateId, BlockStateProperties.OPEN);
             if (openProperty == null || openProperty) {
-                return NO;
+                return MAYBE;
             }
             return YES;
         }
@@ -512,6 +525,7 @@ public final class MovementHelper {
             }
             return isLiquid(upState);
         }
+        if (Openables.isOpenHatch(x, y, z)) return true;
         return false; // If we don't recognise it then we want to just return false to be safe.
     }
 
@@ -736,6 +750,33 @@ public final class MovementHelper {
         if (Math.abs(playerVelocity.getX()) < 0.03 && Math.abs(playerVelocity.getZ()) < 0.03) {
             state.setInput(PathInput.MOVE_FORWARD, true);
         }
+    }
+
+    /** A bot close to the ladder ends up standing on its narrow top edge instead of climbing down. */
+    public static boolean stepOffLadderEdge(MovementState state, PlayerContext ctx, BlockPos ladder) {
+        if (!ctx.player().isOnGround() || World.getBlock(ladder) != BlockRegistry.LADDER) return false;
+        var away = World.getBlockStateProperty(World.getBlockStateId(ladder), BlockStateProperties.HORIZONTAL_FACING);
+        if (away == null) return false;
+        double x = ladder.x() + 0.5 + away.x() * 0.15, z = ladder.z() + 0.5 + away.z() * 0.15;
+        double left = (x - ctx.player().getX()) * away.x() + (z - ctx.player().getZ()) * away.z();
+        if (left < 0.03) return false;
+        // sneaking keeps the bot from overshooting the ladder, but also from leaving the edge
+        state.setInput(PathInput.SNEAK, left > 0.22);
+        state.setTarget(new MovementTarget(new Rotation(RotationHelper.rotationTo(x, ladder.y(), z).getX(), 0), false))
+            .setInput(PathInput.MOVE_FORWARD, true);
+        return true;
+    }
+
+    /** Brakes only when the drift would carry the bot out of the ladder, that would be a fall. */
+    public static void stayOnLadder(MovementState state, PlayerContext ctx, BlockPos pos) {
+        var v = ctx.player().getVelocity();
+        double dx = pos.x() + 0.5 - ctx.player().getX() - v.getX() * 10, dz = pos.z() + 0.5 - ctx.player().getZ() - v.getZ() * 10;
+        if (Math.max(Math.abs(dx), Math.abs(dz)) < 0.4) {
+            moveToBlockCenter(state, ctx, pos);
+            return;
+        }
+        state.setTarget(new MovementTarget(new Rotation((float) Math.toDegrees(Math.atan2(-dx, dz)), 0), false))
+            .setInput(PathInput.MOVE_FORWARD, true);
     }
 
     // only jump if we have roughly a matching velocity towards our target rotation

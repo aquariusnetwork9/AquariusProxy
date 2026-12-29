@@ -75,7 +75,7 @@ public class MovementDescend extends Movement {
         }
 
         Block fromDown = context.getBlock(x, y - 1, z);
-        if (fromDown.blockTags().contains(BlockTags.CLIMBABLE)) {
+        if (fromDown.blockTags().contains(BlockTags.CLIMBABLE) || Openables.isOpenHatch(x, y - 1, z)) {
             return;
         }
 

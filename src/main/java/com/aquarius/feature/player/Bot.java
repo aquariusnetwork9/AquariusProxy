@@ -225,10 +225,7 @@ public final class Bot extends ModuleUtils {
         var reqYaw = request.yaw();
         var reqPitch = request.pitch();
         if (reqYaw != null) {
-            float difference = reqYaw - this.yaw;
-            if (difference > 180) difference -= 360;
-            else if (difference < -180) difference += 360;
-            this.requestedYaw = this.yaw + difference;
+            this.requestedYaw = this.yaw + MathHelper.wrapDegrees(reqYaw - this.yaw);
         } else {
             this.requestedYaw = this.yaw;
         }
@@ -1715,8 +1712,8 @@ public final class Bot extends ModuleUtils {
                 int blockStateIdBelow = World.getBlockStateId(MathHelper.floorI(x), MathHelper.floorI(y) - 1, MathHelper.floorI(z));
                 Block blockBelow = World.getBlock(blockStateIdBelow);
                 if (blockBelow == BlockRegistry.LADDER) {
-                    var ladderFacing = World.getBlockStateProperty(blockStateIdBelow, BlockStateProperties.FACING);
-                    var trapdoorFacing = World.getBlockStateProperty(blockStateId, BlockStateProperties.FACING);
+                    var ladderFacing = World.getBlockStateProperty(blockStateIdBelow, BlockStateProperties.HORIZONTAL_FACING);
+                    var trapdoorFacing = World.getBlockStateProperty(blockStateId, BlockStateProperties.HORIZONTAL_FACING);
                     return ladderFacing == trapdoorFacing;
                 }
             }

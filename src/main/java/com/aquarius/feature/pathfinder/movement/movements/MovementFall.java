@@ -111,6 +111,9 @@ public class MovementFall extends Movement {
                 return state.setStatus(MovementStatus.SUCCESS);
             }
         }
+        if (isWater && MovementHelper.isLiquid(playerFeet) && playerFeet.y() < dest.y()) {
+            state.setInput(PathInput.JUMP, true); // swim back up after sinking past it
+        }
         Vector3d destCenter = VecUtils.getBlockPosCenter(dest); // we are moving to the 0.5 center not the edge (like if we were falling on a ladder)
         if (Math.abs(ctx.player().getX() + ctx.player().getVelocity().getX() - destCenter.getX()) > 0.1 || Math.abs(ctx.player().getZ() + ctx.player().getVelocity().getZ() - destCenter.getZ()) > 0.1) {
             if (!ctx.player().isOnGround() && Math.abs(ctx.player().getVelocity().getY()) > 0.4) {

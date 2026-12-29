@@ -8,6 +8,7 @@ import com.aquarius.mc.block.BlockPos;
 import com.aquarius.mc.block.BlockTags;
 import lombok.ToString;
 
+import java.util.List;
 import java.util.Set;
 
 import static com.aquarius.feature.pathfinder.movement.ActionCosts.*;
@@ -46,12 +47,22 @@ public class MovementDownward extends Movement {
         }
         int down = context.getId(x, y - 1, z);
         Block downBlock = BlockStateInterface.getBlock(down);
-        if (downBlock.blockTags().contains(BlockTags.CLIMBABLE)) {
+        if (downBlock.blockTags().contains(BlockTags.CLIMBABLE) || Openables.isHatch(x, y - 1, z)) {
             return LADDER_DOWN_ONE_COST;
         } else {
             // we're standing on it, while it might be block falling, it'll be air by the time we get here in the movement
             return FALL_N_BLOCKS_COST[1] + MovementHelper.getMiningDurationTicks(context, x, y - 1, z, down, false);
         }
+    }
+
+    @Override
+    protected boolean inTheWay(BlockPos pos) {
+        return super.inTheWay(pos) && !Openables.isHatch(pos.x(), pos.y(), pos.z());
+    }
+
+    @Override
+    protected List<BlockPos> hatches() {
+        return List.of(src, dest);
     }
 
     @Override
@@ -70,9 +81,11 @@ public class MovementDownward extends Movement {
         double diffZ = ctx.player().getZ() - (dest.z() + 0.5);
         double ab = Math.sqrt(diffX * diffX + diffZ * diffZ);
 
+        if (MovementHelper.stepOffLadderEdge(state, ctx, dest)) return state;
         Block downBlock = BlockStateInterface.getBlock(src);
-        if (downBlock.blockTags().contains(BlockTags.CLIMBABLE)) {
-            MovementHelper.moveToBlockCenter(state, ctx, src);
+        if (downBlock.blockTags().contains(BlockTags.CLIMBABLE) || Openables.isOpenHatch(src.x(), src.y(), src.z()) || Openables.isOpenHatch(dest.x(), dest.y(), dest.z())) {
+            if (ctx.player().isOnGround()) MovementHelper.moveToBlockCenter(state, ctx, src);
+            else MovementHelper.stayOnLadder(state, ctx, dest);
             return state;
         }
         if (numTicks++ < 10 && ab < 0.2) {

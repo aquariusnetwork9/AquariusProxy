@@ -10,6 +10,7 @@ import com.aquarius.feature.pathfinder.goals.GoalSafeWalk;
 import com.aquarius.feature.pathfinder.goals.GoalXZ;
 import com.aquarius.feature.pathfinder.movement.CalculationContext;
 import com.aquarius.feature.pathfinder.movement.MovementHelper;
+import com.aquarius.feature.pathfinder.movement.Openables;
 import com.aquarius.feature.pathfinder.util.Favoring;
 import com.aquarius.feature.pathfinder.util.PathCalculationResult;
 import com.aquarius.feature.player.World;
@@ -276,11 +277,12 @@ public final class LandingSpots {
     }
 
     private static boolean through(int x, int y, int z) {
-        return MovementHelper.canWalkThrough(x, y, z);
+        return MovementHelper.canWalkThrough(x, y, z) || Openables.isHatch(x, y, z)
+            || Openables.isIronDoor(x, y, z) && Openables.hasOpener(x, y, z);
     }
 
     private static boolean climbable(int x, int y, int z) {
         Block b = World.getBlock(x, y, z);
-        return b == BlockRegistry.LADDER || b == BlockRegistry.VINE;
+        return b == BlockRegistry.LADDER || b == BlockRegistry.VINE || Openables.isHatch(x, y, z);
     }
 }

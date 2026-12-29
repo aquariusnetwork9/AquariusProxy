@@ -93,6 +93,7 @@ public class ElytraPilot extends Module {
 
     private static final int CHESTPLATE_SLOT = 6;
     private static final int TAKEOFF_TIMEOUT_TICKS = 200;
+    private static final int MAX_SETTLE_TICKS = 20;
     private static final int LAND_TIMEOUT_TICKS = 300;
     private static final double SPOT_NEAR = 40;
     private static final int MAX_SPOT_MISSES = 3;
@@ -130,6 +131,7 @@ public class ElytraPilot extends Module {
     private Phase phase = Phase.IDLE;
     private int flightTicks;
     private int takeoffTicks;
+    private int settleTicks;
     private int landTicks;
     private int swapTicks;
     private int ticksSinceFire;
@@ -611,8 +613,8 @@ public class ElytraPilot extends Module {
 
             checkPitstopGeofence(x, y, z);
 
-            if (softLanding() && (phase == Phase.DESCEND || phase == Phase.LAND || phase == Phase.FLYIN) && touchedDown(x, y, z)) {
-                onTouchdown(x, z);
+            if (softLanding() && (phase == Phase.DESCEND || phase == Phase.LAND || phase == Phase.FLYIN) && touchingDown(x, y, z)) {
+                if (!settling()) onTouchdown(x, z);
             } else if ((phase == Phase.CRUISE || phase == Phase.DESCEND || phase == Phase.DETOUR) && !BOT.isFallFlying()) {
                 handleLostFlight(x, y, z);
             } else {
@@ -777,11 +779,16 @@ public class ElytraPilot extends Module {
         var lane = spot.lane();
         double along = lane.along(x, z), below = lane.heightAt(along) - y;
         if (!BOT.isFallFlying()) {
-            if (BOT.isOnGround() && Math.abs(y - spot.y()) < 5 && along < lane.length()) { BOT.stopFallFlying(); complete("landed"); return; }
+            if (BOT.isOnGround() && Math.abs(y - spot.y()) < 5 && along < lane.length()) { complete("landed"); return; }
+            if (!BOT.isOnGround() && Math.abs(y - spot.y()) < 3 && along < lane.length() && ++settleTicks <= MAX_SETTLE_TICKS) {
+                submitMove(false, false, false, false, BOT.getYaw(), BOT.getPitch());
+                return;
+            }
             missedLane();
             handleLostFlight(x, y, z);
             return;
         }
+        settleTicks = 0;
         if (LandingSpots.top(MathHelper.floorI(x), MathHelper.floorI(z)) < y && (lane.aside(x, z) > 2.5 || below > 4 || below < -3)) {
             missedLane();
             return;
@@ -2248,14 +2255,23 @@ public class ElytraPilot extends Module {
         return cfg.hasTarget && !cfg.highway && !noSpot && !inNether();
     }
 
-    private boolean touchedDown(double x, double y, double z) {
-        return spot != null && BOT.isOnGround() && Math.abs(y - spot.y()) < 2
-            && horizDist(x, z, spot.x() + 0.5, spot.z() + 0.5) < 3;
+    /** With lag the server ends the glide a few ticks before or after the bot feels the ground. */
+    private boolean touchingDown(double x, double y, double z) {
+        if (spot == null || Math.abs(y - spot.y()) >= 2 || horizDist(x, z, spot.x() + 0.5, spot.z() + 0.5) >= 3) return false;
+        if (BOT.isOnGround()) return true;
+        if (BOT.isFallFlying()) settleTicks = 0;
+        return !BOT.isFallFlying() && ++settleTicks <= MAX_SETTLE_TICKS;
+    }
+
+    /** Keeps still until the glide is over and the bot stands. */
+    private boolean settling() {
+        if (BOT.isOnGround() && !BOT.isFallFlying()) return false;
+        submitMove(false, false, false, false, BOT.getYaw(), BOT.getPitch());
+        return true;
     }
 
     private void onTouchdown(double x, double z) {
         var cfg = CONFIG.client.extra.elytraPilot;
-        BOT.stopFallFlying();
         if (landOnly) complete("landed");
         else if (cfg.baritoneLand && horizDist(x, z, cfg.targetX + 0.5, cfg.targetZ + 0.5) > cfg.arriveRadius) enterLandWalk();
         else onArrivedAtGoal("landed");

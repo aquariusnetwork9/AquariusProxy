@@ -6,6 +6,7 @@ import com.aquarius.feature.player.Rotation;
 import com.aquarius.feature.player.World;
 import com.aquarius.feature.player.raycast.BlockRaycastResult;
 import com.aquarius.feature.player.raycast.RaycastHelper;
+import com.aquarius.feature.pathfinder.movement.Openables;
 import com.aquarius.mc.block.BlockPos;
 import com.aquarius.mc.block.BlockRegistry;
 import org.cloudburstmc.math.vector.Vector3d;
@@ -44,7 +45,7 @@ public final class PlayerContext {
         if (player().getY() - feet.y() < 0.25) {
             return feet;
         }
-        if (World.getBlock(feet) == BlockRegistry.LADDER) {
+        if (World.getBlock(feet) == BlockRegistry.LADDER || Openables.isOpenHatch(feet.x(), feet.y(), feet.z())) {
             return feet;
         }
         // check if we could be on a short block
