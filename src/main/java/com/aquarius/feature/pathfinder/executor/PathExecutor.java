@@ -346,6 +346,8 @@ public class PathExecutor {
 
         behavior.baritone.getInputOverrideHandler().setInputForceState(PathInput.SPRINT, false);
 
+        if (path.movements().get(pathPosition) instanceof MovementSwim) return requested;
+
         // first and foremost, if allowSprint is off, or if we don't have enough hunger, don't try and sprint
         if (!CONFIG.client.extra.pathfinder.allowSprint && CACHE.getPlayerCache().getThePlayer().getFood() > 6) {
             return false;

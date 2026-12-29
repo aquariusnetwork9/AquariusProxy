@@ -186,6 +186,15 @@ public class MovementDescend extends Movement {
             }
             if (reachedMinimum) {
                 if (unprotectedFallHeight > context.maxFallHeightNoWater + 1) {
+                    float harm = context.endurance.fall(unprotectedFallHeight - 1);
+                    if (harm < context.endurance.budget) {
+                        res.x = destX;
+                        res.y = newY + 1;
+                        res.z = destZ;
+                        res.cost = tentativeCost + context.endurance.cost(harm);
+                        res.harm = harm;
+                        return false;
+                    }
                     if (context.allowLongFall) {
                         res.x = destX;
                         res.y = newY + 1;

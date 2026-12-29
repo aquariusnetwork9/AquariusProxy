@@ -21,6 +21,12 @@ public final class PathNode {
      */
     public float cost;
 
+    /** Health the way here takes. */
+    public float harm;
+
+    /** Ticks since the last breath. */
+    public float held;
+
     /**
      * Should always be equal to estimatedCosttoGoal + cost
      * Mutable and changed by PathFinder

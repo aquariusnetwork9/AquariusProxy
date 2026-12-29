@@ -52,6 +52,9 @@ public abstract class AbstractNodeCostSearch {
      */
     protected static final float MIN_DIST_PATH = 5;
 
+    /** How much the guide is believed: more is quicker, but the route may get longer by at most this factor. */
+    private static final float TRUST = Float.parseFloat(System.getProperty("aquarius.pathfinder.trust", "1.1"));
+
     /**
      * there are floating point errors caused by random combinations of traverse and diagonal over a flat area
      * that means that sometimes there's a cost improvement of like 10 ^ -16
@@ -158,7 +161,7 @@ public abstract class AbstractNodeCostSearch {
         if (Float.isNaN(straight)) {
             throw new IllegalStateException(goal + " calculated implausible heuristic");
         }
-        return guide == null ? straight : guide.estimate(x, y, z, straight);
+        return guide == null ? straight : guide.estimate(x, y, z, straight) * TRUST;
     }
 
     /** Forgets everything looked at so far and searches again with a better estimate. */

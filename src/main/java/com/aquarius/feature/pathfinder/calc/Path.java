@@ -67,7 +67,7 @@ public class Path extends PathBase {
         var startNodePos = new BlockPos(start.x(), start.y(), start.z());
         if (!realStart.equals(startNodePos) && start.equals(end)) {
             this.start = realStart;
-            PathNode fakeNode = new PathNode(realStart.x(), realStart.y(), realStart.z(), goal);
+            PathNode fakeNode = new PathNode(realStart.x(), realStart.y(), realStart.z(), (float) goal.heuristic(realStart.x(), realStart.y(), realStart.z()));
             fakeNode.cost = 0;
             tempNodes.add(fakeNode);
             tempPath.add(realStart);
@@ -102,15 +102,26 @@ public class Path extends PathBase {
     }
 
     private Movement runBackwards(BlockPos src, BlockPos dest, double cost) {
+        Movement cheapest = null;
+        double least = Double.MAX_VALUE;
         for (Moves moves : Moves.values()) {
+            if (moves.swim && !context.endurance.canSwim) continue;
+            if (!moves.dynamicXZ && (src.x() + moves.xOffset != dest.x() || src.z() + moves.zOffset != dest.z())) continue;
+            if (!moves.dynamicXZ && !moves.dynamicY && src.y() + moves.yOffset != dest.y()) continue;
             Movement move = moves.apply0(context, src);
             if (move.getDest().equals(dest)) {
-                // have to calculate the cost at calculation time so we can accurately judge whether a cost increase happened between cached calculation and real execution
-                // however, taking into account possible favoring that could skew the node cost, we really want the stricter limit of the two
-                // so we take the minimum of the path node cost difference, and the calculated cost
-                move.override(Math.min(move.calculateCost(context), cost));
-                return move;
+                double price = move.calculateCost(context);
+                if (cheapest != null && price >= least) continue;
+                cheapest = move;
+                least = price;
             }
+        }
+        if (cheapest != null) {
+            // have to calculate the cost at calculation time so we can accurately judge whether a cost increase happened between cached calculation and real execution
+            // however, taking into account possible favoring that could skew the node cost, we really want the stricter limit of the two
+            // so we take the minimum of the path node cost difference, and the calculated cost
+            cheapest.override(Math.min(least, cost));
+            return cheapest;
         }
         // this is no longer called from bestPathSoFar, now it's in postprocessing
         PATH_LOG.debug("Movement became impossible during calculation {} {} {}", src, dest, dest.subtract(src));

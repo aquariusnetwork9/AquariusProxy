@@ -41,7 +41,7 @@ final class GoalFlood {
         var dimension = World.getCurrentDimension();
         this.minY = dimension.minY();
         this.maxY = minY + dimension.height();
-        this.maxDrop = context.allowLongFall ? dimension.height() : context.maxFallHeightNoWater + 1;
+        this.maxDrop = context.allowLongFall ? dimension.height() : Math.max(context.maxFallHeightNoWater, context.endurance.longestFall()) + 1;
     }
 
     /** Null when the goal or the settings leave too much open to ever prove anything. */

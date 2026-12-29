@@ -21,6 +21,7 @@ import static com.aquarius.feature.pathfinder.calc.TerrainMap.*;
  */
 final class TerrainGuide {
     private static final int MAX_CUBES = Integer.getInteger("aquarius.pathfinder.guideCubes", 12000);
+    private static final int MAX_CUBES_FAR = Integer.getInteger("aquarius.pathfinder.guideCubesFar", 60000);
     private static final float DIAGONAL = (float) Math.sqrt(2);
     private static final float CLIMB = 12, DROP = 4;
 
@@ -100,7 +101,8 @@ final class TerrainGuide {
         }
         long start = key(x >> SHIFT, layer(y), z >> SHIFT);
         float enough = Float.MAX_VALUE;
-        while (heapSize > 0 && surveyed < MAX_CUBES) {
+        int limit = goalLoaded ? MAX_CUBES : MAX_CUBES_FAR;
+        while (heapSize > 0 && surveyed < limit) {
             frontier = heapKey[1];
             if (frontier > enough) break;
             long item = pop();

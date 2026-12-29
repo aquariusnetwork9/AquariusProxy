@@ -324,7 +324,26 @@ public enum Moves {
         public void apply(CalculationContext context, int x, int y, int z, MutableMoveResult result) {
             MovementParkour.cost(context, x, y, z, Direction.WEST, result);
         }
-    };
+    },
+
+    SWIM_UP(0, 1, 0, true),
+    SWIM_DOWN(0, -1, 0, true),
+    SWIM_NORTH(0, 0, -1, true),
+    SWIM_NORTH_UP(0, 1, -1, true),
+    SWIM_NORTH_DOWN(0, -1, -1, true),
+    SWIM_SOUTH(0, 0, 1, true),
+    SWIM_SOUTH_UP(0, 1, 1, true),
+    SWIM_SOUTH_DOWN(0, -1, 1, true),
+    SWIM_EAST(1, 0, 0, true),
+    SWIM_EAST_UP(1, 1, 0, true),
+    SWIM_EAST_DOWN(1, -1, 0, true),
+    SWIM_WEST(-1, 0, 0, true),
+    SWIM_WEST_UP(-1, 1, 0, true),
+    SWIM_WEST_DOWN(-1, -1, 0, true),
+    SWIM_NORTHEAST(1, 0, -1, true),
+    SWIM_NORTHWEST(-1, 0, -1, true),
+    SWIM_SOUTHEAST(1, 0, 1, true),
+    SWIM_SOUTHWEST(-1, 0, 1, true);
 
     /** No move of this kind is ever cheaper; zero when the landing spot is not known up front. */
     public final float leastCost;
@@ -335,7 +354,18 @@ public enum Moves {
     public final int yOffset;
     public final int zOffset;
 
+    public final boolean swim;
+
     Moves(int x, int y, int z, boolean dynamicXZ, boolean dynamicY) {
+        this(x, y, z, dynamicXZ, dynamicY, false);
+    }
+
+    Moves(int x, int y, int z, boolean swim) {
+        this(x, y, z, false, false, swim);
+    }
+
+    Moves(int x, int y, int z, boolean dynamicXZ, boolean dynamicY, boolean swim) {
+        this.swim = swim;
         this.xOffset = x;
         this.yOffset = y;
         this.zOffset = z;
@@ -348,7 +378,9 @@ public enum Moves {
         this(x, y, z, false, false);
     }
 
-    public abstract Movement apply0(CalculationContext context, BlockPos src);
+    public Movement apply0(CalculationContext context, BlockPos src) {
+        return new MovementSwim(src, new BlockPos(src.x() + xOffset, src.y() + yOffset, src.z() + zOffset));
+    }
 
     public void apply(CalculationContext context, int x, int y, int z, MutableMoveResult result) {
         if (dynamicXZ || dynamicY) {
@@ -361,6 +393,7 @@ public enum Moves {
     }
 
     public double cost(CalculationContext context, int x, int y, int z) {
+        if (swim) return MovementSwim.cost(context, x, y, z, x + xOffset, y + yOffset, z + zOffset);
         throw new UnsupportedOperationException();
     }
 }

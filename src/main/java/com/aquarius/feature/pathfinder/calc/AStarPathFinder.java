@@ -6,6 +6,7 @@ import com.aquarius.feature.pathfinder.goals.Goal;
 import com.aquarius.feature.pathfinder.goals.GoalSafeWalk;
 import com.aquarius.feature.pathfinder.movement.ActionCosts;
 import com.aquarius.feature.pathfinder.movement.CalculationContext;
+import com.aquarius.feature.pathfinder.movement.MovementHelper;
 import com.aquarius.feature.pathfinder.movement.Moves;
 import com.aquarius.feature.pathfinder.util.Favoring;
 import com.aquarius.feature.player.World;
@@ -15,6 +16,7 @@ import com.aquarius.mc.block.BlockRegistry;
 import java.util.Arrays;
 import java.util.Optional;
 
+import static com.aquarius.Globals.BARITONE;
 import static com.aquarius.Globals.PATH_LOG;
 
 public class AStarPathFinder extends AbstractNodeCostSearch {
@@ -38,12 +40,31 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
         this.calcContext = context;
     }
 
+    private static final int AIR_LEVELS = 4;
+
+    /** Air used up by the time the bot gets to the start, which may be the end of the path it is still on. */
+    private float heldAtStart() {
+        if (!calcContext.endurance.canSwim || !MovementHelper.isWater(calcContext.getId(startX, startY + 1, startZ))) return 0;
+        float held = calcContext.endurance.held();
+        var executor = BARITONE.getPathingBehavior().getCurrent();
+        if (executor == null || !executor.getPath().getDest().equals(new BlockPos(startX, startY, startZ))) return held;
+        var ahead = executor.getPath().movements();
+        for (int i = Math.max(0, executor.getPosition()); i < ahead.size(); i++) {
+            var dest = ahead.get(i).getDest();
+            held = MovementHelper.isWater(calcContext.getId(dest.x(), dest.y() + 1, dest.z())) ? held + (float) ahead.get(i).getCost() : 0;
+        }
+        return held;
+    }
+
     @Override
     protected Optional<IPath> calculate0(long primaryTimeout, long failureTimeout) {
         int minY = World.getCurrentDimension().minY();
         int height = World.getCurrentDimension().height();
         startNode = getNodeAtPosition(startX, startY, startZ, BlockPos.longHash(startX, startY, startZ));
         startNode.cost = 0;
+        startNode.held = heldAtStart();
+        // already short of air: getting out matters more than the damage
+        float drowningBudget = startNode.held > calcContext.endurance.dive / 2 ? Float.MAX_VALUE : calcContext.endurance.budget;
         BinaryHeapOpenSet openSet = new BinaryHeapOpenSet();
         openSet.insert(startNode);
         float[] bestHeuristicSoFar = new float[COEFFICIENTS.length];//keep track of the best node by the metric of (estimatedCostToGoal + cost / COEFFICIENTS[i])
@@ -108,6 +129,7 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                     guideCubes += guide.cubes();
                     if (guide.goalLoaded) pathingMaxChunkBorderFetch = Integer.MAX_VALUE;
                     restartWith(guide);
+                    startNode.held = heldAtStart();
                     openSet = new BinaryHeapOpenSet();
                     openSet.insert(startNode);
                     closest = startNode;
@@ -125,8 +147,10 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                 PATH_LOG.info("Calculated path to goal in {}ms, {} movements considered", System.currentTimeMillis() - startTime, numMovementsConsidered);
                 return Optional.of(new Path(realStart, startNode, currentNode, numNodes, goal, calcContext));
             }
+            boolean canSwim = calcContext.endurance.canSwim && MovementHelper.isWater(calcContext.getId(currentNode.x(), currentNode.y(), currentNode.z()));
             for (int j = 0; j < allMoves.length; j++) {
                 final Moves moves = allMoves[j];
+                if (moves.swim && !canSwim) continue;
                 int newX = currentNode.x() + moves.xOffset;
                 int newZ = currentNode.z() + moves.zOffset;
                 if ((newX >> 4 != currentNode.x() >> 4 || newZ >> 4 != currentNode.z() >> 4)
@@ -144,7 +168,7 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                     continue;
                 }
                 boolean skip = false;
-                if (moves.leastCost > 0) {
+                if (moves.leastCost > 0 && !canSwim) {
                     PathNode known = nodeIfPresent(BlockPos.longHash(newX, currentNode.y() + moves.yOffset, newZ));
                     float least = isFavoring ? moves.leastCost * (float) calcContext.backtrackCostFavoringCoefficient : moves.leastCost;
                     skip = known != null && known.cost - (currentNode.cost + least) <= minimumImprovement;
@@ -167,6 +191,27 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
 //                if (moves.dynamicXZ && !worldBorder.entirelyContains(res.x, res.z)) { // see issue #218
 //                    continue;
 //                }
+                float harm = currentNode.harm + res.harm;
+                boolean deep = false;
+                float held = 0;
+                if (calcContext.endurance.canSwim && MovementHelper.isWater(calcContext.getId(res.x, res.y, res.z))) {
+                    held = currentNode.held + actionCost;
+                    deep = MovementHelper.isWater(calcContext.getId(res.x, res.y + 1, res.z));
+                    if (deep) {
+                        float drowning = calcContext.endurance.drown(held) - calcContext.endurance.drown(currentNode.held);
+                        if (drowning > 0) {
+                            if (harm + drowning > drowningBudget) continue;
+                            harm += drowning;
+                            actionCost += (float) calcContext.endurance.cost(drowning);
+                        }
+                    } else {
+                        if (held > calcContext.endurance.dive / 2) actionCost += calcContext.endurance.breathe(held);
+                        held = 0;
+                    }
+                }
+                if (res.harm > 0 && harm > calcContext.endurance.budget) {
+                    continue;
+                }
                 if (!moves.dynamicXZ && (res.x != newX || res.z != newZ)) {
                     throw new IllegalStateException(moves + " " + res.x + " " + newX + " " + res.z + " " + newZ);
                 }
@@ -178,6 +223,8 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                     continue;
                 }
                 long hashCode = BlockPos.longHash(res.x, res.y, res.z);
+                // the quickest way down here may leave no air to go on, so keep a slower one with more air as well
+                if (deep) hashCode ^= (long) Math.min(AIR_LEVELS, held / calcContext.endurance.dive * AIR_LEVELS) * 0x9E3779B97F4A7C15L;
                 if (isFavoring) {
                     // see issue #18
                     actionCost = (float) (actionCost * favoring.calculate(hashCode));
@@ -191,12 +238,15 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                 if (neighbor.cost - tentativeCost > minimumImprovement) {
                     neighbor.previous = currentNode;
                     neighbor.cost = tentativeCost;
+                    neighbor.harm = harm;
+                    neighbor.held = held;
                     if (neighbor.isOpen()) {
                         openSet.update(neighbor);
                     } else {
                         openSet.insert(neighbor);
                     }
-                    for (int i = 0; i < COEFFICIENTS.length; i++) {
+                    // never stop half way with the head under water
+                    if (!deep) for (int i = 0; i < COEFFICIENTS.length; i++) {
                         float heuristic = neighbor.estimatedCostToGoal + neighbor.cost / COEFFICIENTS[i];
                         if (bestHeuristicSoFar[i] - heuristic > minimumImprovement) {
                             bestHeuristicSoFar[i] = heuristic;

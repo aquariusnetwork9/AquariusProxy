@@ -823,6 +823,27 @@ public class PathfinderCommand extends Command {
                     .addField("Allow Diagonal Ascend", CONFIG.client.extra.pathfinder.allowDiagonalAscend)
                     .primaryColor();
             })))
+            .then(literal("allowSwim").then(argument("toggle", toggle()).executes(c -> {
+                CONFIG.client.extra.pathfinder.allowSwim = getToggle(c, "toggle");
+                c.getSource().getEmbed()
+                    .title("Pathfinder Settings")
+                    .addField("Allow Swim", CONFIG.client.extra.pathfinder.allowSwim)
+                    .primaryColor();
+            })))
+            .then(literal("maxDamage").then(argument("health", doubleArg(0, 40)).executes(c -> {
+                CONFIG.client.extra.pathfinder.maxDamage = getDouble(c, "health");
+                c.getSource().getEmbed()
+                    .title("Pathfinder Settings")
+                    .addField("Max Damage", CONFIG.client.extra.pathfinder.maxDamage)
+                    .primaryColor();
+            })))
+            .then(literal("minHealth").then(argument("health", doubleArg(0, 40)).executes(c -> {
+                CONFIG.client.extra.pathfinder.minHealth = getDouble(c, "health");
+                c.getSource().getEmbed()
+                    .title("Pathfinder Settings")
+                    .addField("Min Health", CONFIG.client.extra.pathfinder.minHealth)
+                    .primaryColor();
+            })))
             .then(literal("maxFallHeightNoWater").then(argument("fallHeight", integer()).executes(c -> {
                 CONFIG.client.extra.pathfinder.maxFallHeightNoWater = getInteger(c, "fallHeight");
                 c.getSource().getEmbed()
@@ -1213,6 +1234,9 @@ public class PathfinderCommand extends Command {
         settingsMap.put("allowDiagonalDescend", toggleStr(CONFIG.client.extra.pathfinder.allowDiagonalDescend));
         settingsMap.put("allowDiagonalAscend", toggleStr(CONFIG.client.extra.pathfinder.allowDiagonalAscend));
         settingsMap.put("maxFallHeightNoWater", String.valueOf(CONFIG.client.extra.pathfinder.maxFallHeightNoWater));
+        settingsMap.put("allowSwim", toggleStr(CONFIG.client.extra.pathfinder.allowSwim));
+        settingsMap.put("maxDamage", String.valueOf(CONFIG.client.extra.pathfinder.maxDamage));
+        settingsMap.put("minHealth", String.valueOf(CONFIG.client.extra.pathfinder.minHealth));
         settingsMap.put("allowLongFall", toggleStr(CONFIG.client.extra.pathfinder.allowLongFall));
         settingsMap.put("longFallCostMultiplier", String.valueOf(CONFIG.client.extra.pathfinder.longFallCostLogMultiplier));
         settingsMap.put("longFallCostAddCost", String.valueOf(CONFIG.client.extra.pathfinder.longFallCostAddCost));

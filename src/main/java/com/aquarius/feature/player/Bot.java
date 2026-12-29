@@ -94,6 +94,7 @@ public final class Bot extends ModuleUtils {
     @Getter private boolean isSwimming;
     private double fallDistance;
     @Getter private boolean isTouchingWater;
+    private boolean eyeInWater, wasEyeInWater;
     @Getter private boolean isTouchingLava;
     private boolean wasJumpPressed = false;
     private int jumpTriggerTime;
@@ -110,7 +111,7 @@ public final class Bot extends ModuleUtils {
     @Getter private LocalizedCollisionBox playerCollisionBox = new LocalizedCollisionBox(getCollisionBox(Pose.STANDING), 0, 0, 0);
     private double gravity = 0.08;
     private float stepHeight = 0.6f;
-    private float waterMovementEfficiency = 0.0f;
+    @Getter private float waterMovementEfficiency = 0.0f;
     private float movementEfficiency = 0.0f;
     private float speed = 0.10000000149011612f;
     private float sneakSpeed = 0.3f;
@@ -391,6 +392,9 @@ public final class Bot extends ModuleUtils {
         lastSprinting = CACHE.getPlayerCache().isSprinting();
 
         updateInWaterStateAndDoFluidPushing();
+        wasEyeInWater = eyeInWater;
+        eyeInWater = isEyeInWater();
+        updateSwimming();
 
         if (Math.abs(velocity.getX()) < 0.003) velocity.setX(0);
         if (Math.abs(velocity.getY()) < 0.003) velocity.setY(0);
@@ -424,11 +428,11 @@ public final class Bot extends ModuleUtils {
         }
         isSneaking = movementInput.sneaking;
         isSprinting = movementInput.sprinting
-            && (lastSprinting || isOnGround())
+            && (lastSprinting || isOnGround() || isUnderWater())
             && (lastSprinting || !CACHE.getPlayerCache().getThePlayer().getPotionEffectMap().containsKey(Effect.BLINDNESS))
-            && !isTouchingWater
+            && (!isTouchingWater || movementInput.pressingForward && (isSwimming || isUnderWater()))
             && CACHE.getPlayerCache().getThePlayer().getFood() > 6
-            && !(horizontalCollision && !horizontalCollisionMinor);
+            && (isSwimming || !(horizontalCollision && !horizontalCollisionMinor));
         if (isSprinting != lastSprinting) applySprintingSpeedAttributeModifier();
 
         var selfDimensions = getEntityDimensions(pose);
@@ -438,7 +442,6 @@ public final class Bot extends ModuleUtils {
         moveTowardsClosestSpace(getX() + bbWidth * 0.35, getZ() - bbWidth * 0.35);
         moveTowardsClosestSpace(getX() + bbWidth * 0.35, getZ() + bbWidth * 0.35);
 
-        updateSwimming();
         boolean didUpdateFlyState = false;
         if (CACHE.getPlayerCache().isCanFly()) { // creative flight
             if (CACHE.getPlayerCache().getGameMode() == GameMode.SPECTATOR) {
@@ -918,13 +921,16 @@ public final class Bot extends ModuleUtils {
                 velocity.setY(0.2);
             }
             velocity.multiply(waterSlowdown, 0.8f, waterSlowdown);
-            double fluidFallingAdjustedY;
-            if (falling && Math.abs(velocity.getY() - 0.005) >= 0.003 && Math.abs(velocity.getY() - gravity / 16.0) < 0.003) {
-                fluidFallingAdjustedY = -0.003;
-            } else {
-                fluidFallingAdjustedY = velocity.getY() - gravity / 16.0;
+            // swimming does not sink
+            if (!isSprinting) {
+                double fluidFallingAdjustedY;
+                if (falling && Math.abs(velocity.getY() - 0.005) >= 0.003 && Math.abs(velocity.getY() - gravity / 16.0) < 0.003) {
+                    fluidFallingAdjustedY = -0.003;
+                } else {
+                    fluidFallingAdjustedY = velocity.getY() - gravity / 16.0;
+                }
+                velocity.setY(fluidFallingAdjustedY);
             }
-            velocity.setY(fluidFallingAdjustedY);
         } else { // lava
             updateVelocity(0.02f, movementInputVec);
             move(MoverType.SELF, new MutableVec3d(velocity));
@@ -2186,9 +2192,16 @@ public final class Bot extends ModuleUtils {
     }
 
     private boolean isUnderWater() {
-        var eyeFluid = World.getFluidState(MathHelper.floorI(x), MathHelper.ceilI(getEyeY()), MathHelper.floorI(z));
-        if (eyeFluid == null) return false;
-        return eyeFluid.water();
+        return wasEyeInWater && isTouchingWater;
+    }
+
+    public boolean isEyeInWater() {
+        double eyeY = getEyeY();
+        int blockX = MathHelper.floorI(x), blockY = MathHelper.floorI(eyeY), blockZ = MathHelper.floorI(z);
+        var fluid = World.getFluidState(blockX, blockY, blockZ);
+        if (fluid == null || !fluid.water()) return false;
+        var above = World.getFluidState(blockX, blockY + 1, blockZ);
+        return above != null && above.water() || blockY + World.getFluidHeight(fluid, blockX, blockY, blockZ) > eyeY;
     }
 
     private void updatePlayerPose() {

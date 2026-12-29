@@ -1434,6 +1434,10 @@ public final class Config {
                 public double jumpPenalty = 2.0;
                 public double lavaWalkCost = 200;
                 public int maxFallHeightNoWater = 3;
+                public boolean allowSwim = false;
+                public double maxDamage = 0;
+                public double minHealth = 10;
+                public double damageCost = 40;
                 public boolean allowLongFall = false;
                 public double longFallCostLogMultiplier = 50;
                 public double longFallCostAddCost = 100;
