@@ -5,6 +5,7 @@ import com.aquarius.event.chat.WhisperChatEvent;
 import com.aquarius.event.client.ClientBotTick;
 import com.aquarius.module.api.Module;
 import com.aquarius.util.ChatUtil;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.UUID;
@@ -133,11 +134,22 @@ public class AutoLoadModule extends Module {
 
     public record PullResult(boolean started, boolean notifyChat, String message) {}
 
+    public String defaultPearlId(UUID uuid) {
+        return pearlManager.defaultPearlId(uuid);
+    }
+
     public PullResult requestPull(UUID uuid, String name, String pearlArg) {
+        return requestPull(uuid, name, pearlArg, null);
+    }
+
+    /** With a Discord user the roles of the pearl channel decide instead of the in-game permissions. */
+    public PullResult requestPull(UUID uuid, String name, String pearlArg, @Nullable String discordUser) {
         if (!CONFIG.client.extra.pearlPlus.autoLoad.enabled)
             return new PullResult(false, false, "Pearl loading is disabled.");
 
-        if (PERMISSIONS.isEnabled()) {
+        if (discordUser != null) {
+            info("Pearl pull for {} from Discord user {}", name, discordUser);
+        } else if (PERMISSIONS.isEnabled()) {
             if (!PERMISSIONS.allows(PERMISSIONS.resolve(uuid, name), "pearl.pull")) {
                 info("Denied pearl pull for {} (lacks pearl.pull)", name);
                 return new PullResult(false, false, "You are not authorized to pull pearls.");
@@ -175,10 +187,12 @@ public class AutoLoadModule extends Module {
             feedback = "No pearl detected. Attempting to load " + requestedPearl + " anyways.";
         }
 
-        discordAndIngameNotification(com.aquarius.discord.Embed.builder()
+        var request = com.aquarius.discord.Embed.builder()
             .title("Pearl Pull Request")
             .addField("Player", name)
-            .addField("Pearl", requestedPearl));
+            .addField("Pearl", requestedPearl);
+        if (discordUser != null) request.addField("Discord", discordUser);
+        discordAndIngameNotification(request);
 
         pearlManager.loadPearl(pearl, name, uuid);
         return new PullResult(true, true, feedback);

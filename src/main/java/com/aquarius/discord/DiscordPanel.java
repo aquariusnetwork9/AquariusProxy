@@ -7,6 +7,7 @@ import net.dv8tion.jda.api.entities.Member;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.events.interaction.ModalInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
+import net.dv8tion.jda.api.events.interaction.component.EntitySelectInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent;
 import net.dv8tion.jda.api.interactions.callbacks.IMessageEditCallback;
 import org.jspecify.annotations.Nullable;
@@ -27,6 +28,8 @@ public abstract class DiscordPanel {
 
     protected boolean onSelect(StringSelectInteractionEvent e) { return false; }
 
+    protected boolean onEntitySelect(EntitySelectInteractionEvent e) { return false; }
+
     protected boolean onModal(ModalInteractionEvent e) { return false; }
 
     public final void open(MessageChannel channel) {
@@ -46,6 +49,7 @@ public abstract class DiscordPanel {
         return List.of(
             of(ButtonInteractionEvent.class, this::dispatchButton),
             of(StringSelectInteractionEvent.class, this::dispatchSelect),
+            of(EntitySelectInteractionEvent.class, this::dispatchEntitySelect),
             of(ModalInteractionEvent.class, this::dispatchModal)
         );
     }
@@ -60,6 +64,12 @@ public abstract class DiscordPanel {
         if (e.getComponentId() == null || !e.getComponentId().startsWith(prefix())) return;
         if (!owner(e.getMember())) { e.reply("Not authorized.").setEphemeral(true).queue(); return; }
         if (onSelect(e) && !e.isAcknowledged()) rerender(e);
+    }
+
+    private void dispatchEntitySelect(EntitySelectInteractionEvent e) {
+        if (e.getComponentId() == null || !e.getComponentId().startsWith(prefix())) return;
+        if (!owner(e.getMember())) { e.reply("Not authorized.").setEphemeral(true).queue(); return; }
+        if (onEntitySelect(e) && !e.isAcknowledged()) rerender(e);
     }
 
     private void dispatchModal(ModalInteractionEvent e) {

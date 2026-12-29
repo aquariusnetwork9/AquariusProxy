@@ -2265,6 +2265,7 @@ public final class Config {
         public boolean isUpdating = false; // internal use for update command state persistence
         public final ChatRelay chatRelay = new ChatRelay();
         public final MembersChannel membersChannel = new MembersChannel();
+        public final PearlChannel pearlChannel = new PearlChannel();
 
         public static class ChatRelay {
             public boolean enable = false;
@@ -2280,6 +2281,20 @@ public final class Config {
             public boolean sendMessages = true;
             public String channelId = "";
             public ArrayList<String> ignoreRegex = new ArrayList<>();
+        }
+
+        public static class PearlChannel {
+            public boolean enable = false;
+            public String channelId = "";
+            public List<String> roleIds = new ArrayList<>();
+            public int maxAccounts = 10;
+            public int cooldownSeconds = 30;
+            public Map<String, LinkedUser> users = new LinkedHashMap<>();
+        }
+
+        public static class LinkedUser {
+            public String name = "";
+            public Map<UUID, String> accounts = new LinkedHashMap<>();
         }
 
         public static class MembersChannel {

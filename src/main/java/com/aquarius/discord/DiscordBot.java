@@ -81,6 +81,7 @@ public class DiscordBot {
         for (DiscordPanel panel : Panels.ALL) {
             jdaEventBus.subscribe(panel.getClass(), panel.listeners().toArray(new EventConsumer[0]));
         }
+        jdaEventBus.subscribe(PearlChannelBot.INSTANCE, PearlChannelBot.INSTANCE.listeners().toArray(new EventConsumer[0]));
         EVENT_BUS.subscribe(
             this,
             of(DiscordMainChannelCommandReceivedEvent.class, this::executeDiscordCommand)
@@ -101,6 +102,8 @@ public class DiscordBot {
             throw e;
         }
 
+        PearlChannelBot.INSTANCE.stopped();
+        PearlChannelBot.INSTANCE.sync(jda);
         if (CONFIG.discord.isUpdating) {
             handleProxyUpdateComplete();
         }

@@ -15,9 +15,10 @@ public final class Panels {
     public static final SnifferPanel SNIFFER = new SnifferPanel();
     public static final PermsPanel PERMS = new PermsPanel();
     public static final MembersPanel MEMBERS = new MembersPanel();
+    public static final PearlChannelPanel PEARLCHANNEL = new PearlChannelPanel();
     public static final WhisperControlPanel WHISPER = new WhisperControlPanel();
     public static final LitematicaPanel LITEMATICA = new LitematicaPanel();
 
     public static final List<DiscordPanel> ALL =
-        List.of(TRIP, REGEAR, MINER, ENCHANTER, KITMAKER, PEARLDROP, TRADER, SNIFFER, PERMS, MEMBERS, WHISPER, LITEMATICA);
+        List.of(TRIP, REGEAR, MINER, ENCHANTER, KITMAKER, PEARLDROP, TRADER, SNIFFER, PERMS, MEMBERS, PEARLCHANNEL, WHISPER, LITEMATICA);
 }

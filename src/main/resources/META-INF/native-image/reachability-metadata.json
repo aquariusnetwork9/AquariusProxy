@@ -3510,6 +3510,26 @@
       ]
     },
     {
+      "type": "com.aquarius.util.config.Config$Discord$PearlChannel",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.aquarius.util.config.Config$Discord$LinkedUser",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "com.aquarius.util.config.Config$Discord$ConnectionProxy",
       "allDeclaredFields": true,
       "methods": [
