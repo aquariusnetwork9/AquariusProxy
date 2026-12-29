@@ -19,6 +19,8 @@ import static com.aquarius.Globals.PATH_LOG;
 public class AStarPathFinder extends AbstractNodeCostSearch {
     private static final int MAX_MAP_SIZE = 1_000_000;
     private static final long SAFE_WALK_TIMEOUT_MS = 5000;
+    private static final boolean CHECK_SKIPS = Boolean.getBoolean("aquarius.pathfinder.checkSkips");
+    public static long skipped, wrongSkips;
     private final Favoring favoring;
     private final CalculationContext calcContext;
 
@@ -100,6 +102,16 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                 if (currentNode.y() + moves.yOffset > height || currentNode.y() + moves.yOffset < minY) {
                     continue;
                 }
+                boolean skip = false;
+                if (moves.leastCost > 0) {
+                    PathNode known = nodeIfPresent(BlockPos.longHash(newX, currentNode.y() + moves.yOffset, newZ));
+                    float least = isFavoring ? moves.leastCost * (float) calcContext.backtrackCostFavoringCoefficient : moves.leastCost;
+                    skip = known != null && known.cost - (currentNode.cost + least) <= minimumImprovement;
+                    if (skip) {
+                        if (!CHECK_SKIPS) continue;
+                        skipped++;
+                    }
+                }
                 res.reset();
                 moves.apply(calcContext, currentNode.x(), currentNode.y(), currentNode.z(), res);
                 numMovementsConsidered++;
@@ -131,6 +143,10 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                 }
                 PathNode neighbor = getNodeAtPosition(res.x, res.y, res.z, hashCode);
                 var tentativeCost = currentNode.cost + actionCost;
+                if (skip) {
+                    if (neighbor.cost - tentativeCost > minimumImprovement) wrongSkips++;
+                    continue;
+                }
                 if (neighbor.cost - tentativeCost > minimumImprovement) {
                     neighbor.previous = currentNode;
                     neighbor.cost = tentativeCost;

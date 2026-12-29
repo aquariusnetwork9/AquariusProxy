@@ -1,7 +1,10 @@
 package com.aquarius.feature.pathfinder.goals;
 
+import com.aquarius.feature.pathfinder.movement.ActionCosts;
 import com.aquarius.util.math.MathHelper;
 import org.cloudburstmc.math.vector.Vector3d;
+
+import static com.aquarius.Globals.CONFIG;
 
 public record GoalXZ(int x, int z) implements Goal {
     private static final double SQRT_2 = Math.sqrt(2);
@@ -36,7 +39,7 @@ public record GoalXZ(int x, int z) implements Goal {
             diagonal = z;
         }
         diagonal *= SQRT_2;
-        return (diagonal + straight) * 3.563f;
+        return (diagonal + straight) * (CONFIG.client.extra.pathfinder.allowSprint ? ActionCosts.SPRINT_ONE_BLOCK_COST : ActionCosts.WALK_ONE_BLOCK_COST);
     }
 
     public static GoalXZ fromDirection(Vector3d origin, float yaw, double distance) {

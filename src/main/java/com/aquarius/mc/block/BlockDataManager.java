@@ -24,10 +24,10 @@ public class BlockDataManager {
         .map(Block::maxStateId)
         .max(Integer::compareTo)
         .orElseThrow();
-    private static final Int2ObjectOpenHashMap<Block> blockStateIdToBlock = new Int2ObjectOpenHashMap<>(blockStateIdCount, Maps.FAST_LOAD_FACTOR);
+    private static final @Nullable Block[] blockStateIdToBlock = new Block[blockStateIdCount + 1];
     private static final Int2ObjectOpenHashMap<List<CollisionBox>> blockStateIdToCollisionBoxes = new Int2ObjectOpenHashMap<>(blockStateIdCount, Maps.FAST_LOAD_FACTOR);
     private static final Int2ObjectOpenHashMap<List<CollisionBox>> blockStateIdToInteractionBoxes = new Int2ObjectOpenHashMap<>(blockStateIdCount, Maps.FAST_LOAD_FACTOR);
-    private static final Int2ObjectOpenHashMap<FluidState> blockStateIdToFluidState = new Int2ObjectOpenHashMap<>(10000, Maps.FAST_LOAD_FACTOR);
+    private static final @Nullable FluidState[] blockStateIdToFluidState = new FluidState[blockStateIdCount + 1];
     private static final IntOpenHashSet pathfindableStateIds = new IntOpenHashSet();
     static {
         init();
@@ -38,7 +38,7 @@ public class BlockDataManager {
         for (Int2ObjectMap.Entry<Block> entry : BlockRegistry.REGISTRY.getIdMap().int2ObjectEntrySet()) {
             var block = entry.getValue();
             for (int i = block.minStateId(); i <= block.maxStateId(); i++) {
-                blockStateIdToBlock.put(i, block);
+                blockStateIdToBlock[i] = block;
             }
         }
         initShapeCache("blockCollisionShapes", blockStateIdToCollisionBoxes);
@@ -51,7 +51,7 @@ public class BlockDataManager {
             boolean source = fluidStateNode.get("source").asBoolean();
             int amount = fluidStateNode.get("amount").asInt();
             boolean falling = fluidStateNode.get("falling").asBoolean();
-            blockStateIdToFluidState.put(stateId, new FluidState(water, source, amount, falling));
+            blockStateIdToFluidState[stateId] = new FluidState(water, source, amount, falling);
         }
         var pathfindableArray = (ArrayNode) OBJECT_MAPPER.readTree(BlockDataManager.class.getResourceAsStream("/mcdata/pathfindable.smile"));
         pathfindableArray.elements().forEach((stateId) -> {
@@ -122,9 +122,7 @@ public class BlockDataManager {
     }
 
     public @Nullable Block getBlockDataFromBlockStateId(int blockStateId) {
-        Block blockData = blockStateIdToBlock.get(blockStateId);
-        if (blockData == blockStateIdToBlock.defaultReturnValue()) return null;
-        return blockData;
+        return blockStateId >= 0 && blockStateId < blockStateIdToBlock.length ? blockStateIdToBlock[blockStateId] : null;
     }
 
     public List<CollisionBox> getCollisionBoxesFromBlockStateId(int blockStateId) {
@@ -159,7 +157,7 @@ public class BlockDataManager {
 
     @Nullable
     public FluidState getFluidState(int blockStateId) {
-        return blockStateIdToFluidState.get(blockStateId);
+        return blockStateId >= 0 && blockStateId < blockStateIdToFluidState.length ? blockStateIdToFluidState[blockStateId] : null;
     }
 
     public boolean isPathfindable(int blockStateId) {
@@ -192,6 +190,6 @@ public class BlockDataManager {
     }
 
     public int blockStateRegistrySize() {
-        return blockStateIdToBlock.size();
+        return blockStateIdToBlock.length;
     }
 }

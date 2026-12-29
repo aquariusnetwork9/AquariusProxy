@@ -149,6 +149,10 @@ public abstract class AbstractNodeCostSearch {
         return node;
     }
 
+    protected PathNode nodeIfPresent(long hashCode) {
+        return map.get(hashCode);
+    }
+
     public Optional<IPath> pathToMostRecentNodeConsidered() {
         return Optional.ofNullable(mostRecentConsidered).map(node -> new Path(realStart, startNode, node, 0, goal, context));
     }

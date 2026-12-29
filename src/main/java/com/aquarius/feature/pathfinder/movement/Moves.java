@@ -326,6 +326,8 @@ public enum Moves {
         }
     };
 
+    /** No move of this kind is ever cheaper; zero when the landing spot is not known up front. */
+    public final float leastCost;
     public final boolean dynamicXZ;
     public final boolean dynamicY;
 
@@ -339,6 +341,7 @@ public enum Moves {
         this.zOffset = z;
         this.dynamicXZ = dynamicXZ;
         this.dynamicY = dynamicY;
+        this.leastCost = dynamicXZ || dynamicY || x == 0 && z == 0 ? 0 : (float) ActionCosts.SPRINT_ONE_BLOCK_COST;
     }
 
     Moves(int x, int y, int z) {

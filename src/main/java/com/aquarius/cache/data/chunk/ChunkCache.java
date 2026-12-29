@@ -37,6 +37,7 @@ import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Comparator;
 import java.util.List;
@@ -60,6 +61,9 @@ public class ChunkCache implements CachedData {
     // to do iteration, copy the key or value set into a new list, then iterate over that copied list.
     // trade-off: faster and lower memory lookups (compared to ConcurrentHashMap), but slower and more memory intensive iteration
     protected final Long2ObjectOpenHashMap<Chunk> cache = new Long2ObjectOpenHashMap<>(81, 0.5f);
+    private static final int NEARBY_SIZE = 32;
+    // same chunks as the map, one slot per position modulo 32: read on every block lookup, written only together with the map
+    private final @Nullable Chunk[] nearby = new Chunk[NEARBY_SIZE * NEARBY_SIZE];
     // keyed by BlockPos.asLong
     protected final Long2ObjectOpenHashMap<TickableBlockEntity> tickableBlockEntities = new Long2ObjectOpenHashMap<>();
     protected @Nullable DimensionData currentDimension = null;
@@ -134,7 +138,7 @@ public class ChunkCache implements CachedData {
     }
 
     public boolean isChunkLoaded(final int x, final int z) {
-        return cache.containsKey(chunkPosToLong(x, z));
+        return get(x, z) != null;
     }
 
     public boolean updateBlock(final int x, final int y, final int z, final int blockStateId) {
@@ -399,6 +403,7 @@ public class ChunkCache implements CachedData {
     public void reset(CacheResetType type) {
         // chunk reset, i.e. from changing worlds
         this.cache.clear();
+        Arrays.fill(nearby, null);
         this.tickableBlockEntities.clear();
         this.isRaining = false;
         this.thunderStrength = 0.0f;
@@ -444,6 +449,7 @@ public class ChunkCache implements CachedData {
                 : p.getLightData()
         );
         this.cache.put(pos, chunk);
+        nearby[nearbySlot(chunkX, chunkZ)] = chunk;
         removeTickableBlockEntitiesInChunk(chunkX, chunkZ); // might be incorrect
     }
 
@@ -468,7 +474,13 @@ public class ChunkCache implements CachedData {
     }
 
     public Chunk get(int x, int z) {
+        var chunk = nearby[nearbySlot(x, z)];
+        if (chunk != null && chunk.x == x && chunk.z == z) return chunk;
         return this.cache.get(chunkPosToLong(x, z));
+    }
+
+    private static int nearbySlot(int x, int z) {
+        return (x & NEARBY_SIZE - 1) * NEARBY_SIZE + (z & NEARBY_SIZE - 1);
     }
 
     // section for blockpos
@@ -480,6 +492,9 @@ public class ChunkCache implements CachedData {
 
     public void remove(int x, int z) {
         this.cache.remove(chunkPosToLong(x, z));
+        var slot = nearbySlot(x, z);
+        var chunk = nearby[slot];
+        if (chunk != null && chunk.x == x && chunk.z == z) nearby[slot] = null;
         removeTickableBlockEntitiesInChunk(x, z);
     }
 

@@ -257,16 +257,21 @@ public final class MovementHelper {
         }
         boolean isFluid = World.isFluid(blockStateId);
         if (isFluid) {
+            Block up = BlockStateInterface.getBlock(x, y + 1, z);
+            var upState = BlockStateInterface.getId(x, y + 1, z);
+            if (World.isFluid(upState) || up == BlockRegistry.LILY_PAD) {
+                return false;
+            }
             var feet = PlayerContext.INSTANCE.playerFeet();
             var playerInLava = PlayerContext.INSTANCE.player().isTouchingLava();
             var playerInWater = PlayerContext.INSTANCE.player().isTouchingWater();
             for (int yy = 0; yy < 2; yy++) {
-                var b = World.getBlockState(feet.below(yy));
-                if (b.block().isAir()) continue;
-                if (MovementHelper.isLava(b.id())) {
+                int id = World.getBlockStateId(feet.x(), feet.y() - yy, feet.z());
+                if (World.getBlock(id).isAir()) continue;
+                if (MovementHelper.isLava(id)) {
                     playerInLava = true;
                 }
-                if (MovementHelper.isWater(b.id())) {
+                if (MovementHelper.isWater(id)) {
                     playerInWater = true;
                 }
                 break;
@@ -280,11 +285,6 @@ public final class MovementHelper {
 //                return false;
 //            }
 
-            Block up = BlockStateInterface.getBlock(x, y + 1, z);
-            var upState = BlockStateInterface.getId(x, y + 1, z);
-            if (World.isFluid(upState) || up == BlockRegistry.LILY_PAD) {
-                return false;
-            }
             if (isLava(blockStateId)) {
                 return playerInLava;
             }
@@ -945,7 +945,7 @@ public final class MovementHelper {
 //    }
 
     public static boolean isFlowing(int x, int y, int z) {
-        return !World.getFluidFlow(x, y, z).equals(MutableVec3d.ZERO);
+        return World.isFluid(World.getBlockStateId(x, y, z)) && !World.getFluidFlow(x, y, z).equals(MutableVec3d.ZERO);
 //        FluidState fluidState = state.getFluidState();
 //        if (!(fluidState.getType() instanceof FlowingFluid)) {
 //            return false;
