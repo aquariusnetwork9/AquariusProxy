@@ -22,15 +22,15 @@ import static com.aquarius.Globals.PATH_LOG;
 public class AStarPathFinder extends AbstractNodeCostSearch {
     private static final int MAX_MAP_SIZE = 1_000_000;
     private static final long SAFE_WALK_TIMEOUT_MS = 5000;
-    private static final int GUIDE_AFTER = Integer.getInteger("aquarius.pathfinder.guideAfter", 1500);
-    private static final int FLOOD_AFTER = Integer.getInteger("aquarius.pathfinder.floodAfter", 256);
+    private static final int GUIDE_AFTER = 1500;
+    /** Steps after which a search for a goal in sight gives up on the best route and takes a good one. */
+    private static final int HARD = 20000, HARDER = 40000;
+    private static final float HARD_GREED = 1.2f, HARDER_GREED = 1.5f;
+    private static final int FLOOD_AFTER = 256;
     private static final int FLOOD_EVERY = 32;
     private static final int FLOOD_SPOTS = 12;
-    private static final int FLOOD_EASE = Integer.getInteger("aquarius.pathfinder.floodEase", 2000);
-    private static final int FLOOD_UNTIL = Integer.getInteger("aquarius.pathfinder.floodUntil", 40000);
-    public static long floods, noWays, wrongNoWays, guides, guideMicros, guideCubes;
-    private static final boolean CHECK_SKIPS = Boolean.getBoolean("aquarius.pathfinder.checkSkips");
-    public static long skipped, wrongSkips;
+    private static final int FLOOD_EASE = 2000;
+    private static final int FLOOD_UNTIL = 40000;
     private final Favoring favoring;
     private final CalculationContext calcContext;
 
@@ -130,24 +130,18 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
 //            }
             if (numNodes == FLOOD_AFTER) {
                 flood = GoalFlood.from(goal, calcContext);
-                if (flood != null) floods++;
             }
             if (flood != null && numNodes % FLOOD_EVERY == 0) {
                 var verdict = flood.spread(numNodes < FLOOD_EASE ? FLOOD_SPOTS : FLOOD_SPOTS / 6, pos -> nodeIfPresent(pos) != null);
                 if (verdict != GoalFlood.Verdict.OPEN || numNodes >= FLOOD_UNTIL) flood = null;
                 if (verdict == GoalFlood.Verdict.NO_WAY) {
                     noWay = true;
-                    noWays++;
-                    if (!CHECK_SKIPS) break;
+                    break;
                 }
             }
             if (numNodes == GUIDE_AFTER && !calcContext.noEdits) {
-                long t = System.nanoTime();
                 var guide = TerrainGuide.to(goal, calcContext, startX, startY, startZ);
-                guides++;
-                guideMicros += (System.nanoTime() - t) / 1000;
                 if (guide != null) {
-                    guideCubes += guide.cubes();
                     if (guide.goalLoaded) pathingMaxChunkBorderFetch = Integer.MAX_VALUE;
                     restartWith(guide);
                     startNode.held = heldAtStart();
@@ -159,12 +153,13 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                     Arrays.fill(bestSoFar, startNode);
                 }
             }
+            if (guide != null && guide.goalLoaded && numNodes == HARD) openSet.setGreed(HARD_GREED);
+            if (guide != null && guide.goalLoaded && numNodes == HARDER) openSet.setGreed(HARDER_GREED);
             PathNode currentNode = openSet.removeLowest();
             mostRecentConsidered = currentNode;
             numNodes++;
             if (currentNode.estimatedCostToGoal < closest.estimatedCostToGoal) closest = currentNode;
             if (goal.isInGoal(currentNode.x(), currentNode.y(), currentNode.z())) {
-                if (noWay) wrongNoWays++;
                 PATH_LOG.info("Calculated path to goal in {}ms, {} movements considered", System.currentTimeMillis() - startTime, numMovementsConsidered);
                 return Optional.of(new Path(realStart, startNode, currentNode, numNodes, goal, calcContext));
             }
@@ -188,7 +183,6 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                 if (currentNode.y() + moves.yOffset > height || currentNode.y() + moves.yOffset < minY) {
                     continue;
                 }
-                boolean skip = false;
                 if (moves.leastCost > 0) {
                     float least = isFavoring ? moves.leastCost * (float) calcContext.backtrackCostFavoringCoefficient : moves.leastCost;
                     int newY = currentNode.y() + moves.yOffset;
@@ -198,11 +192,7 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                         there = 0;
                     }
                     PathNode known = there == 0 ? null : nodeIfPresent(there);
-                    skip = known != null && known.cost - (currentNode.cost + least) <= minimumImprovement;
-                    if (skip) {
-                        if (!CHECK_SKIPS) continue;
-                        skipped++;
-                    }
+                    if (known != null && known.cost - (currentNode.cost + least) <= minimumImprovement) continue;
                 }
                 res.reset();
                 moves.apply(calcContext, currentNode.x(), currentNode.y(), currentNode.z(), res);
@@ -262,10 +252,6 @@ public class AStarPathFinder extends AbstractNodeCostSearch {
                 }
                 PathNode neighbor = getNodeAtPosition(res.x, res.y, res.z, hashCode);
                 var tentativeCost = currentNode.cost + actionCost;
-                if (skip) {
-                    if (neighbor.cost - tentativeCost > minimumImprovement) wrongSkips++;
-                    continue;
-                }
                 if (neighbor.cost - tentativeCost > minimumImprovement) {
                     neighbor.previous = currentNode;
                     neighbor.cost = tentativeCost;

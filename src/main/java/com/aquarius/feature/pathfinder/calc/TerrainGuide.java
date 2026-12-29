@@ -19,10 +19,10 @@ import static com.aquarius.feature.pathfinder.calc.TerrainMap.*;
  * Beyond the terrain the bot has seen it falls back to the straight line.
  */
 final class TerrainGuide {
-    private static final int MAX_CUBES = Integer.getInteger("aquarius.pathfinder.guideCubes", 12000);
-    private static final int MAX_CUBES_FAR = Integer.getInteger("aquarius.pathfinder.guideCubesFar", 60000);
+    private static final int MAX_CUBES = 12000;
+    private static final int MAX_CUBES_FAR = 60000;
     private static final float DIAGONAL = (float) Math.sqrt(2);
-    private static final float CLIMB = 12, DROP = 4;
+    private static final float CLIMB = 4, DROP = 2;
 
     private final TerrainMap map = TerrainMap.INSTANCE;
     private final Survey survey = new Survey();
@@ -30,7 +30,8 @@ final class TerrainGuide {
     private final CalculationContext context;
     private final int startX, startZ;
     private final float walk;
-    private final float work;
+    /** Extra ticks for a block of rock on the way, and for one without ground. */
+    private final float dig, bridge;
 
     /** Hash table from cube to its number, plus one. */
     private int[] table = new int[4096];
@@ -63,29 +64,22 @@ final class TerrainGuide {
         this.startX = startX;
         this.startZ = startZ;
         this.walk = (float) (CONFIG.client.extra.pathfinder.allowSprint ? ActionCosts.SPRINT_ONE_BLOCK_COST : ActionCosts.WALK_ONE_BLOCK_COST);
-        this.work = workPerBlock();
+        this.dig = digPerBlock();
+        this.bridge = context.hasThrowaway ? (float) (CONFIG.client.extra.pathfinder.blockPlacementPenalty + ActionCosts.SNEAK_ONE_BLOCK_COST) - walk : (float) ActionCosts.COST_INF;
     }
 
-    /** Ticks to get one block ahead where there is no way yet, by digging or by building a bridge. */
-    private float workPerBlock() {
-        double least = ActionCosts.COST_INF;
-        if (!context.noEdits && context.allowBreak) {
-            var rock = World.getCurrentDimension().name().contains("nether") ? BlockRegistry.NETHERRACK : BlockRegistry.STONE;
-            double speed = context.toolSet.getStrVsBlock(rock);
-            if (speed > 0) least = 2 * (1 / speed + context.breakBlockAdditionalCost) + walk;
-        }
-        if (context.hasThrowaway) least = Math.min(least, CONFIG.client.extra.pathfinder.blockPlacementPenalty + ActionCosts.SNEAK_ONE_BLOCK_COST);
-        return (float) least;
+    private float digPerBlock() {
+        if (context.noEdits || !context.allowBreak) return (float) ActionCosts.COST_INF;
+        var rock = World.getCurrentDimension().name().contains("nether") ? BlockRegistry.NETHERRACK : BlockRegistry.STONE;
+        double speed = context.toolSet.getStrVsBlock(rock);
+        return speed > 0 ? (float) (2 * (1 / speed + context.breakBlockAdditionalCost)) : (float) ActionCosts.COST_INF;
     }
 
     static @Nullable TerrainGuide to(Goal goal, CalculationContext context, int x, int y, int z) {
         var target = goal instanceof GoalSafeWalk safe ? safe.target() : goal;
         if (!(target instanceof PosGoal) && !(target instanceof GoalXZ)) return null;
         var guide = new TerrainGuide(goal, context, x, z);
-        long t = System.nanoTime();
-        boolean ok = guide.build(target, x, y, z);
-        if (Boolean.getBoolean("aquarius.pathfinder.guideLog")) System.out.printf("GUIDE ok=%b cubes=%d known=%d sections=%d us=%d work=%.0f%n", ok, guide.surveyed, guide.count, guide.survey.read(), (System.nanoTime() - t) / 1000, guide.work);
-        return ok ? guide : null;
+        return guide.build(target, x, y, z) ? guide : null;
     }
 
     private boolean build(Goal target, int x, int y, int z) {
@@ -122,15 +116,18 @@ final class TerrainGuide {
 
     private void expand(int i) {
         int cx = cubeX(cube[i]), cy = cubeY(cube[i]), cz = cubeZ(cube[i]);
+        int own = map.links(cx, cy, cz, survey);
         for (int d = 0; d < DIRECTIONS; d++) {
             // the cube that would walk in this direction to get here
             int fx = cx - DX[d], fy = cy - DY[d], fz = cz - DZ[d];
             if (fy < 0 || fy >= layers()) continue;
             int links = map.links(fx, fy, fz, survey);
             if (links == 0) continue;
-            boolean open = (links & 1 << d) != 0;
-            if (!open && (work >= ActionCosts.COST_INF || d >= 4 && d < UP)) continue;
-            float step = SIZE * (open ? walk : work) + rise(d);
+            boolean open = (links & HAS_FLOOR) != 0 && (links & 1 << d) != 0;
+            if (!open && d >= 4 && d < UP) continue;
+            float rate = open ? walk : force(links, own);
+            if (rate >= ActionCosts.COST_INF) continue;
+            float step = SIZE * rate + rise(d);
             int to = i;
             float total = cost[i] + step;
             int after = next[i];
@@ -144,6 +141,18 @@ final class TerrainGuide {
             }
             relax(fx, fy, fz, total, to);
         }
+    }
+
+    /** Cost per block where there is no way yet: between two cubes with room in them it is only a thin wall. */
+    private float force(int from, int to) {
+        return walk + (half(from) + half(to)) / SIZE;
+    }
+
+    private float half(int links) {
+        if ((links & HAS_FLOOR) != 0) return Math.min(dig, bridge) / 2;
+        if ((links & SEALED) != 0 || links == 0) return (float) ActionCosts.COST_INF * SIZE;
+        // rock can be dug, or walked over once it is bridged; a gap can only be bridged
+        return ((links & GAP) != 0 ? bridge : dig) * SIZE / 2;
     }
 
     private static float rise(int d) {
@@ -236,9 +245,11 @@ final class TerrainGuide {
         if (own >= 0 && settled[own] && next[own] < 0) return NONE;
         int links = map.links(cx, cy, cz, survey);
         for (int d = 0; d < DIRECTIONS; d++) {
-            boolean open = (links & 1 << d) != 0;
-            if (!open && (work >= ActionCosts.COST_INF || d >= 4 && d < UP)) continue;
-            addExit(cx + DX[d], cy + DY[d], cz + DZ[d], open ? walk : work, rise(d) + (d < UP ? 0 : SIZE * (open ? walk : work)));
+            boolean open = (links & HAS_FLOOR) != 0 && (links & 1 << d) != 0;
+            if (!open && d >= 4 && d < UP) continue;
+            float rate = open ? walk : force(links, map.links(cx + DX[d], cy + DY[d], cz + DZ[d], survey));
+            if (rate >= ActionCosts.COST_INF) continue;
+            addExit(cx + DX[d], cy + DY[d], cz + DZ[d], rate, rise(d) + (d < UP ? 0 : SIZE * rate));
         }
         if (own >= 0 && settled[own] && next[own] >= 0) {
             long to = cube[next[own]];
@@ -257,10 +268,6 @@ final class TerrainGuide {
         exit[exits++] = bz;
         exit[exits++] = rest + extra;
         exit[exits++] = rate;
-    }
-
-    int cubes() {
-        return surveyed;
     }
 
     private static int spread(long key) {

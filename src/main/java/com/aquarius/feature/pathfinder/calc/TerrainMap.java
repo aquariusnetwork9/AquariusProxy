@@ -21,7 +21,7 @@ import static com.aquarius.Globals.BLOCK_DATA;
 public final class TerrainMap {
     public static final TerrainMap INSTANCE = new TerrainMap();
 
-    static final int SHIFT = Integer.getInteger("aquarius.pathfinder.cube", 2);
+    static final int SHIFT = 2;
     static final int SIZE = 1 << SHIFT;
     private static final int PER_CHUNK = 16 >> SHIFT;
     private static final int MAX_CHUNKS = 1024;
@@ -29,6 +29,8 @@ public final class TerrainMap {
 
     static final int KNOWN = 1 << 15;
     static final int HAS_FLOOR = 1 << 14;
+    /** What a cube without a place to stand is made of, instead of the directions; plain rock has neither. */
+    static final int GAP = 1, SEALED = 2;
     static final int UP = 12, DOWN = 13, DIRECTIONS = 14;
     /** First four level, next four one cube up, next four one cube down, then straight up and down. */
     static final int[] DX = {1, -1, 0, 0, 1, -1, 0, 0, 1, -1, 0, 0, 0, 0};
@@ -90,7 +92,7 @@ public final class TerrainMap {
         }
         if (!World.isChunkLoadedChunkPos(chunkX, chunkZ)) return 0;
         int links = survey.links(cx << SHIFT, bottom(cy), cz << SHIFT);
-        if (links != KNOWN) for (int d = 0; d < 4; d++) {
+        if ((links & HAS_FLOOR) != 0) for (int d = 0; d < 4; d++) {
             // half a view of the cube, not worth remembering
             if (!World.isChunkLoadedChunkPos(cx + DX[d] >> 4 - SHIFT, cz + DZ[d] >> 4 - SHIFT)) return links;
         }
@@ -111,10 +113,6 @@ public final class TerrainMap {
         }
 
         private final Long2ObjectOpenHashMap<short[]> sections = new Long2ObjectOpenHashMap<>();
-
-        int read() {
-            return sections.size();
-        }
 
         private short[] section(int sx, int sy, int sz) {
             long key = BlockPos.asLong(sx, sy, sz);
@@ -197,6 +195,17 @@ public final class TerrainMap {
 
         private final long[] columns = new long[(SIZE + 2) * (SIZE + 2)];
 
+        /** Air and lava have to be bridged, bedrock cannot be passed at all. */
+        private static int filling(int x0, int y0, int z0) {
+            int open = 0;
+            for (int i = 0; i < SIZE; i++) {
+                int state = World.getBlockStateId(x0 + (i * 2 + 1) % SIZE, y0 + i, z0 + i);
+                if (World.getBlock(state).destroySpeed() < 0) return SEALED;
+                if (MovementHelper.isLava(state) || (kind(state) & THROUGH) != 0) open++;
+            }
+            return open >= SIZE / 2 ? GAP : 0;
+        }
+
         private int links(int x0, int y0, int z0) {
             int links = KNOWN;
             int sy = y0 - MAX_DROP - 2 >> 4, low = y0 - (sy << 4);
@@ -206,7 +215,7 @@ public final class TerrainMap {
                 for (int z = 1; z <= SIZE; z++) any |= columns[x * (SIZE + 2) + z] = spots(x0 + x - 1, z0 + z - 1, sy);
             }
             // solid rock or thin air
-            if ((any & inside) == 0) return KNOWN;
+            if ((any & inside) == 0) return KNOWN | filling(x0, y0, z0);
             for (int i = 1; i <= SIZE; i++) {
                 columns[i] = spots(x0 - 1, z0 + i - 1, sy);
                 columns[(SIZE + 1) * (SIZE + 2) + i] = spots(x0 + SIZE, z0 + i - 1, sy);

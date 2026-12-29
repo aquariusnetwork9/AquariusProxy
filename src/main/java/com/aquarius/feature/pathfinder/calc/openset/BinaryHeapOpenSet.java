@@ -26,6 +26,8 @@ public final class BinaryHeapOpenSet implements IOpenSet {
      */
     private int size;
 
+    private float greed = 1;
+
     public BinaryHeapOpenSet() {
         this(INITIAL_CAPACITY);
     }
@@ -33,6 +35,29 @@ public final class BinaryHeapOpenSet implements IOpenSet {
     public BinaryHeapOpenSet(int size) {
         this.size = 0;
         this.array = new PathNode[size];
+    }
+
+    private float key(PathNode node) {
+        return node.cost + node.estimatedCostToGoal * greed;
+    }
+
+    /** Above one the search heads for the goal sooner, for a route that is longer by at most this factor. */
+    public void setGreed(float greed) {
+        this.greed = greed;
+        for (int i = size >> 1; i > 0; i--) sink(array[i], i);
+    }
+
+    private void sink(PathNode node, int index) {
+        float cost = key(node);
+        for (int child = index << 1; child <= size; child = index << 1) {
+            if (child < size && key(array[child + 1]) < key(array[child])) child++;
+            if (cost <= key(array[child])) break;
+            array[index] = array[child];
+            array[index].heapPosition = index;
+            index = child;
+        }
+        array[index] = node;
+        node.heapPosition = index;
     }
 
     public int size() {
@@ -54,9 +79,9 @@ public final class BinaryHeapOpenSet implements IOpenSet {
     public void update(PathNode val) {
         int index = val.heapPosition;
         int parentInd = index >>> 1;
-        float cost = val.combinedCost();
+        float cost = key(val);
         PathNode parentNode = array[parentInd];
-        while (index > 1 && parentNode.combinedCost() > cost) {
+        while (index > 1 && key(parentNode) > cost) {
             array[index] = parentNode;
             array[parentInd] = val;
             val.heapPosition = parentInd;
@@ -89,13 +114,13 @@ public final class BinaryHeapOpenSet implements IOpenSet {
         }
         int index = 1;
         int smallerChild = 2;
-        float cost = val.combinedCost();
+        float cost = key(val);
         do {
             PathNode smallerChildNode = array[smallerChild];
-            float smallerChildCost = smallerChildNode.combinedCost();
+            float smallerChildCost = key(smallerChildNode);
             if (smallerChild < size) {
                 PathNode rightChildNode = array[smallerChild + 1];
-                float rightChildCost = rightChildNode.combinedCost();
+                float rightChildCost = key(rightChildNode);
                 if (smallerChildCost > rightChildCost) {
                     smallerChild++;
                     smallerChildCost = rightChildCost;
