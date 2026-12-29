@@ -82,6 +82,14 @@ public class CalculationContext {
         return placeBlockCost;
     }
 
+    /** Between two blocks that do not break at once the game waits five ticks, one more goes into starting; two are in the setting. */
+    private static final double DIG_PAUSE = 4;
+
+    /** Ticks for one block. What breaks at once is gone while the bot walks on. */
+    public double digTicks(double speed) {
+        return (speed >= 1 ? 0 : Math.ceil(1 / speed) + DIG_PAUSE) + breakBlockAdditionalCost;
+    }
+
     public double breakCostMultiplierAt(int x, int y, int z, int current) {
         if (noEdits) return COST_INF;
         if (!allowBreak && !allowBreakAnyway.contains(BlockStateInterface.getBlock(current))) {

@@ -28,6 +28,8 @@ public class ToolSet {
         int bestSlot = getBestSlot(block, false, true);
         ItemStack itemStack = CACHE.getPlayerCache().getPlayerInventory().get(36 + bestSlot);
         double blockBreakSpeed = BOT.getInteractions().blockBreakSpeed(block, itemStack);
+        // the bot may be in mid-air while it plans, but it will stand when it digs
+        if (!BOT.isOnGround() && !BOT.isTouchingWater()) blockBreakSpeed *= 5;
         if (blockBreakSpeed <= 0) {
             blockBreakSpeedCache.put(block.id(), -1);
             return -1;

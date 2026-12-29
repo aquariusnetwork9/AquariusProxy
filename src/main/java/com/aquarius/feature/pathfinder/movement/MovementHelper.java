@@ -669,8 +669,7 @@ public final class MovementHelper {
             if (strVsBlock <= 0) {
                 return COST_INF;
             }
-            double result = 1 / strVsBlock;
-            result += context.breakBlockAdditionalCost;
+            double result = context.digTicks(strVsBlock);
             result *= mult;
             if (includeFalling) {
                 var above = BlockStateInterface.getBlock(x, y + 1, z);

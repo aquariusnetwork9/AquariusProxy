@@ -72,7 +72,7 @@ final class TerrainGuide {
         if (context.noEdits || !context.allowBreak) return (float) ActionCosts.COST_INF;
         var rock = World.getCurrentDimension().name().contains("nether") ? BlockRegistry.NETHERRACK : BlockRegistry.STONE;
         double speed = context.toolSet.getStrVsBlock(rock);
-        return speed > 0 ? (float) (2 * (1 / speed + context.breakBlockAdditionalCost)) : (float) ActionCosts.COST_INF;
+        return speed > 0 ? (float) (2 * context.digTicks(speed)) : (float) ActionCosts.COST_INF;
     }
 
     static @Nullable TerrainGuide to(Goal goal, CalculationContext context, int x, int y, int z) {
