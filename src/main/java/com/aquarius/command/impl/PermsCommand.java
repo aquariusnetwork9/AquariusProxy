@@ -83,7 +83,7 @@ public class PermsCommand extends Command {
 
     @Override
     public LiteralArgumentBuilder<CommandContext> register() {
-        return command("perms")
+        return command("perms").requires(Command::validateAccountOwner)
             .then(literal("enable").then(argument("toggle", toggle()).executes(c -> {
                 cfg().enabled = getToggle(c, "toggle");
                 MODULE.get(RbacGuard.class).syncEnabledFromConfig();

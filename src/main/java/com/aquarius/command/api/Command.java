@@ -29,8 +29,9 @@ public abstract class Command {
 
     public static boolean validateAccountOwner(final CommandContext context) {
         try {
-            if (PERMISSIONS.isEnabled()) {
-                var subject = context.getSource().resolveSubject(context);
+            var subject = PERMISSIONS.isEnabled() ? context.getSource().resolveSubject(context) : null;
+            // sources without a personal subject (Discord, tasks) resolve to all permissions, they decide themselves
+            if (subject != null && subject.uuid() != null) {
                 boolean allowed = PERMISSIONS.allows(subject, "command.manage");
                 if (!allowed) {
                     context.getEmbed()

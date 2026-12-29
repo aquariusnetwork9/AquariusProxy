@@ -16,7 +16,7 @@ It ships **off**. Until you turn it on, the proxy behaves exactly as before (the
 !!! info "Command prefixes"
 
     Examples below use the **terminal** form (no prefix). In **Discord** prefix every command with `.`
-    (e.g. `.perms status`); **in-game** prefix with `/` or `!` (e.g. `/perms status`).
+    (e.g. `.perms status`; needs a manager role); **in-game** prefix with `/` or `!` (e.g. `/perms status`).
 
 ---
 
