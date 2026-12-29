@@ -4,10 +4,18 @@ import com.github.rfresh2.EventConsumer;
 import com.aquarius.event.client.ClientBotTick;
 import com.aquarius.event.client.ClientDeathEvent;
 import com.aquarius.feature.pathfinder.BlockStateInterface;
+import com.aquarius.feature.pathfinder.PlayerContext;
 import com.aquarius.feature.pathfinder.SafeWalk;
 import com.aquarius.feature.pathfinder.goals.GoalSafeWalk;
+import com.aquarius.feature.pathfinder.util.RotationUtils;
+import com.aquarius.feature.player.ClickTarget;
+import com.aquarius.feature.player.Input;
+import com.aquarius.feature.player.InputRequest;
+import com.aquarius.feature.player.RotationHelper;
 import com.aquarius.feature.player.World;
 import com.aquarius.mc.block.BlockPos;
+import com.aquarius.mc.block.BlockTags;
+import com.aquarius.mc.block.properties.api.BlockStateProperties;
 import com.aquarius.mc.dimension.DimensionRegistry;
 import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.module.api.Module;
@@ -30,6 +38,10 @@ public class Travel extends Module {
     public record Trip(int x, @Nullable Integer y, int z, @Nullable String place, @Nullable BlockPos landing) {}
 
     private static final int EQUIP_TIMEOUT_TICKS = 60;
+    private static final int SETTLE_TICKS = 40;
+    private static final int SETTLE_PRIORITY = 5000;
+    private static final int GATE_CLICK_TICKS = 8;
+    private static final double CENTRED = 0.1;
 
     private volatile State state = State.IDLE;
     private volatile String reason = "";
@@ -40,6 +52,7 @@ public class Travel extends Module {
     private boolean took;
     private int equipTicks;
     private int walkId;
+    private int settleTicks = -1;
 
     @Override
     public boolean enabledSetting() {
@@ -90,6 +103,7 @@ public class Travel extends Module {
     private void walk(State as) {
         var to = trip;
         state = as;
+        settleTicks = -1;
         int id = ++walkId;
         if (to.y() != null) SafeWalk.to(to.x(), to.y(), to.z(), (goal, arrived) -> walked(id, goal, arrived));
         else SafeWalk.to(to.x(), to.z(), (goal, arrived) -> walked(id, goal, arrived));
@@ -97,7 +111,12 @@ public class Travel extends Module {
 
     private synchronized void walked(int id, GoalSafeWalk goal, boolean arrived) {
         if (id != walkId || !isActive()) return;
-        if (arrived) { end(State.ARRIVED, ""); return; }
+        if (arrived) {
+            if (trip.y() == null) end(State.ARRIVED, "");
+            else if (offCentre() > 1) end(State.ARRIVED, "nobody can stand on the saved spot, so it stopped right beside it");
+            else settleTicks = 0;
+            return;
+        }
         closest = goal.closest();
         if (!goal.isNoWay() && !goal.isStuck() && goal.isFullSearch()) { end(State.STOPPED, "the walk was stopped"); return; }
         if (flown) {
@@ -130,6 +149,7 @@ public class Travel extends Module {
     }
 
     private synchronized void onTick(ClientBotTick event) {
+        if (settleTicks >= 0 && isActive()) settle();
         if (state != State.FLYING) return;
         var pilot = MODULE.get(ElytraPilot.class);
         if (!took) {
@@ -153,11 +173,54 @@ public class Travel extends Module {
         walk(State.WALKING_IN);
     }
 
+    private double offCentre() {
+        return Math.max(Math.abs(trip.x() + 0.5 - BOT.getX()), Math.abs(trip.z() + 0.5 - BOT.getZ()));
+    }
+
+    private void settle() {
+        if (offCentre() < CENTRED || ++settleTicks > SETTLE_TICKS) { end(State.ARRIVED, ""); return; }
+        var gate = closedGateAround();
+        if (gate != null) {
+            var look = RotationUtils.reachable(PlayerContext.INSTANCE, gate);
+            if (look.isPresent()) {
+                INPUTS.submit(InputRequest.builder()
+                    .owner(this)
+                    .input(Input.builder()
+                        .rightClick(settleTicks % GATE_CLICK_TICKS == 1)
+                        .clickTarget(new ClickTarget.BlockPosition(gate.x(), gate.y(), gate.z()))
+                        .build())
+                    .yaw(look.get().yaw())
+                    .pitch(look.get().pitch())
+                    .priority(SETTLE_PRIORITY)
+                    .build());
+                return;
+            }
+        }
+        INPUTS.submit(InputRequest.builder()
+            .owner(this)
+            .input(Input.builder().pressingForward(true).sneaking(true).build())
+            .yaw(RotationHelper.rotationTo(trip.x() + 0.5, trip.y(), trip.z() + 0.5).getX())
+            .pitch(0)
+            .priority(SETTLE_PRIORITY)
+            .build());
+    }
+
+    private static @Nullable BlockPos closedGateAround() {
+        var feet = PlayerContext.INSTANCE.playerFeet();
+        for (var pos : List.of(feet, feet.above())) {
+            var block = World.getBlock(pos);
+            if (block.blockTags().contains(BlockTags.FENCE_GATES)
+                && Boolean.FALSE.equals(World.getBlockStateProperty(block, World.getBlockStateId(pos), BlockStateProperties.OPEN))) return pos;
+        }
+        return null;
+    }
+
     private void end(State result, String why) {
         boolean flying = state == State.FLYING;
         state = result;
         reason = why;
         walkId++;
+        settleTicks = -1;
         if (flying) MODULE.get(ElytraPilot.class).endFlight();
         if (result != State.ARRIVED) BARITONE.stop();
         info(result == State.ARRIVED ? "Arrived" : "Trip ended: " + why);

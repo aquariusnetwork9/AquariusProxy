@@ -88,7 +88,9 @@ public class MovementTraverse extends Movement {
             if (hardness1 >= COST_INF) {
                 return COST_INF;
             }
-            double hardness2 = MovementHelper.getMiningDurationTicks(context, destX, y + 1, destZ, pb0, true); // only include falling on the upper block to break
+            if (MovementHelper.mustSneakUnder(destX, y, destZ)) return WC * (SNEAK_ONE_BLOCK_COST / WALK_ONE_BLOCK_COST) + hardness1;
+            double hardness2 = MovementHelper.fitsUnder(destX, y, destZ) ? 0
+                : MovementHelper.getMiningDurationTicks(context, destX, y + 1, destZ, pb0, true); // only include falling on the upper block to break
             if (hardness1 == 0 && hardness2 == 0) {
                 if (!liquid && context.canSprint) {
                     // If there's nothing in the way, and this isn't water, and we aren't sneak placing
@@ -151,6 +153,11 @@ public class MovementTraverse extends Movement {
             }
             return COST_INF;
         }
+    }
+
+    @Override
+    protected boolean inTheWay(BlockPos pos) {
+        return super.inTheWay(pos) && !(pos.equals(positionsToBreak[0]) && MovementHelper.fitsUnder(dest.x(), dest.y(), dest.z()));
     }
 
     @Override
@@ -280,8 +287,12 @@ public class MovementTraverse extends Movement {
                 state.setInput(PathInput.SPRINT, true);
             }
 
-            if (low.blockTags().contains(BlockTags.CLIMBABLE)) {
+            // hold the height, climbing on would leave the path
+            if (low.blockTags().contains(BlockTags.CLIMBABLE) && ctx.player().getY() < src.y() + 0.15) {
                 state.setInput(PathInput.JUMP, true);
+            }
+            if (MovementHelper.mustSneakUnder(src.x(), src.y(), src.z()) || MovementHelper.mustSneakUnder(dest.x(), dest.y(), dest.z())) {
+                state.setInput(PathInput.SPRINT, false).setInput(PathInput.SNEAK, true);
             }
             BlockPos against = positionsToBreak[0];
             MovementHelper.moveTowards(state, against);

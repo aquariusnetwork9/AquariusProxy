@@ -30,6 +30,7 @@ public final class LandingSpots {
     private static final int MAX_CELLS = 400_000;
     private static final int MAX_CHECKED = 4;
     private static final int BESIDE_SQ = 4;
+    private static final int SAVED_ABOVE = 3;
     private static final int RUNWAY_DETOUR = 100;
     private static final int LONG_WALK = 300;
     private static final int MAX_ROOFED = 1500;
@@ -99,10 +100,15 @@ public final class LandingSpots {
         return y;
     }
 
-    /** The place itself, or right next to it when nobody can stand there: people save the block they look at. */
+    /** The place itself. Saved at head height, in mid-air or as the block stood on, it means the floor right there. */
     public static Goal goalFor(int x, @Nullable Integer y, int z) {
         if (y == null) return new GoalXZ(x, z);
-        return !BlockStateInterface.isLoaded(x, z) || stand(x, y, z) ? new GoalBlock(x, y, z) : new GoalNear(x, y, z, BESIDE_SQ);
+        if (!BlockStateInterface.isLoaded(x, z)) return new GoalBlock(x, y, z);
+        if (!through(x, y, z) && stand(x, y + 1, z) && !stand(x, y - 1, z)) return new GoalBlock(x, y + 1, z);
+        for (int down = 0; down <= SAVED_ABOVE && (down < 2 || through(x, y - down + 1, z)); down++) {
+            if (stand(x, y - down, z)) return new GoalBlock(x, y - down, z);
+        }
+        return new GoalNear(x, y, z, BESIDE_SQ);
     }
 
     private @Nullable Spot find(boolean underRoofs) {
@@ -161,7 +167,7 @@ public final class LandingSpots {
         int around = targetY != null ? 2 : 0;
         for (int x = targetX - around; x <= targetX + around; x++) {
             for (int z = targetZ - around; z <= targetZ + around; z++) {
-                for (int y = targetY != null ? targetY - 2 : minY + 1; y <= (targetY != null ? targetY + 2 : maxY); y++) {
+                for (int y = targetY != null ? targetY - SAVED_ABOVE : minY + 1; y <= (targetY != null ? targetY + 2 : maxY); y++) {
                     if (goal.isInGoal(x, y, z) && BlockStateInterface.isLoaded(x, z) && stand(x, y, z)) visit(steps, queue, x, y, z, 0);
                 }
             }
@@ -174,14 +180,15 @@ public final class LandingSpots {
             if (walkTop(x, z) < y && open(x, y, z)) {
                 found.add(new Candidate(x, y, z, walk + 12 * bumps(x, y, z) + (roomy(x, y, z) ? 0 : 30)));
             }
+            boolean tall = through(x, y + 1, z);
             if (climbable(x, y - 1, z) && stand(x, y - 1, z)) visit(steps, queue, x, y - 1, z, walk + 1);
             if (climbable(x, y, z) && stand(x, y + 1, z)) visit(steps, queue, x, y + 1, z, walk + 1);
             for (int[] side : SIDES) {
                 int nx = x + side[0], nz = z + side[1];
                 if (Math.abs(nx - targetX) > RADIUS || Math.abs(nz - targetZ) > RADIUS || !BlockStateInterface.isLoaded(nx, nz)) continue;
                 if (stand(nx, y, nz)) visit(steps, queue, nx, y, nz, walk + 1);
-                if (stand(nx, y - 1, nz) && through(nx, y + 1, nz)) visit(steps, queue, nx, y - 1, nz, walk + 2);
-                for (int drop = 1; drop <= 3 && through(x, y + drop + 1, z); drop++) {
+                if (tall && stand(nx, y - 1, nz) && through(nx, y, nz) && through(nx, y + 1, nz)) visit(steps, queue, nx, y - 1, nz, walk + 2);
+                for (int drop = 1; drop <= 3 && tall && through(x, y + drop + 1, z); drop++) {
                     if (stand(nx, y + drop, nz)) visit(steps, queue, nx, y + drop, nz, walk + 1);
                 }
             }
@@ -203,7 +210,8 @@ public final class LandingSpots {
             for (int[] side : SIDES) {
                 int nx = x + side[0], nz = z + side[1];
                 if (Math.abs(nx - targetX) > RADIUS || Math.abs(nz - targetZ) > RADIUS || !BlockStateInterface.isLoaded(nx, nz)) continue;
-                if (stand(nx, y + 1, nz) && through(x, y + 2, z)) visit(steps, queue, nx, y + 1, nz, walk);
+                if (stand(nx, y, nz)) visit(steps, queue, nx, y, nz, walk);
+                if (stand(nx, y + 1, nz) && through(x, y + 1, z) && through(x, y + 2, z) && through(nx, y + 2, nz)) visit(steps, queue, nx, y + 1, nz, walk);
                 for (int drop = 0; drop <= 3 && through(nx, y + 1 - drop, nz); drop++) {
                     if (stand(nx, y - drop, nz)) visit(steps, queue, nx, y - drop, nz, walk);
                 }
@@ -262,7 +270,7 @@ public final class LandingSpots {
     }
 
     private static boolean stand(int x, int y, int z) {
-        return through(x, y, z) && through(x, y + 1, z)
+        return through(x, y, z) && (through(x, y + 1, z) || MovementHelper.fitsUnder(x, y, z))
             && !World.isFluid(World.getBlock(x, y, z))
             && (climbable(x, y, z) || MovementHelper.canWalkOn(x, y - 1, z, BlockStateInterface.getId(x, y - 1, z)));
     }

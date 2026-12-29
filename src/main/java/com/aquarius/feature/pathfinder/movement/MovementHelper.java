@@ -27,6 +27,9 @@ import static com.aquarius.feature.pathfinder.movement.Movement.HORIZONTALS_BUT_
 import static java.util.Objects.requireNonNullElse;
 
 public final class MovementHelper {
+    private static final double STAND_HEIGHT = 1.8;
+    private static final double SNEAK_HEIGHT = 1.5;
+
     private MovementHelper() {}
 
     @FunctionalInterface
@@ -119,6 +122,26 @@ public final class MovementHelper {
 
     public static boolean canWalkThrough(int x, int y, int z, int blockStateId) {
         return PrecomputedData.INSTANCE.canWalkThrough(x, y, z, blockStateId);
+    }
+
+    /** A trapdoor or slab at head height that a player still fits under, walking or at least sneaking. */
+    public static boolean fitsUnder(int x, int y, int z) {
+        return headroom(x, y, z) >= SNEAK_HEIGHT;
+    }
+
+    public static boolean mustSneakUnder(int x, int y, int z) {
+        double room = headroom(x, y, z);
+        return room >= SNEAK_HEIGHT && room < STAND_HEIGHT;
+    }
+
+    /** Zero unless a partial block hangs over the head. */
+    private static double headroom(int x, int y, int z) {
+        if (canWalkThrough(x, y + 1, z)) return 0;
+        var above = BLOCK_DATA.getCollisionBoxesFromBlockStateId(BlockStateInterface.getId(x, y + 1, z));
+        if (above.isEmpty() || !BLOCK_DATA.getCollisionBoxesFromBlockStateId(BlockStateInterface.getId(x, y, z)).isEmpty()) return 0;
+        double lowest = 1;
+        for (var box : above) lowest = Math.min(lowest, box.minY());
+        return 1 + lowest;
     }
 
     public static Ternary canWalkThroughBlockState(int blockStateId) {

@@ -38,6 +38,7 @@ public class MovementPillar extends Movement {
     }
 
     public static double cost(CalculationContext context, int x, int y, int z) {
+        if (MovementHelper.fitsUnder(x, y, z)) return COST_INF;
         int fromState = context.getId(x, y, z);
         Block fromBlock = BlockStateInterface.getBlock(fromState);
         boolean ladder = fromBlock == BlockRegistry.LADDER

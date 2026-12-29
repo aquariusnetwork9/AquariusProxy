@@ -159,6 +159,10 @@ public abstract class Movement implements IMovement {
         }
     }
 
+    protected boolean inTheWay(BlockPos pos) {
+        return !MovementHelper.canWalkThrough(pos);
+    }
+
     protected boolean autoJumpInLiquid() {
         return true;
     }
@@ -177,7 +181,7 @@ public abstract class Movement implements IMovement {
                     return false;
                 }
             }
-            if (!MovementHelper.canWalkThrough(blockPos)) { // can't break air, so don't try
+            if (inTheWay(blockPos)) { // can't break air, so don't try
                 somethingInTheWay = true;
                 MovementHelper.switchToBestToolFor(BlockStateInterface.getBlock(blockPos));
                 Optional<Rotation> reachable = RotationUtils.reachable(ctx, blockPos, ctx.player().getBlockReachDistance(), false);
@@ -305,7 +309,7 @@ public abstract class Movement implements IMovement {
         }
         List<BlockPos> result = new ArrayList<>();
         for (BlockPos positionToBreak : positionsToBreak) {
-            if (!MovementHelper.canWalkThrough(positionToBreak.x(), positionToBreak.y(), positionToBreak.z())) {
+            if (inTheWay(positionToBreak)) {
                 result.add(positionToBreak);
             }
         }

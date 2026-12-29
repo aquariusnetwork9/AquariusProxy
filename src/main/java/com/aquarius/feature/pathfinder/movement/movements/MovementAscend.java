@@ -47,6 +47,7 @@ public class MovementAscend extends Movement {
     }
 
     public static double cost(CalculationContext context, int x, int y, int z, int destX, int destZ) {
+        if (MovementHelper.fitsUnder(x, y, z)) return COST_INF; // no room to jump
         int toPlace = context.getId(destX, y, destZ);
         double additionalPlacementCost = 0;
         if (!MovementHelper.canWalkOn(context, destX, y, destZ, toPlace)) {

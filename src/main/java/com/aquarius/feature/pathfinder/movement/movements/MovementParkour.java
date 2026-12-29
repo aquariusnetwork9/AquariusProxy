@@ -67,6 +67,7 @@ public class MovementParkour extends Movement {
         if (!MovementHelper.fullyPassable(context, x, y + 2, z)) {
             return;
         }
+        if (MovementHelper.fitsUnder(x, y, z)) return;
         int standingOn = context.getId(x, y - 1, z);
         Block standingOnBlock = BlockStateInterface.getBlock(standingOn);
         if (standingOnBlock.blockTags().contains(BlockTags.CLIMBABLE) || standingOnBlock.blockTags().contains(BlockTags.STAIRS) || BlockStateInterface.isBottomSlab(standingOn)) {

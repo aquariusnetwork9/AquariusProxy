@@ -1,6 +1,7 @@
 package com.aquarius.command.impl;
 
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.aquarius.Proxy;
 import com.aquarius.command.api.Command;
 import com.aquarius.command.api.CommandCategory;
 import com.aquarius.command.api.CommandContext;
@@ -13,6 +14,7 @@ import com.aquarius.mc.dimension.DimensionData;
 
 import java.util.ArrayList;
 
+import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.command.brigadier.BlockPosArgument.blockPos;
 import static com.aquarius.command.brigadier.BlockPosArgument.getBlockPos;
@@ -35,6 +37,7 @@ public class WaypointsCommand extends Command {
                `b click <left/right> <waypointId>`
                """)
             .usageLines(
+                "add <id>",
                 "add <id> <x> <y> <z>",
                 "add <id> <dimension> <x> <y> <z>",
                 "del <id>",
@@ -47,7 +50,25 @@ public class WaypointsCommand extends Command {
     @Override
     public LiteralArgumentBuilder<CommandContext> register() {
         return command("waypoints")
-            .then(literal("add").then(argument("id", wordWithChars())
+            .then(literal("add").then(argument("id", wordWithChars()).executes(c -> {
+                    if (!Proxy.getInstance().isConnected()) {
+                        c.getSource().getEmbed()
+                            .title("Error")
+                            .description("The bot must be online to save where it stands")
+                            .errorColor();
+                        return ERROR;
+                    }
+                    String id = getString(c, "id");
+                    var at = CACHE.getPlayerCache().getThePlayer().position();
+                    BlockPos pos = new BlockPos(at.getX(), at.getY(), at.getZ());
+                    var waypoints = CONFIG.client.extra.waypoints.waypoints;
+                    waypoints.removeIf(wp -> wp.id().equalsIgnoreCase(id));
+                    waypoints.add(new Waypoint(id, World.getCurrentDimension().name(), pos.x(), pos.y(), pos.z()));
+                    waypoints.sort(Waypoint::compareTo);
+                    c.getSource().getEmbed()
+                        .title("Waypoint Added");
+                    return OK;
+                })
                 .then(argument("dimension", dimension()).then(argument("pos", blockPos()).executes(c -> {
                     String id = getString(c, "id");
                     DimensionData dimension = getDimension(c, "dimension");
