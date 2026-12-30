@@ -654,6 +654,39 @@ Discord's own per-role channel permissions.
   ```members panel```
 
 
+### pearlchannel
+
+A Discord channel where members pull their own pearls with slash commands.
+
+
+
+Members link a Minecraft account with `/link` and whisper the code to the bot in game. `/pearl` then
+
+pulls their pearl while that account is online. Everybody with one of the listed roles can link and
+
+pull, but only their own pearls. To pull for somebody else, use `pearlplus load <name> <id>` here.
+
+**Usage**
+
+  ```pearlchannel on/off```
+
+  ```pearlchannel channel <channelId>```
+
+  ```pearlchannel role add/del <roleId>```
+
+  ```pearlchannel maxAccounts <1-25>```
+
+  ```pearlchannel cooldown <seconds>```
+
+  ```pearlchannel links```
+
+  ```pearlchannel unlink <minecraftName>```
+
+  ```pearlchannel unlinkUser <discordUserId>```
+
+  ```pearlchannel panel```
+
+
 ### perms
 
 Role-based access control: roles, user assignments, and API tokens (replaces the whitelist).
@@ -753,7 +786,7 @@ Configures the current AutoUpdater release channel.
 
 
 
-The release channel is a combination of a platform (java or linux) and a Minecraft protocol version.
+The release channel is a combination of a platform (java, linux or windows) and a Minecraft protocol version.
 
 Append `pre` to opt into release-candidate prereleases, or `dev` to opt into unversioned dev builds
 
@@ -1330,6 +1363,8 @@ Waypoints can be used as pathfinder goals:
 `b click <left/right> <waypointId>`
 
 **Usage**
+
+  ```waypoints add <id>```
 
   ```waypoints add <id> <x> <y> <z>```
 
@@ -2792,6 +2827,8 @@ Needs an elytra worn + firework rockets in the hotbar. Short alias: .fly
 
   ```elytrapilot trip route run|show|del|dellast <name> / trip route list   (run / inspect / manage saved routes)```
 
+  ```elytrapilot stop                  (end the flight and cancel the trip)```
+
   ```elytrapilot trip off              (cancel/reset an in-progress trip)```
 
   ```elytrapilot trip startonconnect <on/off> (armed trip starts/resumes when the bot enters the world)```
@@ -3070,6 +3107,12 @@ Baritone pathfinder. Routes the bot to goals on foot, and can ride bubble column
   ```pathfinder goto <x> <y> <z>```
 
   ```pathfinder goto <waypointId>```
+
+  ```pathfinder walk <x> <z>  (never breaks or places blocks)```
+
+  ```pathfinder walk <x> <y> <z>```
+
+  ```pathfinder walk outside```
 
   ```pathfinder elytra <x> <z>```
 
@@ -4044,6 +4087,33 @@ To add players to the friends list see the `friends` command.
   ```visualRange replayRecording mode <enemy/all>```
 
   ```visualRange replayRecording cooldown <minutes>```
+
+
+### travel
+
+Gets the bot to a place without breaking a block. It walks if there is an open way,
+
+otherwise it walks outside, flies, lands where it can walk in, and walks the rest.
+
+
+
+Places are waypoints: `waypoints add <place> <x> <y> <z>`.
+
+A place can have its own landing spot, which needs open sky above it.
+
+**Usage**
+
+  ```travel to <x> <z>```
+
+  ```travel to <x> <y> <z>```
+
+  ```travel to <place>```
+
+  ```travel landing <place> <x> <y> <z>```
+
+  ```travel landing <place> clear```
+
+  ```travel stop```
 
 
 
