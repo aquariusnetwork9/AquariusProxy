@@ -73,3 +73,90 @@ jobs:
           prerelease: false
           makeLatest: false
           artifactErrorsFailBuild: true
+
+  native:
+    # Windows and Linux builds without Java, on the launcher's windows/linux channels.
+    # If one fails, re-run just that job; the jar is already out.
+    needs: build-and-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            channel: windows
+            exe: AquariusProxy.exe
+            asset: AquariusProxy-windows.zip
+          - os: ubuntu-22.04   # oldest glibc the launcher accepts (2.35)
+            channel: linux
+            exe: AquariusProxy
+            asset: AquariusProxy.zip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up GraalVM
+        uses: graalvm/setup-graalvm@v1
+        with:
+          version: '25.0'
+          distribution: 'graalvm'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Elevate wrapper permissions
+        run: chmod +x ./gradlew
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Derive launcher native-channel tag
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          # 4.1.0+1.21.4 -> 4.1.0+windows.1.21.4
+          echo "NATIVE_TAG=${REF_NAME/+/+${CHANNEL}.}" >> "$GITHUB_ENV"
+
+      - name: Build native image
+        env:
+          RELEASE_TAG: ${{ env.NATIVE_TAG }}
+          AQUARIUS_RELEASE_TAG: ${{ env.NATIVE_TAG }}
+          ZENITH_RELEASE_TAG: ${{ env.NATIVE_TAG }}
+        run: ./gradlew nativeCompile -x test -x javadoc -x javadocJar -x updateWiki --no-daemon --console=plain
+
+      - name: Check that it starts
+        env:
+          EXE: ${{ matrix.exe }}
+        run: bash scripts/native-smoke-test.sh "build/native/nativeCompile/$EXE" "$NATIVE_TAG"
+
+      - name: Zip
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip "$ASSET" ./build/native/nativeCompile/*
+          else
+            zip -j "$ASSET" build/native/nativeCompile/*
+          fi
+
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ matrix.asset }}
+
+      - name: Publish Release (launcher native channel)
+        uses: ncipollo/release-action@v1
+        with:
+          tag: ${{ env.NATIVE_TAG }}
+          commit: ${{ github.sha }}
+          artifacts: ${{ matrix.asset }}
+          allowUpdates: true
+          replacesArtifacts: true
+          prerelease: false
+          makeLatest: false
+          artifactErrorsFailBuild: true
