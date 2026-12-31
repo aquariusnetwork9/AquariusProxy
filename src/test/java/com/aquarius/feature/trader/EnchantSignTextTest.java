@@ -35,9 +35,9 @@ class EnchantSignTextTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-        "", "Loot", "Feather", "Fire 4", "Curse", "Emeralds", "Books", "IMPULSE|DO NOT TOUCH", "rtp||Pearl_Monkey|", "I helped|....a little...lol||-shallowplague",
-        "jetsada05|I help Shallow|move the villager|5/27/25", "pennx |--->||", "Built to help|shallowplague|Melon Men|Elders Guild", "||GetDiddyOn5|", "4", "V",
-        "Mending|Unbreaking 3", "FlowboJoe slid by|MMOT!!!|.gg/melonmen|10-12-2026",
+        "", "Loot", "Feather", "Fire 4", "Curse", "Emeralds", "Books", "REDSTONE|KEEP OFF", "tp||Test_Player|", "I built|....some of it...ha||-exampleuser",
+        "player01|I help Example|carry the villager|1/2/20", "namex |--->||", "Made to help|exampleuser|Test Team|Sample Guild", "||SamplePlayer5|", "4", "V",
+        "Mending|Unbreaking 3", "SomePlayer was here|ABCD!!!|.gg/example|01-02-2020",
     })
     void ignores(String text) {
         assertNull(parse(text), text);
