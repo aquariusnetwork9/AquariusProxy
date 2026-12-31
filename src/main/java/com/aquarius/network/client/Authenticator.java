@@ -2,6 +2,7 @@ package com.aquarius.network.client;
 
 import com.google.gson.JsonObject;
 import com.aquarius.event.client.MsaDeviceCodeLoginEvent;
+import com.aquarius.util.SafeFile;
 import com.aquarius.util.WebBrowserHelper;
 import lombok.Getter;
 import lombok.Locked;
@@ -191,11 +192,7 @@ public class Authenticator {
     @Locked
     private void saveAuthCacheJson(JsonObject json) {
         try {
-            final File tempFile = File.createTempFile(AUTH_CACHE_FILE.getName(), null);
-            try (Writer out = new FileWriter(tempFile)) {
-                GSON.toJson(json, out);
-            }
-            com.google.common.io.Files.move(tempFile, AUTH_CACHE_FILE);
+            SafeFile.write(AUTH_CACHE_FILE, out -> GSON.toJson(json, out));
         } catch (IOException e) {
             throw new RuntimeException("Unable to save auth cache", e);
         }

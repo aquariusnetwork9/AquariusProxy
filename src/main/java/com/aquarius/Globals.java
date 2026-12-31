@@ -1,7 +1,6 @@
 package com.aquarius;
 
 import com.github.rfresh2.SimpleEventBus;
-import com.google.common.io.Files;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -29,6 +28,7 @@ import com.aquarius.plugin.PluginManager;
 import com.aquarius.plugin.api.ConfigSerializer;
 import com.aquarius.terminal.TerminalManager;
 import com.aquarius.util.KotlinUtil;
+import com.aquarius.util.SafeFile;
 import com.aquarius.util.Wait;
 import com.aquarius.util.AquariusScheduledExecutor;
 import com.aquarius.util.config.Config;
@@ -203,11 +203,7 @@ public class Globals {
         }
 
         try {
-            final File tempFile = File.createTempFile(file.getName(), null);
-            try (Writer out = new FileWriter(tempFile)) {
-                serializer.write(config, out);
-            }
-            Files.move(tempFile, file);
+            SafeFile.write(file, out -> serializer.write(config, out));
         } catch (IOException e) {
             throw new RuntimeException("Unable to save config!", e);
         }
