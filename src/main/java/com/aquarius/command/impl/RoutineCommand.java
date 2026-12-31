@@ -40,8 +40,8 @@ public class RoutineCommand extends Command {
                 `routine add supplies kitmaker on`
                 `routine start supplies`
 
-                A step can be any command, `wait 10m`, or commands that belong together, joined with ` && `:
-                `routine add supplies autocraft clear && autocraft add torch 64 && autocraft on`
+                A step can be any command, `wait 10m`, or commands that belong together, separated by two commas as in `multi`:
+                `routine add supplies autocraft clear,,autocraft add torch 64,,autocraft on`
                 Jobs use the settings they have at that moment.
 
                 `limit` -> switch the job off after this time and go on
@@ -215,7 +215,7 @@ public class RoutineCommand extends Command {
     private static int put(CommandContext ctx, String name, int step, String raw, boolean insert) {
         var cfg = CONFIG.client.extra.routines;
         var parts = Arrays.stream(Routine.parts(raw)).map(p -> p.strip().replaceFirst("^[./!]+", "")).toList();
-        var command = String.join(" && ", parts);
+        var command = String.join(",,", parts);
         if (!validName(name)) return no(ctx, NAME_RULE);
         if (cfg.running.equals(name)) return no(ctx, "It is running. Stop it first: `routine stop`");
         if (Routine.waitSeconds(command) == null) for (var part : parts) {

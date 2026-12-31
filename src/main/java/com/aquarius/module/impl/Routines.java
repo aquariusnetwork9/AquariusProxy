@@ -34,7 +34,7 @@ public class Routines extends Module implements Job {
     private static final int NO_JOB_TICKS = 40;
     private static final int MAX_INTERRUPTIONS = 10;
     private static final int STEADY_TICKS = 200;
-    private static final Pattern LOGS_OUT = Pattern.compile("(?i)(^|&& )disconnect$");
+    private static final Pattern LOGS_OUT = Pattern.compile("(?i)(^|,,)disconnect$");
     private static final Set<String> MAY_DIE = Set.of("Regear", "Trip", "Flight");
     private static final Map<String, String> SWITCH_OFF = Map.ofEntries(
         Map.entry("Miner", "aquariusminer off"),

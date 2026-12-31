@@ -92,7 +92,7 @@ public class RoutinesTest {
 
     @Test
     public void aStepCanHaveSeveralCommands() {
-        steps("autocraft clear && autocraft add torch 64 && autocraft on", "disconnect");
+        steps("autocraft clear,,autocraft add torch 64,,autocraft on", "disconnect");
         assertNull(bot.start("r", 0));
         ticks(60);
         assertEquals(List.of("autocraft clear", "autocraft add torch 64", "autocraft on"), ran);

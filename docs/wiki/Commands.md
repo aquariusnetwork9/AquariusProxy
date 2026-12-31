@@ -3966,9 +3966,9 @@ Example:
 
 
 
-A step can be any command, `wait 10m`, or commands that belong together, joined with ` && `:
+A step can be any command, `wait 10m`, or commands that belong together, separated by two commas as in `multi`:
 
-`routine add supplies autocraft clear && autocraft add torch 64 && autocraft on`
+`routine add supplies autocraft clear,,autocraft add torch 64,,autocraft on`
 
 Jobs use the settings they have at that moment.
 

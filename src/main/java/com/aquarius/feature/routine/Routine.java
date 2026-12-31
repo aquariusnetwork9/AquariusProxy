@@ -28,9 +28,9 @@ public final class Routine {
     public int repeat = 1;
     public int pauseSeconds = 0;
 
-    /** The commands of a step: `autocraft add torch 64 && autocraft on` is two. */
+    /** The commands of a step: `autocraft add torch 64,,autocraft on` is two. */
     public static String[] parts(String step) {
-        return step.trim().split("\\s+&&\\s+");
+        return step.trim().split("\\s*,,\\s*");
     }
 
     /** Seconds of a `wait 10m` step, or null for any other command. */
