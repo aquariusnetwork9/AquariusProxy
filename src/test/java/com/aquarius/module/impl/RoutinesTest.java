@@ -54,6 +54,10 @@ public class RoutinesTest {
 
     @BeforeEach
     public void setUp() {
+        CONFIG.client.extra.routines.running = "";      // the config file is the one the last run left
+        CONFIG.client.extra.routines.job = "";
+        CONFIG.client.extra.routines.until = 0;
+        CONFIG.client.extra.routines.pausing = false;
         CONFIG.client.extra.routines.routines.put("r", routine);
     }
 
