@@ -2162,11 +2162,25 @@ A chest without a sign gets what is already in it. If nothing fits, the bot star
 
 It keeps its tools, weapons, armor, totems, rockets, ender chests and one stack of food.
 
+
+
+`pack` does the same and also packs loose items into shulkers, one kind to a shulker. It takes them out of the chests, needs empty shulkers in a chest or in its inventory, and puts the full ones away.
+
 **Aliases:** `sort`
 
 **Usage**
 
   ```sorter on/off```
+
+  ```sorter pack  (put things away, then pack what is loose into shulkers)```
+
+  ```sorter pack always on/off  (pack every time)```
+
+  ```sorter pack only <items or groups>  /  pack all  (all = everything that stacks)```
+
+  ```sorter pack min <stacks>  (27 = only full shulkers)```
+
+  ```sorter pack leave <stacks>  (leave so many of each item loose)```
 
   ```sorter room  (what every chest around the bot is for)```
 

@@ -43,9 +43,17 @@ public class SorterCommand extends Command {
 
                 A chest without a sign gets what is already in it. If nothing fits, the bot starts an empty one.
                 It keeps its tools, weapons, armor, totems, rockets, ender chests and one stack of food.
+
+                `pack` does the same and also packs loose items into shulkers, one kind to a shulker. It takes them out of \
+                the chests, needs empty shulkers in a chest or in its inventory, and puts the full ones away.
                 """)
             .usageLines(
                 "on/off",
+                "pack  (put things away, then pack what is loose into shulkers)",
+                "pack always on/off  (pack every time)",
+                "pack only <items or groups>  /  pack all  (all = everything that stacks)",
+                "pack min <stacks>  (27 = only full shulkers)",
+                "pack leave <stacks>  (leave so many of each item loose)",
                 "room  (what every chest around the bot is for)",
                 "groups",
                 "chest here <what>  /  chest <x> <y> <z> <what>  (like a sign)",
@@ -70,9 +78,45 @@ public class SorterCommand extends Command {
         return command("sorter")
             .then(argument("toggle", toggle()).executes(c -> {
                 cfg().enabled = getToggle(c, "toggle");
+                cfg().packRun = false;
                 MODULE.get(Sorter.class).syncEnabledFromConfig();
                 c.getSource().getEmbed().title("Sorter " + toggleStrCaps(cfg().enabled));
             }))
+            .then(literal("pack")
+                .executes(c -> {
+                    cfg().packRun = true;
+                    cfg().enabled = true;
+                    MODULE.get(Sorter.class).syncEnabledFromConfig();
+                    c.getSource().getEmbed().title("Packing");
+                })
+                .then(literal("always").then(argument("toggle", toggle()).executes(c -> {
+                    cfg().packAlways = getToggle(c, "toggle");
+                    c.getSource().getEmbed().title("Pack Every Time " + toggleStrCaps(cfg().packAlways));
+                })))
+                .then(literal("all").executes(c -> {
+                    cfg().packItems.clear();
+                    c.getSource().getEmbed().title("Packs Everything That Stacks");
+                }))
+                .then(literal("only").then(argument("what", greedyString()).executes(c -> {
+                    var items = java.util.Arrays.stream(getString(c, "what").split(",")).map(String::strip).filter(s -> !s.isEmpty()).toList();
+                    for (var i : items) {
+                        var label = SortLabel.parse(i);
+                        if (label != null && label.kind() == SortLabel.Kind.ITEMS) continue;
+                        c.getSource().getEmbed().title("Not Done").description("No item or group like `" + i + "`. See `sorter groups`").errorColor();
+                        return;
+                    }
+                    cfg().packItems.clear();
+                    cfg().packItems.addAll(items);
+                    c.getSource().getEmbed().title("Pack List Set");
+                })))
+                .then(literal("min").then(argument("stacks", integer(1, 27)).executes(c -> {
+                    cfg().packMin = getInteger(c, "stacks");
+                    c.getSource().getEmbed().title("Smallest Shulker Set");
+                })))
+                .then(literal("leave").then(argument("stacks", integer(0, 1000)).executes(c -> {
+                    cfg().packLeave = getInteger(c, "stacks");
+                    c.getSource().getEmbed().title("Loose Stacks Set");
+                }))))
             .then(literal("room").executes(c -> {
                 room(c.getSource().getEmbed());
             }))
@@ -189,6 +233,8 @@ public class SorterCommand extends Command {
             .addField("By Contents", toggleStr(cfg().byContents))
             .addField("Empty Chests", toggleStr(cfg().fillEmpty))
             .addField("Collect", cfg().collectRadius > 0 ? cfg().collectRadius + " blocks" : "off")
+            .addField("Pack", (cfg().packAlways ? "every time, " : "with `sorter pack`, ") + (cfg().packItems.isEmpty() ? "everything" : String.join(", ", cfg().packItems))
+                + " from " + cfg().packMin + " stacks" + (cfg().packLeave > 0 ? ", leaves " + cfg().packLeave : ""))
             .addField("Radius", cfg().radius + " blocks, " + cfg().bandDown + " down, " + cfg().bandUp + " up")
             .addField("Chest Rules", String.valueOf(cfg().chests.size()));
     }

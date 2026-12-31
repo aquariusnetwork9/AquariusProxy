@@ -1398,6 +1398,16 @@ public final class Config {
                 public int collectRadius = 0;
                 public int settleTicks = 10;
                 public int clickDelayTicks = 2;
+                /** pack in every run */
+                public boolean packAlways = false;
+                /** pack in this run */
+                public boolean packRun = false;
+                /** items or groups as on a sign, empty = everything that stacks */
+                public final java.util.List<String> packItems = new java.util.ArrayList<>();
+                public int packMin = 27;
+                public int packLeave = 0;
+                /** "x y z" of the shulker that stands while it is filled */
+                public String packSpot = "";
             }
 
             public static class AutoCrafter {

@@ -5,11 +5,14 @@ import com.aquarius.cache.data.inventory.Container;
 import com.aquarius.event.client.ClientBotTick;
 import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.actions.ClickItem;
+import com.aquarius.feature.inventory.actions.MoveToHotbarSlot;
+import com.aquarius.feature.inventory.actions.SetHeldItem;
 import com.aquarius.feature.job.Job;
 import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.feature.player.World;
 import com.aquarius.feature.sorter.ItemGroups;
+import com.aquarius.feature.sorter.PackPlan;
 import com.aquarius.feature.sorter.SortLabel;
 import com.aquarius.feature.sorter.SortLabel.Kind;
 import com.aquarius.feature.trader.BookSigns;
@@ -21,6 +24,7 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.MetadataTyp
 import org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.type.EntityType;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ClickItemAction;
+import org.geysermc.mcprotocollib.protocol.data.game.inventory.MoveToHotbarAction;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 import org.geysermc.mcprotocollib.protocol.data.game.item.component.DataComponentTypes;
 import org.jspecify.annotations.Nullable;
@@ -43,7 +47,7 @@ import static com.github.rfresh2.EventConsumer.of;
 
 /** Puts what the bot carries, what lies on the floor and what is in the "to be sorted" chests where it belongs. */
 public class Sorter extends AbstractFieldModule implements Job {
-    private enum State { IDLE, PICK, COLLECT, SCAN, PUT, FETCH }
+    private enum State { IDLE, PICK, COLLECT, SCAN, PUT, FETCH, BOX, GATHER, PLACE, FILL, BREAK }
 
     private enum Open { WAIT, YES, NO }
 
@@ -57,6 +61,7 @@ public class Sorter extends AbstractFieldModule implements Job {
         public final @Nullable SortLabel label;
         /** Slots per kind of item, or null while the bot has not looked inside. */
         private @Nullable Map<String, Integer> inside;
+        private List<ItemStack> stacks = List.of();
         private boolean unusable, drained, fresh;
 
         private Chest(BlockPos pos, @Nullable SortLabel label) {
@@ -78,6 +83,16 @@ public class Sorter extends AbstractFieldModule implements Job {
     private final Set<BlockPos> used = new HashSet<>();
     /** Stays in the "to be sorted" chests: there is no place for it. */
     private final Set<String> left = new TreeSet<>();
+
+    private PackPlan.@Nullable Choice pack;
+    /** Where the shulker of this round came from, or else its first items. */
+    private @Nullable Chest packHome;
+    private int packLeft, packed;
+    private boolean boxFull;
+    private @Nullable Chest box;
+    private final Set<String> packSkip = new HashSet<>();
+    private final Map<String, Integer> noBox = new TreeMap<>();
+    private final Map<String, Chest> origin = new HashMap<>();
 
     private State state = State.IDLE;
     private @Nullable Chest at;
@@ -108,6 +123,8 @@ public class Sorter extends AbstractFieldModule implements Job {
     public void onEnable() {
         kept.clear();
         moved = 0;
+        packed = 0;
+        origin.clear();
         used.clear();
         collectTicks = 0;
         home = null;
@@ -121,6 +138,10 @@ public class Sorter extends AbstractFieldModule implements Job {
         cameFrom.clear();
         unreachableItems.clear();
         left.clear();
+        pack = null;
+        box = null;
+        packSkip.clear();
+        noBox.clear();
         result = "looking at the chests";
         setBreakingAllowed(false);
         setPlacingAllowed(false);
@@ -149,15 +170,19 @@ public class Sorter extends AbstractFieldModule implements Job {
 
     private void end(boolean ok, String why) {
         if (openContainerId() != 0) closeContainer();
+        if (box != null && isShulkerBlockAt(box.pos)) why += ". A shulker still stands at " + cfg().packSpot + ", the next run picks it up";
         result = why;
         if (ok) Jobs.finished(this, why, tally());
         else Jobs.failed(this, why, tally());
         cfg().enabled = false;
+        cfg().packRun = false;
         syncEnabledFromConfig();
     }
 
     private String tally() {
-        return moved == 0 ? "" : moved + (moved == 1 ? " item into " : " items into ") + used.size() + (used.size() == 1 ? " chest" : " chests");
+        var boxes = packed == 0 ? "" : packed + (packed == 1 ? " shulker packed" : " shulkers packed");
+        if (moved == 0) return boxes;
+        return (boxes.isEmpty() ? "" : boxes + ", ") + moved + (moved == 1 ? " item into " : " items into ") + used.size() + (used.size() == 1 ? " chest" : " chests");
     }
 
     private void onTick() {
@@ -175,6 +200,11 @@ public class Sorter extends AbstractFieldModule implements Job {
             case SCAN -> scan();
             case PUT -> put();
             case FETCH -> fetch();
+            case BOX -> box();
+            case GATHER -> gather();
+            case PLACE -> placeBox();
+            case FILL -> fill();
+            case BREAK -> breakBox();
             default -> { }
         }
     }
@@ -327,7 +357,10 @@ public class Sorter extends AbstractFieldModule implements Job {
         var c = labelled(s, key);
         if (c != null) return c;
         c = holding(key);
+        if (c == null && key.startsWith("shulker of ")) c = holding(key.substring("shulker of ".length()));
         if (c != null) return c;
+        c = origin.get(key);
+        if (c != null && open(c, key)) return c;
         c = nearest(chests.stream().filter(o -> o.is(Kind.REST) && open(o, key)).toList());
         if (c != null || !cfg().fillEmpty) return c;
         return nearest(chests.stream().filter(o -> o.label == null && o.inside != null && o.inside.isEmpty() && open(o, key)).toList());
@@ -420,10 +453,11 @@ public class Sorter extends AbstractFieldModule implements Job {
 
     private void pick() {
         if (openContainerId() != 0) { closeContainer(); timer = 5; return; }
+        boolean packing = packing();
         if (chests.isEmpty()) {
             if (home == null) { home = playerFeet(); decideWhatToKeep(); }
             chests = room();
-            if (chests.isEmpty()) { end(false, "no chests within " + cfg().radius + " blocks"); return; }
+            if (chests.isEmpty() && !packing) { end(false, "no chests within " + cfg().radius + " blocks"); return; }
             long now = System.currentTimeMillis();
             for (var c : chests) {
                 var seen = memory.get(c.pos);
@@ -431,24 +465,39 @@ public class Sorter extends AbstractFieldModule implements Job {
             }
             info("{} chests in range, {} with a label", chests.size(), chests.stream().filter(c -> c.label != null && !c.is(Kind.UNKNOWN)).count());
         }
+        if (box == null && pack == null) box = leftStanding();
+        if (box != null && free() > 0) { go(State.BREAK); return; }
         if (free() > 0 && nextItem() != null) { go(State.COLLECT); return; }
+        if (packing) {
+            if (nextUnseen() != null) { go(State.SCAN); return; }
+            if (pack == null) choosePack();
+        }
         var loads = loads();
         var pockets = pockets();
         var goals = new ArrayList<Chest>();
         for (int i : loads) {
             var s = pockets.get(i);
+            if (forPacking(s)) continue;
             if (mustLookFurther(s)) { go(State.SCAN); return; }
             var t = target(s);
             if (t == null) t = back(s);
             if (t != null) goals.add(t);
         }
         if (!goals.isEmpty()) { at = nearest(goals); go(State.PUT); return; }
+        if (pack != null) { packOn(); return; }
+        if (packing) loads.removeIf(i -> isEmptyShulker(pockets.get(i)) || chests.isEmpty() && isShulkerBox(pockets.get(i)));
         var in = nearest(chests.stream().filter(c -> c.is(Kind.INPUT) && !c.drained && !c.unusable).toList());
         if (in != null && free() > FREE_SLOTS) { at = in; go(State.FETCH); return; }
         if (in != null) { end(false, "the inventory is full" + (loads.isEmpty() ? " of things the bot keeps" : ": " + noPlace(loads))); return; }
+        if (!noBox.isEmpty()) {
+            var most = noBox.entrySet().stream().max(Map.Entry.comparingByValue()).orElseThrow();
+            end(false, "no empty shulker for " + most.getValue() + " stacks of " + most.getKey().replace('_', ' '));
+            return;
+        }
+        if (chests.isEmpty()) { end(true, packed > 0 ? "everything is packed" : "nothing to pack"); return; }
         if (!loads.isEmpty()) { end(false, noPlace(loads)); return; }
         if (!left.isEmpty()) { end(false, "no place for " + String.join(", ", left)); return; }
-        end(true, moved > 0 ? "everything is put away" : "nothing to put away");
+        end(true, packed > 0 ? "everything is packed and put away" : moved > 0 ? "everything is put away" : packing ? "nothing to put away or pack" : "nothing to put away");
     }
 
     /** From a "to be sorted" chest and without a place: back into it. */
@@ -504,13 +553,15 @@ public class Sorter extends AbstractFieldModule implements Job {
         var inside = new HashMap<String, Integer>();
         for (int i = 0; i < w.getSize() - 36; i++) if (realItem(w.getItemStack(i))) inside.merge(key(w.getItemStack(i)), 1, Integer::sum);
         c.inside = inside;
+        c.stacks = new ArrayList<>(w.getSize() - 36);
+        for (int i = 0; i < w.getSize() - 36; i++) if (realItem(w.getItemStack(i))) c.stacks.add(w.getItemStack(i));
         c.fresh = true;
         memory.put(c.pos, new Seen(System.currentTimeMillis(), inside));
     }
 
     private void scan() {
         if (step == 0 && openContainerId() == 0) {
-            at = nextToLookInto();
+            at = packing() ? nextUnseen() : nextToLookInto();
             if (at == null) { go(State.PICK); return; }
             result = "looking into the chests";
         }
@@ -534,6 +585,7 @@ public class Sorter extends AbstractFieldModule implements Job {
         if (step == 2) { step = 3; remember(at); before = carried(); result = "putting things away"; }
         for (int i : loads()) {
             var s = pockets().get(i);
+            if (forPacking(s)) continue;
             var t = target(s);
             if (t == null) t = back(s);
             if (t != at) continue;
@@ -603,6 +655,273 @@ public class Sorter extends AbstractFieldModule implements Job {
             return;
         }
         closeContainer();
+        go(State.PICK);
+        timer = 5;
+    }
+
+    // ---- packing into shulkers ----
+
+    private boolean packing() { return cfg().packRun || cfg().packAlways; }
+
+    private @Nullable Chest nextUnseen() {
+        return nearest(chests.stream().filter(c -> !c.is(Kind.INPUT) && !c.fresh && !c.unusable).toList());
+    }
+
+    private boolean mayPack(String item, int stackSize) {
+        if (item.endsWith("shulker_box")) return false;
+        var only = cfg().packItems;
+        if (only.isEmpty()) return stackSize > 1;
+        return only.stream().map(SortLabel::parse).anyMatch(l -> l != null && l.fit(List.of(item)) > 0);
+    }
+
+    private static int stackSize(ItemStack s) { return Objects.requireNonNull(ItemRegistry.REGISTRY.get(s.getId())).stackSize(); }
+
+    /** How many of its only item an unnamed shulker holds, or -1 for any other. */
+    private int startedWith(ItemStack s, String item) {
+        if (!isShulkerBox(s) || customName(s) != null || !item.equals(only(containerContents(s), this::realName))) return -1;
+        return containerContents(s).stream().filter(this::realItem).mapToInt(ItemStack::getAmount).sum();
+    }
+
+    private void choosePack() {
+        var cfg = cfg();
+        var stacks = new ArrayList<ItemStack>();
+        for (int i : loads()) stacks.add(pockets().get(i));
+        for (var c : chests) if (!c.is(Kind.INPUT) && !c.unusable) stacks.addAll(c.stacks);
+        var loose = new HashMap<String, PackPlan.Loose>();
+        for (var s : stacks) {
+            var item = Objects.requireNonNull(itemName(s));
+            if (mayPack(item, stackSize(s))) loose.merge(item, new PackPlan.Loose(item, stackSize(s), s.getAmount()), (a, b) -> new PackPlan.Loose(item, a.stackSize(), a.amount() + b.amount()));
+        }
+        var started = new HashMap<String, Integer>();
+        boolean empty = false;
+        for (var s : stacks) {
+            if (!isShulkerBox(s)) continue;
+            empty |= isEmptyBox(s);
+            var item = only(containerContents(s), this::realName);
+            if (item == null || item.isEmpty() || !loose.containsKey(item)) continue;
+            int n = startedWith(s, item);
+            if (n < PackPlan.SLOTS * loose.get(item).stackSize()) started.merge(item, n, Math::max);
+        }
+        noBox.clear();
+        for (var c : PackPlan.choices(loose.values(), started, cfg.packMin, cfg.packLeave, packSkip)) {
+            if (c.started() <= 0 && !empty) { noBox.put(c.item(), c.stacks()); continue; }
+            pack = c;
+            packLeft = c.need();
+            packHome = null;
+            boxFull = false;
+            info("Packing {} stacks of {}", c.stacks(), c.item());
+            return;
+        }
+    }
+
+    private boolean isEmptyBox(ItemStack s) { return isEmptyShulker(s) && customName(s) == null; }
+
+    private boolean isBox(ItemStack s) {
+        if (pack == null) return false;
+        return pack.started() > 0 ? startedWith(s, pack.item()) == pack.started() : isEmptyBox(s);
+    }
+
+    private boolean forPacking(ItemStack s) { return pack != null && (pack.item().equals(itemName(s)) || isBox(s)); }
+
+    private int boxSlot() {
+        for (int i : loads()) if (isBox(pockets().get(i))) return i;
+        return -1;
+    }
+
+    private int toPack() { return loads().stream().map(i -> pockets().get(i)).filter(s -> pack.item().equals(itemName(s))).mapToInt(ItemStack::getAmount).sum(); }
+
+    /** The next step of this round. */
+    private void packOn() {
+        var item = pack.item();
+        result = "packing " + item.replace('_', ' ');
+        if (box == null && boxSlot() == -1) {
+            at = nearest(chests.stream().filter(c -> !c.is(Kind.INPUT) && !c.unusable && c.stacks.stream().anyMatch(this::isBox)).toList());
+            if (at == null || free() == 0) { skipPack(); return; }
+            go(State.BOX);
+            return;
+        }
+        int have = toPack();
+        if (!boxFull && have < packLeft && free() > 1) {
+            at = nearest(chests.stream().filter(c -> !c.is(Kind.INPUT) && !c.unusable && c.stacks.stream().anyMatch(s -> item.equals(itemName(s)))).toList());
+            if (at != null) { go(State.GATHER); return; }
+        }
+        if (have > 0 && packLeft > 0 && !boxFull) go(box == null ? State.PLACE : State.FILL);
+        else if (box != null) go(State.BREAK);
+        else skipPack();
+    }
+
+    private void skipPack() {
+        if (pack != null) packSkip.add(pack.item());
+        pack = null;
+        go(State.PICK);
+    }
+
+    private void box() {
+        switch (opening(at)) {
+            case WAIT -> { return; }
+            case NO -> { packOn(); return; }
+            case YES -> { }
+        }
+        Container w = openContainer();
+        if (w == null) return;
+        if (boxSlot() == -1) {
+            int from = findContainerSlot(w, s -> realItem(s) && isBox(s));
+            if (from != -1) {
+                if (stuck(from, w.getItemStack(from))) { at.unusable = true; closeContainer(); packOn(); return; }
+                shiftClick(w, from);
+                timer = cfg().settleTicks;
+                return;
+            }
+        } else if (pack.started() > 0) packHome = at;
+        remember(at);
+        closeContainer();
+        packOn();
+        timer = 5;
+    }
+
+    private void gather() {
+        switch (opening(at)) {
+            case WAIT -> { return; }
+            case NO -> { packOn(); return; }
+            case YES -> { }
+        }
+        Container w = openContainer();
+        if (w == null) return;
+        int from = findContainerSlot(w, s -> realItem(s) && pack.item().equals(itemName(s)));
+        if (from != -1 && toPack() < packLeft && free() > 1) {
+            var s = w.getItemStack(from);
+            if (!stuck(from, s)) {
+                if (packHome == null) packHome = at;
+                take(w, from, s);
+                timer = cfg().clickDelayTicks;
+                step = 3;
+                return;
+            }
+            at.unusable = true;
+        }
+        if (step == 3) { step = 4; timer = cfg().settleTicks; return; }
+        remember(at);
+        closeContainer();
+        packOn();
+        timer = 5;
+    }
+
+    private void placeBox() {
+        if (openContainerId() != 0) { closeContainer(); timer = 5; return; }
+        var inv = CACHE.getPlayerCache().getPlayerInventory();
+        switch (step) {
+            case 0 -> {
+                if (BARITONE.isActive()) BARITONE.stop();
+                if (!standStill()) return;
+                int slot = boxSlot() + 9;
+                if (slot < 9) { if (++attempts > 20) skipPack(); return; }
+                var off = inv.get(45);
+                if (realItem(off) && off.getId() == inv.get(slot).getId()) { end(false, "the offhand holds a shulker of the same colour as the one to fill"); return; }
+                var req = InventoryActionRequest.builder().owner(this).priority(ACTION_PRIORITY);
+                if (slot == 36) req.actions(new SetHeldItem(0));
+                else req.actions(new MoveToHotbarSlot(slot, MoveToHotbarAction.SLOT_1), new SetHeldItem(0));
+                INVENTORY.submit(req.build());
+                step = 1;
+                timer = cfg().settleTicks;
+            }
+            case 1 -> {
+                if (!isBox(inv.get(36))) { step = 0; if (++attempts > 20) skipPack(); return; }
+                var spot = selectSpotBeside(null);
+                if (spot == null || !solidBelow(spot)) {
+                    if (++attempts > 20) { end(false, "no free spot on the floor to put a shulker down"); return; }
+                    if (home != null) BARITONE.pathTo(new GoalNear(home.x(), home.y(), home.z(), 2));
+                    timer = 40;
+                    return;
+                }
+                if (BARITONE.isActive()) BARITONE.stop();
+                cfg().packSpot = spot.x() + " " + spot.y() + " " + spot.z();
+                saveConfigAsync();
+                place(spot, itemDataAt(36));
+                box = new Chest(spot, null);
+                step = 2;
+                waited = 0;
+            }
+            default -> {
+                if (isShulkerBlockAt(box.pos)) { go(State.FILL); timer = 5; return; }
+                if (++waited < 40) return;
+                box = null;
+                cfg().packSpot = "";
+                step = 0;
+                if (++attempts > 6) end(false, "couldn't put a shulker down");
+            }
+        }
+    }
+
+    private static boolean solidBelow(BlockPos p) {
+        var b = World.getBlock(p.x(), p.y() - 1, p.z());
+        return !b.isAir() && !World.isFluid(b);
+    }
+
+    private void fill() {
+        switch (opening(box)) {
+            case WAIT -> { return; }
+            case NO -> { boxFull = true; packOn(); return; }
+            case YES -> { }
+        }
+        Container w = openContainer();
+        if (w == null) return;
+        if (step == 2) { step = 3; before = toPack(); }
+        for (int i : loads()) {
+            var s = pockets().get(i);
+            if (!pack.item().equals(itemName(s))) continue;
+            if (!takes(w, s) || stuck(i, s)) { boxFull = true; continue; }
+            shiftClick(w, w.getSize() - 36 + i);
+            timer = cfg().clickDelayTicks;
+            step = 3;
+            return;
+        }
+        if (step == 3) { step = 4; timer = cfg().settleTicks; return; }
+        int gone = before - toPack();
+        packLeft -= gone;
+        if (gone <= 0) boxFull = true;
+        closeContainer();
+        packOn();
+        timer = 5;
+    }
+
+    /** From a run that was cut short. */
+    private @Nullable Chest leftStanding() {
+        var p = pos(cfg().packSpot);
+        if (p == null || distToBot(p) > cfg().radius + 16 || !World.isChunkLoadedBlockPos(p.x(), p.z())) return null;
+        if (isShulkerBlockAt(p)) return new Chest(p, null);
+        cfg().packSpot = "";
+        return null;
+    }
+
+    private void breakBox() {
+        if (openContainerId() != 0) { closeContainer(); timer = 5; return; }
+        if (step == 0) {
+            before = countInInv(this::isShulkerBox);
+            setBreakingAllowed(true);
+            step = 1;
+        }
+        if (isShulkerBlockAt(box.pos)) {
+            if (++attempts > 400) { setBreakingAllowed(false); end(false, "couldn't pick up the shulker at " + cfg().packSpot); return; }
+            breakAt(box.pos, true);
+            return;
+        }
+        setBreakingAllowed(false);
+        if (countInInv(this::isShulkerBox) <= before) {
+            if (!BARITONE.isActive()) BARITONE.pickup();
+            if (++waited > 200) end(false, "the shulker at " + cfg().packSpot + " broke, but the bot didn't get it. It may lie on the floor");
+            return;
+        }
+        if (BARITONE.isActive()) BARITONE.stop();
+        box = null;
+        cfg().packSpot = "";
+        saveConfigAsync();
+        if (pack != null) {
+            if (packLeft < pack.need()) {
+                packed++;
+                if (packHome != null) origin.put("shulker of " + pack.item(), packHome);
+            } else packSkip.add(pack.item());
+        }
+        pack = null;
         go(State.PICK);
         timer = 5;
     }
