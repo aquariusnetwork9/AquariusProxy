@@ -2372,10 +2372,14 @@ public final class Config {
         public final Lock lock = new Lock();
 
         public static final class Lock {
+            // all bots on one database must use the same
+            public Type type = Type.REDIS;
             // use "rediss://" for SSL connection
             public String redisAddress = "redis://localhost:7181";
             public String redisUsername = "";
             public String redisPassword = "";
+
+            public enum Type { REDIS, POSTGRES }
         }
     }
 

@@ -7,12 +7,12 @@ import com.aquarius.util.Wait;
 import org.jdbi.v3.core.HandleConsumer;
 import org.jspecify.annotations.Nullable;
 import org.redisson.RedissonShutdownException;
-import org.redisson.api.RLock;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Queue;
+import java.util.UUID;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -28,14 +28,17 @@ public abstract class LockingDatabase extends Database {
     private static final int defaultMaxQueueLen = 100;
     protected final Queue<InsertInstance> insertQueue = new ConcurrentLinkedQueue<>();
     protected final AtomicBoolean lockAcquired = new AtomicBoolean(false);
-    protected final RedisClient redisClient;
-    private RLock rLock;
+    // null when the locks are in postgres
+    protected final @Nullable RedisClient redisClient;
+    private final String lockHolder = UUID.randomUUID().toString();
+    private WriteLock lock;
     protected ScheduledExecutorService lockExecutorService;
+    private ScheduledFuture<?> lockFuture;
     private ScheduledFuture<?> queryExecutorFuture;
     private final AtomicBoolean redisRestarted = new AtomicBoolean(false);
     private final Object eventListener = new Object();
 
-    public LockingDatabase(final QueryExecutor queryExecutor, final RedisClient redisClient) {
+    public LockingDatabase(final QueryExecutor queryExecutor, final @Nullable RedisClient redisClient) {
         super(queryExecutor);
         this.redisClient = redisClient;
     }
@@ -77,6 +80,7 @@ public abstract class LockingDatabase extends Database {
         super.start();
         EVENT_BUS.subscribe(eventListener, of(RedisRestartEvent.class, e -> redisRestarted.set(true)));
         this.lockAcquired.set(false);
+        this.lock = null;
         synchronized (this) {
             if (isNull(lockExecutorService)) {
                 lockExecutorService = Executors.newSingleThreadScheduledExecutor(
@@ -87,7 +91,7 @@ public abstract class LockingDatabase extends Database {
                         .build());
             }
         }
-        lockExecutorService.scheduleAtFixedRate(this::tryLockProcess, ThreadLocalRandom.current().nextLong(1,10), 10L, TimeUnit.SECONDS);
+        lockFuture = lockExecutorService.scheduleAtFixedRate(this::tryLockProcess, ThreadLocalRandom.current().nextLong(1,10), 10L, TimeUnit.SECONDS);
     }
 
     @Override
@@ -95,6 +99,7 @@ public abstract class LockingDatabase extends Database {
         super.stop();
         synchronized (this) {
             EVENT_BUS.unsubscribe(eventListener);
+            if (nonNull(lockFuture)) lockFuture.cancel(true); // it may be in one of its long waits
             if (nonNull(lockExecutorService)) {
                 try {
                     lockExecutorService.submit(() -> {
@@ -110,9 +115,6 @@ public abstract class LockingDatabase extends Database {
                 lockExecutorService = null;
             }
             lockAcquired.set(false);
-            if (nonNull(rLock)) {
-                rLock = null;
-            }
         }
     }
 
@@ -136,7 +138,7 @@ public abstract class LockingDatabase extends Database {
     }
 
     private void writeLockAcquiredMetadata() {
-        try {
+        if (nonNull(redisClient)) try {
             this.redisClient.getRedissonClient()
                 .getBucket(getLockKey() + "_lock_info")
                 .set(
@@ -181,19 +183,19 @@ public abstract class LockingDatabase extends Database {
 
     public boolean hasLock() {
         try {
-            return rLock.isLocked() && rLock.isHeldByCurrentThread();
+            return lock.isHeld();
         } catch (final Exception e) {
             return false;
         }
     }
 
     public boolean tryLock() {
-        return rLock.tryLock();
+        return lock.tryLock();
     }
 
     public void releaseLock() {
         try {
-            redisClient.unlock(rLock);
+            lock.unlock();
         } catch (final Exception e) {
             DATABASE_LOG.warn("Error unlocking {} database", getLockKey(), e);
         }
@@ -202,17 +204,19 @@ public abstract class LockingDatabase extends Database {
 
     public void tryLockProcess() {
         try {
-            if (redisClient.isShutDown()) {
+            if (nonNull(redisClient) && redisClient.isShutDown()) {
                 redisClient.restart();
             }
             if (redisRestarted.getAndSet(false)) {
                 releaseLock();
                 onLockReleased();
-                rLock = null;
+                lock = null;
             }
-            if (rLock == null) {
+            if (lock == null) {
                 try {
-                    rLock = redisClient.getLock(getLockKey());
+                    lock = nonNull(redisClient)
+                        ? new RedisLock(redisClient, redisClient.getLock(getLockKey()))
+                        : new PostgresLock(queryExecutor, getLockKey(), lockHolder);
                 } catch (final Exception e) {
                     DATABASE_LOG.error("Failed starting {} database. Unable to initialize lock", getLockKey(), e);
                     stop();
@@ -245,6 +249,7 @@ public abstract class LockingDatabase extends Database {
                 }
             }
         } catch (final Throwable e) {
+            if (!isRunning) return;
             DATABASE_LOG.warn("Try lock process exception", e);
             try {
                 if (hasLock() || lockAcquired.get()) {
@@ -254,7 +259,7 @@ public abstract class LockingDatabase extends Database {
             } catch (final Exception e2) {
                 DATABASE_LOG.error("Error releasing lock in try lock process exception", e2);
             }
-            if (e instanceof RedissonShutdownException) {
+            if (nonNull(redisClient) && e instanceof RedissonShutdownException) {
                 redisClient.restart();
             }
             Wait.wait(30);

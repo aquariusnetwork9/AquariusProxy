@@ -428,6 +428,8 @@ This is disabled by default - no AquariusProxy users contribute or collect data
 
   ```database password <password>```
 
+  ```database lock postgres/redis```
+
   ```database redis address <address>```
 
   ```database redis username <username>```

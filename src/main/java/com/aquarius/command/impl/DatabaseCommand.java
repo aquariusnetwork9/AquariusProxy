@@ -6,6 +6,7 @@ import com.aquarius.command.api.CommandCategory;
 import com.aquarius.command.api.CommandContext;
 import com.aquarius.command.api.CommandUsage;
 import com.aquarius.discord.Embed;
+import com.aquarius.util.config.Config;
 
 import static com.mojang.brigadier.arguments.IntegerArgumentType.getInteger;
 import static com.mojang.brigadier.arguments.IntegerArgumentType.integer;
@@ -33,6 +34,7 @@ public class DatabaseCommand extends Command {
                 "port <port>",
                 "username <username>",
                 "password <password>",
+                "lock postgres/redis",
                 "redis address <address>",
                 "redis username <username>",
                 "redis password <password>",
@@ -101,6 +103,9 @@ public class DatabaseCommand extends Command {
                 c.getSource().getEmbed()
                     .title("Password Set");
             })))
+            .then(literal("lock")
+                .then(literal("postgres").executes(c -> { setLock(c, Config.Database.Lock.Type.POSTGRES); }))
+                .then(literal("redis").executes(c -> { setLock(c, Config.Database.Lock.Type.REDIS); })))
             .then(literal("redis")
                 .then(literal("address").then(argument("redisAddress", wordWithChars()).executes(c -> {
                     CONFIG.database.lock.redisAddress = getString(c, "redisAddress");
@@ -239,6 +244,7 @@ public class DatabaseCommand extends Command {
                     if (db.lock.redisAddress == null || db.lock.redisAddress.isBlank()
                         || db.lock.redisAddress.equals("redis://localhost:7181"))
                         db.lock.redisAddress = "redis://localhost:6379";
+                    db.lock.type = Config.Database.Lock.Type.REDIS;
                     db.stashEnabled = true;
                     db.queueWaitEnabled = false; db.queueLengthEnabled = false; db.chatsEnabled = false;
                     db.connectionsEnabled = false; db.deathsEnabled = false; db.restartsEnabled = false;
@@ -255,9 +261,19 @@ public class DatabaseCommand extends Command {
                 })));
     }
 
+    private static void setLock(final com.mojang.brigadier.context.CommandContext<CommandContext> c, final Config.Database.Lock.Type type) {
+        if (CONFIG.database.enabled) DATABASE.stop();
+        CONFIG.database.lock.type = type;
+        if (CONFIG.database.enabled) DATABASE.start();
+        c.getSource().getEmbed()
+            .title("Lock Set")
+            .description("All bots that share this database must use the same one.");
+    }
+
     @Override
     public void defaultEmbed(final Embed builder) {
         builder
+            .addField("Lock", CONFIG.database.lock.type.name().toLowerCase(), false)
             .addField("Queue Wait", toggleStr(CONFIG.database.queueWaitEnabled), false)
             .addField("Queue Length", toggleStr(CONFIG.database.queueLengthEnabled), false)
             .addField("Public Chat", toggleStr(CONFIG.database.chatsEnabled), false)

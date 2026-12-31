@@ -4,7 +4,7 @@ import static com.aquarius.Globals.EVENT_BUS;
 
 public abstract class Database {
     protected final QueryExecutor queryExecutor;
-    boolean isRunning = false;
+    volatile boolean isRunning = false;
 
     public Database(final QueryExecutor queryExecutor) {
         this.queryExecutor = queryExecutor;

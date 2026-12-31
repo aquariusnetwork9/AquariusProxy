@@ -24,7 +24,7 @@ public abstract class LiveDatabase extends LockingDatabase {
     public void start() {
         super.start();
         EVENT_BUS.subscribe(eventListener, of(RedisRestartEvent.class, e -> redisRestarted.set(true)));
-        topic = buildTopic();
+        if (redisClient != null) topic = buildTopic();
     }
 
     @Override
@@ -39,7 +39,7 @@ public abstract class LiveDatabase extends LockingDatabase {
     }
 
     public void insert(final Instant instant, final Object liveFeedRecord, final HandleConsumer<?> query) {
-        insert(instant, () -> liveQueueRunnable(liveFeedRecord), query);
+        insert(instant, redisClient == null ? null : () -> liveQueueRunnable(liveFeedRecord), query);
     }
 
     private String getTopicKey() {

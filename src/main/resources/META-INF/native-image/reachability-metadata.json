@@ -3430,6 +3430,10 @@
       ]
     },
     {
+      "type": "com.aquarius.util.config.Config$Database$Lock$Type",
+      "allDeclaredFields": true
+    },
+    {
       "type": "com.aquarius.util.config.Config$Debug",
       "allDeclaredFields": true,
       "methods": [

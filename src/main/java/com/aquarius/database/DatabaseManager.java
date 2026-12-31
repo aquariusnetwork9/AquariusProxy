@@ -2,9 +2,11 @@ package com.aquarius.database;
 
 import com.aquarius.Proxy;
 import com.aquarius.event.db.DatabaseTickEvent;
+import com.aquarius.util.config.Config;
 import lombok.Getter;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.postgres.PostgresPlugin;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
 import java.util.concurrent.ScheduledFuture;
@@ -96,6 +98,7 @@ public class DatabaseManager {
             stopPlayerCountDatabase();
             stopTablistDatabase();
             stopPlaytimeDatabase();
+            stopTimeDatabase();
             stopStashDatabase();
             stopRedisClient();
             stopJdbi();
@@ -256,6 +259,10 @@ public class DatabaseManager {
     }
 
     public void startStashDatabase() {
+        if (CONFIG.database.lock.type != Config.Database.Lock.Type.REDIS) {
+            DATABASE_LOG.error("The stash system needs Redis: `database lock redis`");
+            return;
+        }
         if (isNull(stashDatabase)) {
             this.stashDatabase = new StashDatabase(queryExecutor);
             this.stashDatabase.init();
@@ -300,7 +307,8 @@ public class DatabaseManager {
         }
     }
 
-    private synchronized RedisClient getRedisClient() {
+    private synchronized @Nullable RedisClient getRedisClient() {
+        if (CONFIG.database.lock.type == Config.Database.Lock.Type.POSTGRES) return null;
         if (isNull(this.redisClient)) this.redisClient = new RedisClient();
         return redisClient;
     }
