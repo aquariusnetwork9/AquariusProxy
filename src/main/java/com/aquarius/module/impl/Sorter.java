@@ -252,6 +252,9 @@ public class Sorter extends AbstractFieldModule implements Job {
         }
     }
 
+    /** Both halves of a double chest are one chest. */
+    public static BlockPos chestAt(BlockPos p) { return LitematicaSupply.canonical(p); }
+
     // ---- what goes where ----
 
     /** The names a label can ask for, the one that says most first. */
@@ -664,6 +667,8 @@ public class Sorter extends AbstractFieldModule implements Job {
                 o.put("pos", List.of(c.pos.x(), c.pos.y(), c.pos.z()));
                 o.put("kind", c.label == null ? "none" : c.label.kind().name().toLowerCase());
                 if (c.label != null) o.put("label", c.label.text());
+                var rule = cfg().chests.get(c.pos.x() + " " + c.pos.y() + " " + c.pos.z());
+                if (rule != null) o.put("rule", rule);
                 var seen = memory.get(c.pos);
                 if (seen != null) o.put("inside", seen.inside.entrySet().stream().sorted((a, b) -> b.getValue() - a.getValue()).limit(4).map(e -> e.getKey().replace('_', ' ')).toList());
                 list.add(o);

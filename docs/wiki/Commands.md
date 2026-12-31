@@ -2176,7 +2176,7 @@ It keeps its tools, weapons, armor, totems, rockets, ender chests and one stack 
 
   ```sorter chest here clear  /  chest <x> <y> <z> clear```
 
-  ```sorter keep <item> <count>  (0 = put it away even if it is gear)```
+  ```sorter keep <item> <count>  (whole stacks. 0 = put it away even if it is gear)```
 
   ```sorter keep <item> clear```
 

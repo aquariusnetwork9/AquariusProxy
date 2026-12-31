@@ -50,7 +50,7 @@ public class SorterCommand extends Command {
                 "groups",
                 "chest here <what>  /  chest <x> <y> <z> <what>  (like a sign)",
                 "chest here clear  /  chest <x> <y> <z> clear",
-                "keep <item> <count>  (0 = put it away even if it is gear)",
+                "keep <item> <count>  (whole stacks. 0 = put it away even if it is gear)",
                 "keep <item> clear",
                 "gear on/off  (keep tools, armor, food and so on)",
                 "contents on/off  (chests without a sign get what is already in them)",
@@ -133,7 +133,8 @@ public class SorterCommand extends Command {
 
     private static String item(String s) { return s.toLowerCase(Locale.ROOT).replace("minecraft:", ""); }
 
-    private static void chest(Embed embed, BlockPos p, String what) {
+    private static void chest(Embed embed, BlockPos at, String what) {
+        var p = Sorter.chestAt(at);
         var where = p.x() + " " + p.y() + " " + p.z();
         if (what.equalsIgnoreCase("clear")) {
             embed.title(cfg().chests.remove(where) != null ? "Chest Cleared" : "That Chest Had No Rule");
