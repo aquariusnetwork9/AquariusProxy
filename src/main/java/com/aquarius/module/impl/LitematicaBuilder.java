@@ -28,6 +28,7 @@ import com.aquarius.mc.block.Direction;
 import com.aquarius.mc.item.ItemData;
 import com.aquarius.network.server.ServerSession;
 import com.aquarius.util.config.Config;
+import com.aquarius.util.config.ConfigLoans;
 import com.github.rfresh2.EventConsumer;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 import org.jspecify.annotations.Nullable;
@@ -269,6 +270,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
     }
 
     private void armPathing() {
+        ConfigLoans.take("litematica", "client.extra.pathfinder", CONFIG.client.extra.pathfinder, "acceptableThrowawayItems", "maxFallHeightNoWater");
         var pf = CONFIG.client.extra.pathfinder.acceptableThrowawayItems;
         if (savedThrowaway == null) savedThrowaway = new HashSet<>(pf);
         pf.clear();
@@ -289,6 +291,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
             pf.addAll(savedThrowaway);
             savedThrowaway = null;
         }
+        ConfigLoans.giveBack("litematica");
         MovementHelper.BREAK_VETO = null;
         MovementHelper.PLACE_VETO = null;
     }

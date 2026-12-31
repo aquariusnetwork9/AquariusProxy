@@ -22,6 +22,7 @@ import com.aquarius.mc.food.FoodRegistry;
 import com.aquarius.mc.item.ItemData;
 import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.module.api.Module;
+import com.aquarius.util.config.ConfigLoans;
 import com.aquarius.util.math.MathHelper;
 import com.aquarius.util.timer.Timer;
 import com.aquarius.util.timer.Timers;
@@ -262,6 +263,7 @@ public class AquariusMiner extends Module {
         var cfg = CONFIG.client.extra.aquariusMiner;
         if (cavePushed) return;
         var pf = CONFIG.client.extra.pathfinder;
+        ConfigLoans.take("miner", "client.extra.pathfinder", pf, "allowSprint", "maxFallHeightNoWater", "allowParkour", "allowParkourPlace", "allowDiagonalDescend", "allowDiagonalAscend");
         savedSprint = pf.allowSprint;
         savedMaxFall = pf.maxFallHeightNoWater;
         savedParkour = pf.allowParkour;
@@ -290,6 +292,7 @@ public class AquariusMiner extends Module {
         pf.allowParkourPlace = savedParkourPlace;
         pf.allowDiagonalDescend = savedDiagDescend;
         pf.allowDiagonalAscend = savedDiagAscend;
+        ConfigLoans.giveBack("miner");
         cavePushed = false;
     }
 

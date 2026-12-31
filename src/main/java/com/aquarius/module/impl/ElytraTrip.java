@@ -10,6 +10,7 @@ import com.aquarius.mc.block.BlockRegistry;
 import com.aquarius.mc.dimension.DimensionRegistry;
 import com.aquarius.module.api.Module;
 import com.aquarius.util.config.Config.Client.Extra.ElytraPilot.HighwayDir;
+import com.aquarius.util.config.ConfigLoans;
 
 import java.util.List;
 
@@ -233,6 +234,7 @@ public class ElytraTrip extends Module {
                 rg.pushProfile(flProfile);
             } else {
                 gearUsedProfile = false;
+                ConfigLoans.take("trip", "client.extra.regear", CONFIG.client.extra.regear, "equipElytra");
                 savedEquipElytra = CONFIG.client.extra.regear.equipElytra;
                 CONFIG.client.extra.regear.equipElytra = true;
             }
@@ -266,6 +268,7 @@ public class ElytraTrip extends Module {
         var rg = MODULE.get(Regear.class);
         rg.popProfile();
         if (!gearUsedProfile) CONFIG.client.extra.regear.equipElytra = savedEquipElytra;
+        ConfigLoans.giveBack("trip");
         rg.setFlightRefill(false);
         gearUsedProfile = false;
     }

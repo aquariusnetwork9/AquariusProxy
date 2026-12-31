@@ -19,6 +19,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.List;
 
 import com.aquarius.util.config.Config.Client.Extra.KitProfile;
+import com.aquarius.util.config.ConfigLoans;
 
 import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.BARITONE;
@@ -75,6 +76,8 @@ public class Regear extends AbstractFieldModule {
     public void pushProfile(@Nullable KitProfile p) {
         if (p == null || savedProfile != null) return;
         var c = CONFIG.client.extra.regear;
+        ConfigLoans.take("regear", "client.extra.regear", c, "kitShulkerName", "matchByColor", "kitShulkerColor", "matchByContents",
+            "matchByElytraCount", "kitElytraCount", "equipArmor", "equipElytra", "offhandTotem", "returnShulker");
         savedProfile = new RegearSnapshot(c.kitShulkerName, c.matchByColor, c.kitShulkerColor, c.matchByContents,
             c.matchByElytraCount, c.kitElytraCount, c.equipArmor, c.equipElytra, c.offhandTotem, c.returnShulker);
         c.kitShulkerName = p.shulkerName; c.matchByColor = p.matchByColor; c.kitShulkerColor = p.shulkerColor;
@@ -90,6 +93,7 @@ public class Regear extends AbstractFieldModule {
         c.kitShulkerName = s.name(); c.matchByColor = s.matchColor(); c.kitShulkerColor = s.color(); c.matchByContents = s.contents();
         c.matchByElytraCount = s.elytraCt(); c.kitElytraCount = s.elytraN(); c.equipArmor = s.armor(); c.equipElytra = s.elytra();
         c.offhandTotem = s.totem(); c.returnShulker = s.ret();
+        ConfigLoans.giveBack("regear");
     }
 
     @Override

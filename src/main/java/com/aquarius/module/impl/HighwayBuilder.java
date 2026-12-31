@@ -19,6 +19,7 @@ import com.aquarius.mc.block.Direction;
 import com.aquarius.mc.item.ItemData;
 import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.util.config.Config;
+import com.aquarius.util.config.ConfigLoans;
 import com.github.rfresh2.EventConsumer;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.MoveToHotbarAction;
@@ -97,10 +98,12 @@ public class HighwayBuilder extends AbstractFieldModule {
     private void noDrops(boolean on) {
         var pf = CONFIG.client.extra.pathfinder;
         if (on) {
+            ConfigLoans.take("highway", "client.extra.pathfinder", pf, "maxFallHeightNoWater");
             if (savedFall < 0) savedFall = pf.maxFallHeightNoWater;
             pf.maxFallHeightNoWater = 1;
         } else if (savedFall >= 0) {
             pf.maxFallHeightNoWater = savedFall;
+            ConfigLoans.giveBack("highway");
             savedFall = -1;
         }
     }

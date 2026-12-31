@@ -43,6 +43,7 @@ import com.aquarius.feature.elytra.AirLane;
 import com.aquarius.feature.elytra.BouncePitchOptimizer;
 import com.aquarius.feature.elytra.LandingSpots;
 import com.aquarius.feature.elytra.SoftLanding;
+import com.aquarius.util.config.ConfigLoans;
 import com.aquarius.util.math.MathHelper;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
@@ -2938,6 +2939,7 @@ public class ElytraPilot extends Module {
             submitMove(false, false, false, false, desiredYaw(x, z), 0f);
             boolean settled = speed * 20.0 < 1.5 && BOT.isOnGround() && !BOT.isFallFlying();
             if (!settled && ++resupplyTicks < cfg.passSettleTicks) return;
+            ConfigLoans.take("pilot", "client.extra.regear", CONFIG.client.extra.regear, "selfKillRelocate", "equipElytra", "equipArmor", "offhandTotem");
             savedRgSelfKillRelocate = CONFIG.client.extra.regear.selfKillRelocate;
             CONFIG.client.extra.regear.selfKillRelocate = false;
             var ebProfile = CONFIG.client.extra.kitProfile(cfg.ebounceKitProfile);
@@ -3001,6 +3003,7 @@ public class ElytraPilot extends Module {
             rcfg.equipArmor = savedRgEquipArmor;
             rcfg.offhandTotem = savedRgOffhandTotem;
         }
+        ConfigLoans.giveBack("pilot");
         rg.setElytraRefill(false, 0);
         rcfg.enabled = false;
         rg.syncEnabledFromConfig();

@@ -15,6 +15,7 @@ import com.aquarius.mc.dimension.DimensionRegistry;
 import com.aquarius.module.api.Module;
 import com.aquarius.util.ChatUtil;
 import com.aquarius.util.config.Config.Client.Extra.AquariusMiner.AreaMode;
+import com.aquarius.util.config.ConfigLoans;
 
 import java.util.List;
 import java.util.Locale;
@@ -97,6 +98,7 @@ public class WhisperControl extends Module {
         var wc = CONFIG.client.extra.whisperControl;
         boolean loaded = CACHE.getEntityCache().get(uuid) instanceof EntityPlayer;
         if (!loaded && reportedPos(uuid, name) == null) return;
+        ConfigLoans.take("follow", "client.extra.pathfinder", CONFIG.client.extra.pathfinder, "followRadius");
         if (savedPathfinderRadius < 0) savedPathfinderRadius = CONFIG.client.extra.pathfinder.followRadius;
         CONFIG.client.extra.pathfinder.followRadius = wc.followRadius;
         if (wc.followEnablesKillAura) {
@@ -217,6 +219,7 @@ public class WhisperControl extends Module {
         if (savedPathfinderRadius >= 0) {
             CONFIG.client.extra.pathfinder.followRadius = savedPathfinderRadius;
             savedPathfinderRadius = -1;
+            ConfigLoans.giveBack("follow");
         }
         if (elytraTradedOut) {
             MODULE.get(AutoArmor.class).equipElytraFromInventory();

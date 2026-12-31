@@ -32,6 +32,7 @@ import com.aquarius.util.KotlinUtil;
 import com.aquarius.util.Wait;
 import com.aquarius.util.AquariusScheduledExecutor;
 import com.aquarius.util.config.Config;
+import com.aquarius.util.config.ConfigLoans;
 import com.aquarius.util.config.LaunchConfig;
 import com.aquarius.via.AquariusViaInitializer;
 import lombok.Locked;
@@ -184,7 +185,7 @@ public class Globals {
 
     @Locked
     public static void saveConfig() {
-        saveConfig(CONFIG_FILE, CONFIG, DefaultGsonConfigSerializer.INSTANCE);
+        saveConfig(CONFIG_FILE, CONFIG == null ? null : ConfigLoans.toSave(CONFIG), DefaultGsonConfigSerializer.INSTANCE);
         PLUGIN_MANAGER.saveConfigs(Globals::saveConfig);
     }
     @Locked

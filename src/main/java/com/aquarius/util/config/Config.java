@@ -2063,6 +2063,7 @@ public final class Config {
         public boolean verifyUsers = true;
         public boolean enforceMatchingConnectingAddress = false;
         public boolean acceptTransfers = true;
+        @SerializedName(value = "onlyAquariusTransfers", alternate = "onlyZenithTransfers")
         public boolean onlyAquariusTransfers = true;
         public String proxyIP = "localhost";
         public int queueStatusRefreshMinutes = 5; // how often to refresh queue lengths
