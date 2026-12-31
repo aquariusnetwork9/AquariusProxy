@@ -200,6 +200,7 @@ public final class Config {
             public final VillagerRoller villagerRoller = new VillagerRoller();
             public final AutoCrafter autoCrafter = new AutoCrafter();
             public final Renamer renamer = new Renamer();
+            public final Sorter sorter = new Sorter();
             public final BundleMaker bundleMaker = new BundleMaker();
             public final StashScanner stashScanner = new StashScanner();
             public final OrderFiller orderFiller = new OrderFiller();
@@ -1381,6 +1382,22 @@ public final class Config {
                 public int fillDelayTicks = 4;
                 public int anvilSettleTicks = 4;
                 public int pillarTimeoutTicks = 200;
+            }
+
+            public static class Sorter {
+                public boolean enabled = false;
+                public int radius = 16;
+                public int bandDown = 4;
+                public int bandUp = 6;
+                /** "x y z" -> what the chest is for, like a sign */
+                public final java.util.Map<String, String> chests = new java.util.LinkedHashMap<>();
+                public final java.util.Map<String, Integer> keep = new java.util.LinkedHashMap<>();
+                public boolean keepGear = true;
+                public boolean byContents = true;
+                public boolean fillEmpty = true;
+                public int collectRadius = 0;
+                public int settleTicks = 10;
+                public int clickDelayTicks = 2;
             }
 
             public static class AutoCrafter {

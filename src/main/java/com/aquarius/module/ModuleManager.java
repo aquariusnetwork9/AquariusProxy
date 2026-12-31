@@ -30,6 +30,7 @@ public class ModuleManager {
             new VillagerRoller(),
             new AutoCrafter(),
             new Renamer(),
+            new Sorter(),
             new BundleMaker(),
             new InvProbe(),
             new AquariusSniffer(),

@@ -49,6 +49,7 @@ public class CommandManager {
         new VillagerRollerCommand(),
         new AutoCrafterCommand(),
         new RenamerCommand(),
+        new SorterCommand(),
         new BundleMakerCommand(),
         new InvProbeCommand(),
         new BannerCommand(),

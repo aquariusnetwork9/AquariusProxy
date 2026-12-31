@@ -2138,6 +2138,61 @@ output chest. A whole stack is renamed for one level.
   ```rename status```
 
 
+### sorter
+
+Puts what the bot carries into the chests around it, each thing where it belongs.
+
+
+
+What a chest is for comes from a sign on it, an item frame on it, or `chest`:
+
+- items: `oak logs`, `diamonds, emeralds`, or part of a name such as `spruce`
+
+- groups: `ores`, `wood`, `food`, `mob drops` and more, see `groups`
+
+- `everything else`: takes what has no other place
+
+- `unsorted`: the bot takes these things out and puts them away
+
+- `private`: the bot stays out of it
+
+
+
+A chest without a sign gets what is already in it. If nothing fits, the bot starts an empty one.
+
+It keeps its tools, weapons, armor, totems, rockets, ender chests and one stack of food.
+
+**Aliases:** `sort`
+
+**Usage**
+
+  ```sorter on/off```
+
+  ```sorter room  (what every chest around the bot is for)```
+
+  ```sorter groups```
+
+  ```sorter chest here <what>  /  chest <x> <y> <z> <what>  (like a sign)```
+
+  ```sorter chest here clear  /  chest <x> <y> <z> clear```
+
+  ```sorter keep <item> <count>  (0 = put it away even if it is gear)```
+
+  ```sorter keep <item> clear```
+
+  ```sorter gear on/off  (keep tools, armor, food and so on)```
+
+  ```sorter contents on/off  (chests without a sign get what is already in them)```
+
+  ```sorter empty on/off  (start empty chests for things without a place)```
+
+  ```sorter collect <radius>  /  collect off  (also pick up what lies on the floor)```
+
+  ```sorter radius <blocks>```
+
+  ```sorter band <down> <up>  (how far below and above the bot)```
+
+
 ### bundlemaker
 
 Crafts bundles from string and leather in the inventory grid and packs empty bundles into holder bundles

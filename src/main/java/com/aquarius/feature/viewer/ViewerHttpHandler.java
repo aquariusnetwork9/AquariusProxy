@@ -1035,6 +1035,7 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
             if (mod instanceof com.aquarius.module.impl.KitMaker km) mm.put("status", km.statusJson());
             if (mod instanceof com.aquarius.module.impl.Enchanter en) mm.put("status", en.statusJson());
             if (mod instanceof com.aquarius.module.impl.VillagerRoller vr) mm.put("status", vr.statusJson());
+            if (mod instanceof com.aquarius.module.impl.Sorter so) mm.put("status", so.statusJson());
             mods.add(mm);
         }
         mods.sort(Comparator.comparing(a -> (String) a.get("name")));

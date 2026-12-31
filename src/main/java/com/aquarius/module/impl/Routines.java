@@ -44,6 +44,7 @@ public class Routines extends Module implements Job {
         Map.entry("Kit Maker", "kitmaker off"),
         Map.entry("Renamer", "rename off"),
         Map.entry("Regear", "regear off"),
+        Map.entry("Sorter", "sorter off"),
         Map.entry("Stash Scanner", "stashscanner off"),
         Map.entry("Order Filler", "orderfiller off"),
         Map.entry("Villager Trader", "trader off"),

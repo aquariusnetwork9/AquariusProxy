@@ -37,10 +37,13 @@ public final class BookSigns {
         }
     }
 
-    public static List<Row> scan(int radius) {
+    /** A sign and the block it is on, or that it stands on. */
+    public record Sign(List<String> front, List<String> back, BlockPos at, BlockPos on) {}
+
+    public static List<Sign> signs(int radius) {
         double px = CACHE.getPlayerCache().getX(), py = CACHE.getPlayerCache().getY(), pz = CACHE.getPlayerCache().getZ();
         int bx = (int) Math.floor(px), by = (int) Math.floor(py), bz = (int) Math.floor(pz);
-        List<Label> labels = new ArrayList<>();
+        List<Sign> signs = new ArrayList<>();
         for (int cx = (bx - radius) >> 4; cx <= (bx + radius) >> 4; cx++) {
             for (int cz = (bz - radius) >> 4; cz <= (bz + radius) >> 4; cz++) {
                 Chunk chunk = CACHE.getChunkCache().get(cx, cz);
@@ -53,10 +56,20 @@ public final class BookSigns {
                     if (be.getType() != BlockEntityType.SIGN && be.getType() != BlockEntityType.HANGING_SIGN) continue;
                     BlockPos at = new BlockPos((cx << 4) + be.getX(), be.getY(), (cz << 4) + be.getZ());
                     if (Math.abs(at.x() - bx) > radius || Math.abs(at.y() - by) > radius || Math.abs(at.z() - bz) > radius) continue;
-                    Label l = label(be, at);
-                    if (l != null) labels.add(l);
+                    Sign s = sign(be, at);
+                    if (s != null) signs.add(s);
                 }
             }
+        }
+        return signs;
+    }
+
+    public static List<Row> scan(int radius) {
+        double px = CACHE.getPlayerCache().getX(), py = CACHE.getPlayerCache().getY(), pz = CACHE.getPlayerCache().getZ();
+        List<Label> labels = new ArrayList<>();
+        for (Sign s : signs(radius)) {
+            Label l = label(s);
+            if (l != null) labels.add(l);
         }
         labels.sort(Comparator.<Label>comparingInt(l -> l.sign.x()).thenComparingInt(l -> l.sign.z()).thenComparingInt(l -> l.sign.y()));
         List<Row> rows = new ArrayList<>();
@@ -91,7 +104,7 @@ public final class BookSigns {
         return Math.abs(a.x() - b.x()) <= ROW_GAP && Math.abs(a.y() - b.y()) <= ROW_GAP && Math.abs(a.z() - b.z()) <= ROW_GAP;
     }
 
-    private static @Nullable Label label(BlockEntityInfo be, BlockPos at) {
+    private static @Nullable Sign sign(BlockEntityInfo be, BlockPos at) {
         CompoundTag nbt;
         try {
             nbt = be.getNbt() != null && MNBTIO.read(be.getNbt()) instanceof CompoundTag c ? c : null;
@@ -99,12 +112,15 @@ public final class BookSigns {
             return null;
         }
         if (nbt == null) return null;
-        EnchantSignText.Match m = EnchantSignText.parse(SchematicExtras.side(nbt.getCompoundTag("front_text")).lines());
-        if (m == null) m = EnchantSignText.parse(SchematicExtras.side(nbt.getCompoundTag("back_text")).lines());
+        return new Sign(SchematicExtras.side(nbt.getCompoundTag("front_text")).lines(), SchematicExtras.side(nbt.getCompoundTag("back_text")).lines(), at, labelledBlock(at));
+    }
+
+    private static @Nullable Label label(Sign s) {
+        EnchantSignText.Match m = EnchantSignText.parse(s.front);
+        if (m == null) m = EnchantSignText.parse(s.back);
         if (m == null) return null;
-        BlockPos c = labelledBlock(at);
-        String name = World.getBlock(c).name();
-        return isStorage(name) ? new Label(m, at, c, name) : null;
+        String name = World.getBlock(s.on).name();
+        return isStorage(name) ? new Label(m, s.at, s.on, name) : null;
     }
 
     private static BlockPos labelledBlock(BlockPos sign) {

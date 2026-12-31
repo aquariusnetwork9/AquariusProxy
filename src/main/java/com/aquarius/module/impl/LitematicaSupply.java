@@ -320,7 +320,7 @@ final class LitematicaSupply {
         return isStorageBlock(p) ? p : null;
     }
 
-    private static BlockPos canonical(BlockPos c) {
+    static BlockPos canonical(BlockPos c) {
         BlockPos p = partner(c);
         if (p == null) return c;
         return p.x() < c.x() || p.x() == c.x() && p.z() < c.z() ? p : c;
