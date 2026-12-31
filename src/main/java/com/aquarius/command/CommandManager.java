@@ -143,6 +143,7 @@ public class CommandManager {
         new StatusCommand(),
         new TablistCommand(),
         new TasksCommand(),
+        new RoutineCommand(),
         new TerminalCommand(),
         new ThemeCommand(),
         new TickRateCommand(),

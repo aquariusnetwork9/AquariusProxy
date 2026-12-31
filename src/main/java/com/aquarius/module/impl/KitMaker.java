@@ -164,7 +164,7 @@ public class KitMaker extends AbstractFieldModule implements Job {
         else Jobs.failed(this, reason, tally());
         CONFIG.client.extra.kitMaker.enabled = false;
         syncEnabledFromConfig();
-        if (CONFIG.client.extra.kitMaker.autoDisconnect) {
+        if (CONFIG.client.extra.kitMaker.autoDisconnect && !Routines.isRunning()) {
             executeCommand("disconnect", true);
         }
     }

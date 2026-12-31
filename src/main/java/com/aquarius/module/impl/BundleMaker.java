@@ -117,7 +117,9 @@ public class BundleMaker extends AbstractFieldModule implements Job {
 
     private void onTick(ClientBotTick event) {
         if (notReady() || state == State.IDLE || paused || complete) return;
+        boolean still = state != State.WORK || openContainerId() != 0 || BARITONE.isActive() || standStill();
         if (timer > 0) { timer--; return; }
+        if (!still) return;
         switch (state) {
             case WORK -> tickWork();
             case RESTOCK -> tickRestock();

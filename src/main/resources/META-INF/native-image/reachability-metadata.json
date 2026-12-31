@@ -2244,6 +2244,26 @@
       ]
     },
     {
+      "type": "com.aquarius.feature.routine.Routine",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.aquarius.feature.routine.Routine$Step",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "com.aquarius.feature.tasks.Task",
       "fields": [
         {
@@ -3299,6 +3319,16 @@
     },
     {
       "type": "com.aquarius.util.config.Config$Client$Extra$Wander",
+      "allDeclaredFields": true,
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.aquarius.util.config.Config$Client$Extra$Routines",
       "allDeclaredFields": true,
       "methods": [
         {

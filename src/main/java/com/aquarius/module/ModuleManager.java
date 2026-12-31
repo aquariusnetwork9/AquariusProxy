@@ -76,6 +76,7 @@ public class ModuleManager {
             new SixB6TTpaAutoAccept(),
             new WhisperControl(),
             new Tasks(),
+            new Routines(),
             new VillagerTrader(),
             new VisualRange()
         ).forEach(m -> {

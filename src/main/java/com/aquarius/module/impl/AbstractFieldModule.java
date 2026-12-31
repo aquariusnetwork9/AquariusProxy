@@ -9,6 +9,8 @@ import com.aquarius.feature.inventory.actions.SetHeldItem;
 import com.aquarius.feature.inventory.actions.ShiftClick;
 import com.aquarius.feature.inventory.util.InventoryUtil;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
+import com.aquarius.feature.player.Input;
+import com.aquarius.feature.player.InputRequest;
 import com.aquarius.feature.player.World;
 import com.aquarius.mc.block.Block;
 import com.aquarius.mc.block.BlockPos;
@@ -34,7 +36,9 @@ import static com.aquarius.Globals.BARITONE;
 import static com.aquarius.Globals.BOT;
 import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
+import static com.aquarius.Globals.INPUTS;
 import static com.aquarius.Globals.INVENTORY;
+import static com.aquarius.Globals.MODULE;
 
 public abstract class AbstractFieldModule extends Module {
     protected static final int ACTION_PRIORITY = 3000;
@@ -111,6 +115,13 @@ public abstract class AbstractFieldModule extends Module {
     protected void breakAt(@Nullable BlockPos pos, boolean autoTool) {
         if (pos != null) BARITONE.breakBlock(pos.x(), pos.y(), pos.z(), autoTool);
     }
+    // Grim drops inventory clicks made while a movement key is held (MultiActionsC)
+    protected boolean standStill() {
+        INPUTS.submit(InputRequest.builder().owner(this).input(Input.builder().build())
+            .priority(Math.max(ACTION_PRIORITY, MODULE.get(AntiAFK.class).getPriority() + 2)).build());
+        return BOT.keysReleased();
+    }
+
     protected void closeContainer() {
         INVENTORY.submit(InventoryActionRequest.builder().owner(this).actions(new CloseContainer()).priority(ACTION_PRIORITY).build());
     }

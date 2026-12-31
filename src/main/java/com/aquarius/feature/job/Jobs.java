@@ -10,8 +10,10 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static com.aquarius.Globals.EVENT_BUS;
 
@@ -22,6 +24,7 @@ public final class Jobs {
     private static final Deque<JobReport> ENDED = new ArrayDeque<>();
     private static final Map<String, String> PART_OF = new HashMap<>();
     private static final Map<String, String> KNOWN_FAILURE = new HashMap<>();
+    private static final Set<String> IDLE = new HashSet<>();
 
     private Jobs() {}
 
@@ -39,6 +42,7 @@ public final class Jobs {
 
     private static void run(Job job) {
         var name = job.jobName();
+        IDLE.remove(name);
         var last = REPORTS.get(name);
         long since = last != null && last.active() ? last.startedAt() : System.currentTimeMillis();
         REPORTS.put(name, new JobReport(name, State.RUNNING, "", "", "", PART_OF.get(name), since, 0, false));
@@ -48,6 +52,16 @@ public final class Jobs {
         run(job);
         var now = REPORTS.get(job.jobName());
         REPORTS.put(now.job(), new JobReport(now.job(), State.WAITING, reason, "", "", now.partOf(), now.startedAt(), 0, false));
+    }
+
+    /** Waiting, with nothing left to do for now. A routine takes that as done. */
+    public static synchronized void idle(Job job, String reason) {
+        waiting(job, reason);
+        IDLE.add(job.jobName());
+    }
+
+    public static synchronized boolean isIdle(String job) {
+        return IDLE.contains(job);
     }
 
     /** Until called with null, the job works for another one, which does the talking. */
@@ -82,6 +96,7 @@ public final class Jobs {
         var name = job.jobName();
         var last = REPORTS.get(name);
         long now = System.currentTimeMillis();
+        IDLE.remove(name);
         boolean repeat = reason.equals(KNOWN_FAILURE.remove(name)) && state == State.FAILED;
         boolean didNothing = summary.chars().noneMatch(c -> c >= '1' && c <= '9');
         var report = new JobReport(name, state, reason, didNothing ? "" : summary, detail, PART_OF.get(name),
@@ -123,5 +138,6 @@ public final class Jobs {
         REPORTS.clear();
         PART_OF.clear();
         KNOWN_FAILURE.clear();
+        IDLE.clear();
     }
 }

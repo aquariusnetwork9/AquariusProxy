@@ -31,6 +31,7 @@ import com.aquarius.feature.pathfinder.SafeWalk;
 import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.module.api.Module;
 import com.aquarius.module.impl.ElytraPilot;
+import com.aquarius.module.impl.Routines;
 import com.aquarius.module.impl.Travel;
 import com.aquarius.Proxy;
 import com.aquarius.feature.player.raycast.RaycastHelper;
@@ -116,6 +117,10 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         }
         if (path.equals("/control/jobs")) {
             respondJson(ctx, HttpResponseStatus.OK, GSON.toJson(Map.of("jobs", jobReports(Jobs.all()), "ended", jobReports(Jobs.ended()))));
+            return;
+        }
+        if (path.equals("/control/routines")) {
+            respondJson(ctx, HttpResponseStatus.OK, GSON.toJson(MODULE.get(Routines.class).state()));
             return;
         }
         if (path.equals("/control/lookingat")) {

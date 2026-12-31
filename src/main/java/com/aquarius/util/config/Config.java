@@ -5,6 +5,7 @@ import com.google.gson.annotations.SerializedName;
 import com.aquarius.feature.chatschema.ChatSchema;
 import com.aquarius.feature.elytra.Route;
 import com.aquarius.feature.tasks.Task;
+import com.aquarius.feature.routine.Routine;
 import com.aquarius.feature.waypoints.Waypoint;
 import com.aquarius.feature.whitelist.PlayerEntry;
 import com.aquarius.mc.block.BlockPos;
@@ -415,6 +416,19 @@ public final class Config {
                 public final LinkedHashMap<String, Task> tasks = new LinkedHashMap<>();
                 public boolean logCommandActionOutput = true;
                 public boolean taskCommandExecutedNotification = true;
+            }
+
+            public final Routines routines = new Routines();
+
+            public static final class Routines {
+                public final LinkedHashMap<String, Routine> routines = new LinkedHashMap<>();
+                // where the running one is
+                public String running = "";
+                public int step = 0;
+                public int round = 1;
+                public String job = "";
+                public long until = 0;
+                public boolean pausing = false;
             }
 
             public static class VillagerTrader {

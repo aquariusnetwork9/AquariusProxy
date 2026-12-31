@@ -746,7 +746,7 @@ public class VillagerRoller extends AbstractFieldModule implements Job {
         String tally = rolls + " rolls, " + foundThisRun + " found";
         if (ok) Jobs.finished(this, reason, tally);
         else Jobs.failed(this, reason, tally);
-        boolean leave = cfg.autoDisconnect && rolls > 0;
+        boolean leave = cfg.autoDisconnect && rolls > 0 && !Routines.isRunning();
         syncEnabledFromConfig();
         saveConfigAsync();
         if (leave) executeCommand("disconnect", true);

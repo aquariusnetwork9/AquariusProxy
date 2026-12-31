@@ -166,7 +166,7 @@ public class VillagerTrader extends Module implements Job {
         if (reason == null || reason.equals(reportedIdle)) return;
         reportedIdle = reason;
         warn("Nothing to do: {}", reason);
-        Jobs.waiting(this, "nothing to do: " + reason);
+        Jobs.idle(this, "nothing to do: " + reason);
         if (CONFIG.client.extra.villagerTrader.logTradeStatusToDiscord) {
             discordNotification(Embed.builder()
                 .title("Villager Trader Has Nothing To Do")

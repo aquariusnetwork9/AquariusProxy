@@ -180,7 +180,7 @@ public class Enchanter extends AbstractFieldModule implements Job {
         else Jobs.finished(this, reason, tally());
         CONFIG.client.extra.enchanter.enabled = false;
         syncEnabledFromConfig();
-        if (CONFIG.client.extra.enchanter.autoDisconnect) executeCommand("disconnect", true);
+        if (CONFIG.client.extra.enchanter.autoDisconnect && !Routines.isRunning()) executeCommand("disconnect", true);
     }
 
     private void abort(String reason) {

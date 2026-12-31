@@ -834,7 +834,7 @@ public class AquariusMiner extends Module implements Job {
     }
 
     private void endRun(String reason) {
-        if (CONFIG.client.extra.aquariusMiner.autoDisconnect) {
+        if (CONFIG.client.extra.aquariusMiner.autoDisconnect && !Routines.isRunning()) {
             info("Auto-disconnect ({}).", reason);
             Proxy.getInstance().disconnect("Aquarius Miner: " + reason);
         }

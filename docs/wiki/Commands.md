@@ -3946,6 +3946,85 @@ Examples:
   ```tasks taskCommandExecutedNotification on/off```
 
 
+### routine
+
+Runs commands one after the other. Each step starts when the job of the last one is done:
+
+crafting, enchanting, kits, trading, mining, building, trips and the others in `jobs`.
+
+
+
+Example:
+
+`routine add supplies travel to storage`
+
+`routine add supplies autocraft on`
+
+`routine add supplies kitmaker on`
+
+`routine start supplies`
+
+
+
+A step can be any command, `wait 10m`, or commands that belong together, joined with ` && `:
+
+`routine add supplies autocraft clear && autocraft add torch 64 && autocraft on`
+
+Jobs use the settings they have at that moment.
+
+
+
+`limit` -> switch the job off after this time and go on
+
+`onfail next` -> go on when the step stops early. Otherwise the routine stops there
+
+`repeat` -> number of rounds, `pause` -> time between them
+
+
+
+It goes on where it was after a disconnect or a restart. To start it every day:
+
+`tasks add daily supplies 08:00 routine start supplies`
+
+**Aliases:** `routines`
+
+**Usage**
+
+  ```routine add <name> <command>```
+
+  ```routine insert <name> <step> <command>```
+
+  ```routine set <name> <step> <command>```
+
+  ```routine remove <name> <step>```
+
+  ```routine move <name> <step> <to>```
+
+  ```routine limit <name> <step> <time/off>```
+
+  ```routine onfail <name> <step> stop/next```
+
+  ```routine repeat <name> <rounds/forever>```
+
+  ```routine pause <name> <time/off>```
+
+  ```routine start <name>```
+
+  ```routine start <name> <step>```
+
+  ```routine stop```
+
+  ```routine skip```
+
+  ```routine list```
+
+  ```routine show <name>```
+
+  ```routine rename <name> <newName>```
+
+  ```routine del <name>```
+
+
 ### tickRate
 
 Modifies the client tick rate, as a multiple of the default rate (20 ticks per second)

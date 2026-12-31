@@ -170,8 +170,10 @@ public class Proxy {
             TerminalConsoleAppender.setPrintStdout(false); // cut-over to jline console
             TERMINAL.start();
             if (CONFIG.debug.lockFile) tryOpenLockFile();
-            MODULE.init();
+            // before MODULE.init(): from there on the control server can already log the bot in
+            CACHE.reset(CacheResetType.FULL);
             this.tcpManager = new TcpConnectionManager();
+            MODULE.init();
             if (CONFIG.database.enabled) {
                 try {
                     EXECUTOR.submit(() -> {
@@ -209,7 +211,6 @@ public class Proxy {
             startServer();
             EXECUTOR.execute(DISCORD::updateBotInfo);
             EXECUTOR.execute(DISCORD::updateBotAvatar);
-            CACHE.reset(CacheResetType.FULL);
             EXECUTOR.scheduleAtFixedRate(this::serverHealthCheck, 1L, 5L, TimeUnit.MINUTES);
             EXECUTOR.scheduleAtFixedRate(this::tablistUpdate, 20L, 3L, TimeUnit.SECONDS);
             EXECUTOR.scheduleAtFixedRate(this::maxPlaytimeTick, CONFIG.client.maxPlaytimeReconnectMins, 1L, TimeUnit.MINUTES);

@@ -265,13 +265,6 @@ public class AutoCrafter extends AbstractFieldModule implements Job {
         };
     }
 
-    // Grim drops inventory clicks made while a movement key is held (MultiActionsC)
-    private boolean standStill() {
-        INPUTS.submit(InputRequest.builder().owner(this).input(Input.builder().build())
-            .priority(Math.max(ACTION_PRIORITY, MODULE.get(AntiAFK.class).getPriority() + 2)).build());
-        return BOT.keysReleased();
-    }
-
     private boolean windowState() {
         return switch (state) {
             case SCAN, GATHER, UNPACK, TABLE, CRAFT, DEPOSIT, RETURN, SHULKER_GET, SHULKER_FILL, GRID, STATION, REPAIR, RECOLOR -> true;
@@ -668,7 +661,7 @@ public class AutoCrafter extends AbstractFieldModule implements Job {
     private void finishToWait() {
         waitTicks = CONFIG.client.extra.autoCrafter.recheckSeconds * 20;
         info("AutoCrafter: targets met - rechecking in {}s.", CONFIG.client.extra.autoCrafter.recheckSeconds);
-        Jobs.waiting(this, "targets met, checks again every " + CONFIG.client.extra.autoCrafter.recheckSeconds + " s");
+        Jobs.idle(this, "targets met, checks again every " + CONFIG.client.extra.autoCrafter.recheckSeconds + " s");
         go(State.WAIT);
     }
 
