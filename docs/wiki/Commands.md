@@ -1140,6 +1140,10 @@ Configures various discord notifications regarding player and proxy connections,
 
   ```discordNotifications prio mention on/off```
 
+  ```discordNotifications jobs on/off```
+
+  ```discordNotifications jobs mention on/off```
+
 
 ### inventory
 
@@ -1375,6 +1379,25 @@ Waypoints can be used as pathfinder goals:
   ```waypoints clear```
 
   ```waypoints list```
+
+
+### jobs
+
+Shows what the bot is working on, and how its last jobs ended: finished, or stopped early and why.
+
+
+
+Covers crafting, enchanting, renaming, kits, bundles, trading, rolling villagers, building, highways,
+
+mining, stash scans, orders, regears, pearl drops and trips.
+
+
+
+Discord messages about it: `discordNotifications jobs on/off`
+
+**Usage**
+
+  ```jobs```
 
 
 

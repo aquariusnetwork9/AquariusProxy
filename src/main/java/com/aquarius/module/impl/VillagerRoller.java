@@ -10,6 +10,8 @@ import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.actions.ClickItem;
 import com.aquarius.feature.inventory.actions.CloseContainer;
 import com.aquarius.feature.inventory.actions.SelectTrade;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.PathingRequestFuture;
 import com.aquarius.feature.player.Input;
 import com.aquarius.feature.player.InputRequest;
@@ -60,7 +62,7 @@ import static com.aquarius.Globals.INVENTORY;
 import static com.aquarius.Globals.saveConfigAsync;
 import static com.github.rfresh2.EventConsumer.of;
 
-public class VillagerRoller extends AbstractFieldModule {
+public class VillagerRoller extends AbstractFieldModule implements Job {
     private static final double PAIR_RANGE = 4.5;
     private static final double NEIGHBOUR_RANGE = 10;
     private static final int RECENT = 14;
@@ -108,6 +110,9 @@ public class VillagerRoller extends AbstractFieldModule {
     private long activeTicks = 0;
     private final Deque<Roll> recent = new ArrayDeque<>();
     private final Set<BlockPos> forced = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    @Override
+    public String jobName() { return "Villager Roller"; }
 
     @Override
     public boolean enabledSetting() { return CONFIG.client.extra.villagerRoller.enabled; }
@@ -185,6 +190,7 @@ public class VillagerRoller extends AbstractFieldModule {
         if (pause != null) {
             if (!pause.equals(pauseReason)) {
                 info("Paused: {}", pause);
+                Jobs.waiting(this, pause);
                 if (BARITONE.isActive()) BARITONE.stop();
                 if (merchantOpen()) closeContainer();
             }
@@ -192,7 +198,10 @@ public class VillagerRoller extends AbstractFieldModule {
             action = PathingRequestFuture.rejected;
             return;
         }
-        if (!pauseReason.isEmpty() && state != State.PLACE) pauseReason = "";
+        if (!pauseReason.isEmpty() && state != State.PLACE) {
+            pauseReason = "";
+            Jobs.started(this);
+        }
         if (state != State.SCAN && state != State.LOCK && !rollingWith.equals(CONFIG.client.extra.villagerRoller.workstation)) {
             restart();
             return;
@@ -230,7 +239,8 @@ public class VillagerRoller extends AbstractFieldModule {
         var cfg = CONFIG.client.extra.villagerRoller;
         if (RollerCatalog.job(cfg.workstation) == null) { finish("unknown workstation: " + cfg.workstation); return; }
         if (activeWants().isEmpty()) {
-            finish(cfg.wants.isEmpty() ? "nothing on the wanted list" : "everything on the wanted list is found");
+            if (cfg.wants.isEmpty()) finish("nothing on the wanted list");
+            else finish("everything on the wanted list is found", true);
             return;
         }
         rollingWith = cfg.workstation;
@@ -295,7 +305,7 @@ public class VillagerRoller extends AbstractFieldModule {
 
     private void next() {
         if (sweep()) return;
-        if (activeWants().isEmpty()) { finish("everything on the wanted list is found"); return; }
+        if (activeWants().isEmpty()) { finish("everything on the wanted list is found", true); return; }
         index = -1;
         for (int i = 0; i < stations.size(); i++) {
             Station c = stations.get(i);
@@ -724,18 +734,18 @@ public class VillagerRoller extends AbstractFieldModule {
         s.villager = other.getUuid();
     }
 
-    private void finish(String reason) {
+    private void finish(String reason) { finish(reason, false); }
+
+    private void finish(String reason, boolean ok) {
         doneReason = reason;
         if (BARITONE.isActive()) BARITONE.stop();
         setState(State.DONE);
         var cfg = CONFIG.client.extra.villagerRoller;
         if (index >= 0 && !isAir(cfg.current)) cfg.current = BlockPos.ZERO;
         cfg.enabled = false;
-        info("Finished: {}. {} roll(s), {} found", reason, rolls, foundThisRun);
-        if (cfg.notifyDiscord && rolls > 0) {
-            discordNotification(Embed.builder().title("Finished").description(reason)
-                .addField("Rolls", rolls + "").addField("Found", foundThisRun + "").primaryColor());
-        }
+        String tally = rolls + " rolls, " + foundThisRun + " found";
+        if (ok) Jobs.finished(this, reason, tally);
+        else Jobs.failed(this, reason, tally);
         boolean leave = cfg.autoDisconnect && rolls > 0;
         syncEnabledFromConfig();
         saveConfigAsync();

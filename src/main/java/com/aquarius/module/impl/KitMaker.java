@@ -9,6 +9,8 @@ import com.aquarius.feature.inventory.actions.ClickItem;
 import com.aquarius.feature.inventory.actions.InventoryAction;
 import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.event.client.ClientBotTick;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.mc.block.BlockPos;
 import com.aquarius.mc.enchantment.EnchantmentRegistry;
@@ -37,7 +39,7 @@ import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.INVENTORY;
 
-public class KitMaker extends AbstractFieldModule {
+public class KitMaker extends AbstractFieldModule implements Job {
 
     private enum State {
         IDLE, SCAN_TEMPLATE, SCAN_LAYOUT, ENSURE_UNIT, GATHER, PLACE_SHULKER, FILL, BREAK_SHULKER, FILL_BUNDLE, DEPOSIT, DONE
@@ -76,6 +78,7 @@ public class KitMaker extends AbstractFieldModule {
     private @Nullable BlockPos lastPlaceSpot;
     private int cyclesDone;
     private String doneReason = "stopped";
+    private boolean doneOk;
 
     private boolean bundleMode;
     private @Nullable List<Need> bNeeds;
@@ -100,6 +103,9 @@ public class KitMaker extends AbstractFieldModule {
     private boolean hazardPaused;
 
     @Override
+    public String jobName() { return "Kit Maker"; }
+
+    @Override
     public boolean enabledSetting() { return CONFIG.client.extra.kitMaker.enabled; }
 
     @Override
@@ -112,7 +118,7 @@ public class KitMaker extends AbstractFieldModule {
 
     @Override
     public void onEnable() {
-        paused = false; complete = false; hazardPaused = false;
+        paused = false; complete = false; hazardPaused = false; doneOk = false;
         cyclesDone = 0;
         template.clear(); shulkerSrc = null; itemSrcs.clear(); depositChest = null; scanQueue.clear();
         placedShulker = null; pendingPlace = null; lastPlaceSpot = null; templatePos = null;
@@ -154,8 +160,8 @@ public class KitMaker extends AbstractFieldModule {
         complete = true;
         state = State.IDLE;
         setError(reason);
-        info("Kit Maker: {} ({} kits made).", reason, cyclesDone);
-        inGameAlertActivePlayer("<green>Kit Maker done: " + reason + " (" + cyclesDone + " kits)");
+        if (doneOk) Jobs.finished(this, reason, tally());
+        else Jobs.failed(this, reason, tally());
         CONFIG.client.extra.kitMaker.enabled = false;
         syncEnabledFromConfig();
         if (CONFIG.client.extra.kitMaker.autoDisconnect) {
@@ -169,9 +175,13 @@ public class KitMaker extends AbstractFieldModule {
         paused = true;
         state = State.IDLE;
         setError(reason);
-        warn("Kit Maker paused: {}. Fix the setup and toggle /kitmaker off/on.", reason);
-        inGameAlertActivePlayer("<red>Kit Maker paused: " + reason);
+        Jobs.failed(this, reason, tally());
     }
+
+    private String tally() { return cyclesDone + (cyclesDone == 1 ? " kit made" : " kits made"); }
+
+    /** Running out is the normal end when no number of kits was set. */
+    private boolean usedItAllUp() { return CONFIG.client.extra.kitMaker.maxKits <= 0 && cyclesDone > 0; }
 
     private void setError(String reason) {
         lastError = reason == null ? "" : reason;
@@ -198,10 +208,11 @@ public class KitMaker extends AbstractFieldModule {
                 hazardPaused = true;
                 if (BARITONE.isActive()) BARITONE.stop();
                 warn("Kit Maker: player within {} blocks - pausing.", (int) cfg.playerPauseRange);
+                Jobs.waiting(this, "a player is nearby");
             }
             return;
         }
-        if (hazardPaused) { hazardPaused = false; info("Kit Maker: clear - resuming."); }
+        if (hazardPaused) { hazardPaused = false; Jobs.started(this); info("Kit Maker: clear - resuming."); }
 
         if (timer > 0) {
             if (awaitFrom >= 0 && openContainerId() != 0
@@ -581,7 +592,7 @@ public class KitMaker extends AbstractFieldModule {
 
     private void tickEnsureUnit() {
         var cfg = CONFIG.client.extra.kitMaker;
-        if (cfg.maxKits > 0 && cyclesDone >= cfg.maxKits) { doneReason = "reached max kits (" + cfg.maxKits + ")"; go(State.DONE); return; }
+        if (cfg.maxKits > 0 && cyclesDone >= cfg.maxKits) { doneReason = "reached max kits (" + cfg.maxKits + ")"; doneOk = true; go(State.DONE); return; }
         switch (step) {
             case 0 -> {
                 if (countInInv(this::isEmptyUnit) > 0) { srcIdx = 0; go(State.GATHER); return; }
@@ -596,7 +607,7 @@ public class KitMaker extends AbstractFieldModule {
                 }
                 Container c = openContainer();
                 int src = c == null ? -1 : findContainerSlot(c, this::isEmptyUnit);
-                if (src == -1) { closeContainer(); doneReason = "no empty " + unitName() + "s left in the source"; go(State.DONE); return; }
+                if (src == -1) { closeContainer(); doneReason = "no empty " + unitName() + "s left in the source"; doneOk = usedItAllUp(); go(State.DONE); return; }
                 if (!inventoryBusy()) shiftClick(c, src);
                 timer = cfg.fillDelayTicks; step = 2;
             }
@@ -621,7 +632,7 @@ public class KitMaker extends AbstractFieldModule {
                         proceedToFill(); return;
                     }
                     if (openContainerId() != 0) closeContainer();
-                    doneReason = "not enough items in the sources for a kit"; go(State.DONE); return;
+                    doneReason = "not enough items in the sources for a kit"; doneOk = usedItAllUp(); go(State.DONE); return;
                 }
                 BlockPos src = itemSrcs.get(srcIdx);
                 if (!arrivedAt(new GoalNear(src, REACH_RANGE_SQ))) { pathGoal = pathToNear(src); timer = cfg.actionDelayTicks; return; }

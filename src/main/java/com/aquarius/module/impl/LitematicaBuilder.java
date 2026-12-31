@@ -10,6 +10,8 @@ import com.aquarius.feature.inventory.actions.InventoryAction;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.MoveToHotbarAction;
 import com.aquarius.feature.inventory.actions.MoveToHotbarSlot;
 import com.aquarius.feature.inventory.actions.SetHeldItem;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.litematica.BuildPlan;
 import com.aquarius.feature.litematica.EscapeCheck;
 import com.aquarius.feature.litematica.BuildPlan.Placement;
@@ -53,7 +55,7 @@ import static com.aquarius.Globals.INVENTORY;
 import static com.aquarius.Globals.MODULE;
 import static com.github.rfresh2.EventConsumer.of;
 
-public class LitematicaBuilder extends AbstractFieldModule {
+public class LitematicaBuilder extends AbstractFieldModule implements Job {
 
     public enum Phase { IDLE, BUILD, RESTOCK, SUPPLY, EXTRAS, MISSING, PAUSED, CLEANUP, COMPLETE, RETURN }
 
@@ -161,6 +163,12 @@ public class LitematicaBuilder extends AbstractFieldModule {
     }
 
     @Override
+    public String jobName() { return "Builder"; }
+
+    @Override
+    public boolean worksWhileEnabled() { return false; }
+
+    @Override
     public boolean enabledSetting() {
         return CONFIG.client.extra.litematica.enabled;
     }
@@ -200,7 +208,10 @@ public class LitematicaBuilder extends AbstractFieldModule {
         placingPushed = true;
         resetRuntime();
         phase = (plan != null && CONFIG.client.extra.litematica.originSet) ? Phase.BUILD : Phase.IDLE;
-        if (phase == Phase.BUILD) armPathing();
+        if (phase == Phase.BUILD) {
+            armPathing();
+            Jobs.started(this);
+        }
         reconnectGrace = 0;
     }
 
@@ -386,6 +397,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         MovementHelper.BREAK_VETO = null;
         craftVetoHeld = true;
         ac.enabled = true;
+        Jobs.partOf(MODULE.get(AutoCrafter.class), jobName());
         MODULE.get(AutoCrafter.class).syncEnabledFromConfig();
         return true;
     }
@@ -402,6 +414,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
     void endCraft() {
         var ac = CONFIG.client.extra.autoCrafter;
         if (ac.enabled) { ac.enabled = false; MODULE.get(AutoCrafter.class).syncEnabledFromConfig(); }
+        Jobs.partOf(MODULE.get(AutoCrafter.class), null);
         Map<String, Object> sv = craftSaved;
         craftSaved = null;
         if (sv != null) {
@@ -457,6 +470,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
                 plan = null;
                 phase = Phase.PAUSED;
                 pauseReason = "waiting for a free series part";
+                Jobs.waiting(this, pauseReason);
                 info("No free series part right now (the ones left are under parts still being built); waiting.");
                 return null;
             }
@@ -470,6 +484,8 @@ public class LitematicaBuilder extends AbstractFieldModule {
             visitedContainers.clear();
             supply.reset(byHand);
             armPathing();
+            if (byHand) Jobs.started(this);
+            else Jobs.retrying(this);
             info("Build resumed.");
             return null;
         }
@@ -489,6 +505,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
         missing = Map.of();
         phase = Phase.BUILD;
         armPathing();
+        Jobs.started(this);
         info("Build started at {} {} {} — {} blocks, {} already in place.", cfg.originX, cfg.originY, cfg.originZ,
             p.total(), p.doneCount());
         return null;
@@ -502,6 +519,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
             if (BARITONE.isActive()) BARITONE.stop();
             clearCurrent();
             moveGoal = null;
+            Jobs.waiting(this, pauseReason);
             info("Build paused.");
         }
     }
@@ -529,6 +547,7 @@ public class LitematicaBuilder extends AbstractFieldModule {
             phase = Phase.BUILD;
             missing = Map.of();
             visitedContainers.clear();
+            Jobs.started(this);
         }
         info("Skipping {} missing block(s); build continues.", total);
         return total;
@@ -1579,8 +1598,9 @@ public class LitematicaBuilder extends AbstractFieldModule {
         phase = Phase.MISSING;
         pauseReason = "out of materials";
         if (BARITONE.isActive()) BARITONE.stop();
-        alertMissing(need, "paused. `litematica skip <n>` skips the next n missing blocks and keeps going, "
-            + "`litematica skip all` skips all of them, `litematica start` resumes after a refill");
+        Jobs.failed(this, "out of " + String.join(", ", need.keySet()), p.doneCount() + " of " + p.total() + " blocks in place",
+            stillNeeded(need) + (supply.craftProblem().isEmpty() ? "" : "\n" + supply.craftProblem() + "\n") + "\n`litematica skip <n>` skips the next n missing blocks and keeps going, "
+                + "`litematica skip all` skips all of them, `litematica start` resumes after a refill");
     }
 
     private Set<String> missingItems(BuildPlan p) {
@@ -1590,14 +1610,18 @@ public class LitematicaBuilder extends AbstractFieldModule {
         return out;
     }
 
-    private void alertMissing(Map<String, Integer> need, String what) {
-        StringBuilder sb = new StringBuilder();
+    private static String stillNeeded(Map<String, Integer> need) {
+        StringBuilder sb = new StringBuilder("Still needed for the rest of the build:\n");
         need.forEach((k, v) -> sb.append(k).append(" ×").append(v).append('\n'));
+        return sb.toString();
+    }
+
+    private void alertMissing(Map<String, Integer> need, String what) {
         warn("Out of {} — {}", String.join(", ", need.keySet()), what);
         inGameAlertActivePlayer("<yellow>Litematica out of materials: " + String.join(", ", need.keySet()));
         discordNotification(Embed.builder()
             .title("Out of materials")
-            .description("Still needed for the rest of the build:\n" + sb + "\nThe bot " + what + ".")
+            .description(stillNeeded(need) + "\nThe bot " + what + ".")
             .errorColor());
     }
 
@@ -1774,11 +1798,15 @@ public class LitematicaBuilder extends AbstractFieldModule {
         if (fastSent > 0) info("Pipelined: {}.", fastStats());
         if (extras.total() > 0) info("Extras: {} sign(s), {} item frame(s), {} water/waterlogged done; {} not right.",
             extras.textDone, extras.frameDone, extras.waterDone, extras.left());
-        String msg = "Build complete: " + placedCount + " placed" + (fixedCount > 0 ? ", " + fixedCount + " corrected" : "")
-            + (skipped > 0 ? ", " + skipped + " left as gaps (skipped)" : "") + ".";
-        info(msg);
-        inGameAlertActivePlayer("<green>Litematica " + msg);
-        discordNotification(Embed.builder().title("Build complete").description(msg).successColor());
+        String msg = placedCount + " placed" + (fixedCount > 0 ? ", " + fixedCount + " corrected" : "")
+            + (skipped > 0 ? ", " + skipped + " left as gaps (skipped)" : "");
+        if (series.active()) {
+            info("Part complete: {}.", msg);
+            inGameAlertActivePlayer("<green>Litematica part complete: " + msg);
+            discordNotification(Embed.builder().title("Part complete").description(msg).successColor());
+        } else {
+            Jobs.finished(this, "build complete", msg);
+        }
         series.onComplete(placedCount);
         if (series.active() && supply.beginReturn()) {
             phase = Phase.RETURN;

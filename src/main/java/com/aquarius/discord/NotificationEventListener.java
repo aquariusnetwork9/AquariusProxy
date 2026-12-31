@@ -17,6 +17,7 @@ import com.aquarius.event.server.ServerRestartingEvent;
 import com.aquarius.event.update.UpdateAvailableEvent;
 import com.aquarius.event.update.UpdateStartEvent;
 import com.aquarius.feature.api.fileio.FileIOApi;
+import com.aquarius.feature.job.JobReport;
 import com.aquarius.feature.player.World;
 import com.aquarius.feature.queue.Queue;
 import com.aquarius.module.impl.AntiAFK;
@@ -96,7 +97,8 @@ public class NotificationEventListener {
             of(SpawnPatrolTargetAcquiredEvent.class, this::handleSpawnPatrolTargetAcquiredEvent),
             of(SpawnPatrolTargetKilledEvent.class, this::handleSpawnPatrolTargetKilledEvent),
             of(SessionTimeLimitWarningEvent.class, this::handleSessionTimeLimitEvent),
-            of(TasksCommandExecutedEvent.class, this::handleScheduledTaskCommandExecutedEvent)
+            of(TasksCommandExecutedEvent.class, this::handleScheduledTaskCommandExecutedEvent),
+            of(JobEndedEvent.class, this::handleJobEndedEvent)
         );
     }
 
@@ -106,6 +108,25 @@ public class NotificationEventListener {
             .title("Scheduled Task Executed")
             .addField("Command", "`" + event.command() + "`")
             .primaryColor());
+    }
+
+    public void handleJobEndedEvent(JobEndedEvent event) {
+        if (event.alreadyTold() || !CONFIG.discord.jobNotifications) return;
+        var r = event.report();
+        var embed = Embed.builder().title(r.title()).description(JobReport.shareable(capitalize(r.reason()) + (r.detail().isEmpty() ? "" : "\n\n" + r.detail())));
+        if (!r.summary().isEmpty()) embed.addField("Done", JobReport.shareable(r.summary()));
+        embed.addField("Took", formatDuration(r.took()));
+        if (r.state() == JobReport.State.FINISHED) {
+            sendEmbedMessage(embed.successColor());
+        } else if (CONFIG.discord.mentionRoleOnJobStopped) {
+            sendEmbedMessage(notificationMention(), embed.errorColor());
+        } else {
+            sendEmbedMessage(embed.errorColor());
+        }
+    }
+
+    private static String capitalize(String s) {
+        return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
     public static String notificationMention() {

@@ -154,7 +154,8 @@ public class CommandManager {
         new VisualRangeCommand(),
         new TravelCommand(),
         new WaypointsCommand(),
-        new WhitelistCommand()
+        new WhitelistCommand(),
+        new JobsCommand()
     );
     private final CommandDispatcher<CommandContext> dispatcher;
     private final Map<String, Command> commandByLiteral = new HashMap<>();

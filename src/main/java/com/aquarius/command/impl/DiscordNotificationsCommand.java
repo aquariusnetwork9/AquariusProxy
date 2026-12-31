@@ -44,7 +44,9 @@ public class DiscordNotificationsCommand extends Command {
                 "spectatorDisconnect mention on/off",
                 "nonWhitelistedConnect mention on/off",
                 "mcVersionMismatchWarning on/off",
-                "prio mention on/off"
+                "prio mention on/off",
+                "jobs on/off",
+                "jobs mention on/off"
             )
             .aliases(
                 "alerts",
@@ -158,6 +160,17 @@ public class DiscordNotificationsCommand extends Command {
                 c.getSource().getEmbed()
                     .title("Prio Mention " + toggleStrCaps(CONFIG.discord.mentionRoleOnPrioUpdate));
             }))))
+            .then(literal("jobs")
+                .then(literal("mention").then(argument("toggle", toggle()).executes(c -> {
+                    CONFIG.discord.mentionRoleOnJobStopped = getToggle(c, "toggle");
+                    c.getSource().getEmbed()
+                        .title("Mention When A Job Stops Early " + toggleStrCaps(CONFIG.discord.mentionRoleOnJobStopped));
+                })))
+                .then(argument("toggle", toggle()).executes(c -> {
+                    CONFIG.discord.jobNotifications = getToggle(c, "toggle");
+                    c.getSource().getEmbed()
+                        .title("Job Messages " + toggleStrCaps(CONFIG.discord.jobNotifications));
+                })))
             .then(literal("mcVersionMismatchWarning").then(argument("toggle", toggle()).executes(c -> {
                 CONFIG.discord.mcVersionMismatchWarning = getToggle(c, "toggle");
                 c.getSource().getEmbed()
@@ -186,6 +199,8 @@ public class DiscordNotificationsCommand extends Command {
             .addField("Spectator Disconnect Mention", toggleStr(CONFIG.discord.mentionOnSpectatorDisconnected))
             .addField("Non Whitelisted Connect Mention", toggleStr(CONFIG.discord.mentionOnNonWhitelistedClientConnected))
             .addField("Prio Mention", toggleStr(CONFIG.discord.mentionRoleOnPrioUpdate))
+            .addField("Job Messages", toggleStr(CONFIG.discord.jobNotifications))
+            .addField("Mention When A Job Stops Early", toggleStr(CONFIG.discord.mentionRoleOnJobStopped))
             .addField("MC Version Mismatch Warning", toggleStr(CONFIG.discord.mcVersionMismatchWarning));
     }
 

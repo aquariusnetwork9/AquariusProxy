@@ -10,6 +10,8 @@ import com.aquarius.feature.autocraft.CraftRecipe;
 import com.aquarius.feature.autocraft.RecipeBook;
 import com.aquarius.feature.autocraft.Specials;
 import com.aquarius.feature.inventory.InventoryActionRequest;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.player.ClickTarget;
 import com.aquarius.feature.player.Input;
 import com.aquarius.feature.player.InputRequest;
@@ -44,7 +46,7 @@ import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.INVENTORY;
 import static com.aquarius.Globals.INPUTS;
 
-public class AutoCrafter extends AbstractFieldModule {
+public class AutoCrafter extends AbstractFieldModule implements Job {
 
     private enum State {
         IDLE, SCAN, SELECT, GATHER, UNPACK, TABLE, CRAFT, DEPOSIT, SHULKER_GET, SHULKER_PLACE, SHULKER_FILL,
@@ -142,6 +144,9 @@ public class AutoCrafter extends AbstractFieldModule {
     }
 
     @Override
+    public String jobName() { return "AutoCrafter"; }
+
+    @Override
     public boolean enabledSetting() { return CONFIG.client.extra.autoCrafter.enabled; }
 
     @Override
@@ -151,6 +156,7 @@ public class AutoCrafter extends AbstractFieldModule {
 
     private volatile int standFuel = -1, fuelCid = -1;
     private int knownFuel = -1;
+    private boolean doneShort;
 
     @Override
     public com.aquarius.network.codec.PacketHandlerCodec registerClientPacketHandlerCodec() {
@@ -200,8 +206,8 @@ public class AutoCrafter extends AbstractFieldModule {
         restoreBreaking();
         complete = true;
         state = State.IDLE;
-        info("AutoCrafter: {} ({} items crafted in {} cycles).", reason, crafted, cycles);
-        inGameAlertActivePlayer("<green>AutoCrafter done: " + reason);
+        if (doneShort) Jobs.failed(this, reason, tally());
+        else Jobs.finished(this, reason, tally());
         CONFIG.client.extra.autoCrafter.enabled = false;
         syncEnabledFromConfig();
     }
@@ -212,11 +218,18 @@ public class AutoCrafter extends AbstractFieldModule {
         restoreBreaking();
         paused = true;
         state = State.IDLE;
-        warn("AutoCrafter paused: {}", reason);
-        inGameAlertActivePlayer("<red>AutoCrafter paused: " + reason);
+        Jobs.failed(this, reason, tally());
+    }
+
+    private String tally() { return crafted + " crafted"; }
+
+    private void finishShort(String reason) {
+        finish(reason);
+        doneShort = true;
     }
 
     private void finish(String reason) {
+        doneShort = false;
         recolorAfter = false; recolorDyeCrafts = 0;
         doneReason = reason;
         if (openContainerId() != 0) closeContainer();
@@ -276,7 +289,7 @@ public class AutoCrafter extends AbstractFieldModule {
             case BREW -> tickBrew();
             case REPAIR -> tickRepair();
             case RECOLOR -> tickRecolor();
-            case WAIT -> { if (--waitTicks <= 0) go(State.SCAN); }
+            case WAIT -> { if (--waitTicks <= 0) { Jobs.started(this); go(State.SCAN); } }
             case DONE -> stop(doneReason);
             default -> { }
         }
@@ -624,15 +637,19 @@ public class AutoCrafter extends AbstractFieldModule {
         if (!repairDrop.isEmpty()) { repairDrop.forEach(cfg.targets::remove); repairDrop.clear(); }
         if (!anyNeed) {
             if (cfg.recheckSeconds > 0) { finishToWait(); return; }
-            finish(full ? "output full: " + why : "all targets met");
+            if (full) finishShort("output is full: " + trimmed(why));
+            else finish("all targets met");
             return;
         }
-        finish("can't craft more: " + why);
+        finishShort("can't craft more: " + trimmed(why));
     }
+
+    private static String trimmed(CharSequence why) { return why.toString().replaceAll("[; ]+$", ""); }
 
     private void finishToWait() {
         waitTicks = CONFIG.client.extra.autoCrafter.recheckSeconds * 20;
         info("AutoCrafter: targets met - rechecking in {}s.", CONFIG.client.extra.autoCrafter.recheckSeconds);
+        Jobs.waiting(this, "targets met, checks again every " + CONFIG.client.extra.autoCrafter.recheckSeconds + " s");
         go(State.WAIT);
     }
 
@@ -1201,7 +1218,7 @@ public class AutoCrafter extends AbstractFieldModule {
                 for (int i = invStart(c); i <= invEnd(c); i++) {
                     ItemStack s = c.getItemStack(i);
                     if (!pred.test(s) || s.getAmount() > allow) continue;
-                    if (!chestTakes(c, s)) { closeContainer(); finish("output chest is full"); return; }
+                    if (!chestTakes(c, s)) { closeContainer(); finishShort("output chest is full"); return; }
                     shiftClick(c, i);
                     timer = cfg.clickDelayTicks + 1;
                     return;
@@ -1233,7 +1250,7 @@ public class AutoCrafter extends AbstractFieldModule {
                     for (ItemStack s : snapshot.getOrDefault(sources.get(i), List.of())) if (isEmptyShulker(s)) { srcIdx = i; break; }
                     if (srcIdx != -1) break;
                 }
-                if (srcIdx == -1) { finish("no empty shulker boxes left"); return; }
+                if (srcIdx == -1) { finishShort("no empty shulker boxes left"); return; }
                 step = 1;
             }
             case 1 -> {

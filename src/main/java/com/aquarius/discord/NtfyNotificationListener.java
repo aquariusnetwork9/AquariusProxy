@@ -3,10 +3,12 @@ package com.aquarius.discord;
 import com.aquarius.event.client.ClientConnectEvent;
 import com.aquarius.event.client.ClientDisconnectEvent;
 import com.aquarius.event.client.ClientLoginFailedEvent;
+import com.aquarius.event.module.JobEndedEvent;
 import com.aquarius.event.module.VisualRangeEnterEvent;
 import com.aquarius.event.module.VisualRangeLeaveEvent;
 import com.aquarius.event.module.VisualRangeLogoutEvent;
 import com.aquarius.feature.api.ntfy.NtfyApi;
+import com.aquarius.feature.job.JobReport;
 import com.aquarius.util.ChatUtil;
 
 import static com.aquarius.Globals.CONFIG;
@@ -26,7 +28,8 @@ public class NtfyNotificationListener {
             of(VisualRangeLogoutEvent.class, this::handleVisualRangeLogout),
             of(ClientConnectEvent.class, this::handleConnect),
             of(ClientDisconnectEvent.class, this::handleDisconnect),
-            of(ClientLoginFailedEvent.class, this::handleLoginFailed)
+            of(ClientLoginFailedEvent.class, this::handleLoginFailed),
+            of(JobEndedEvent.class, this::handleJobEnded)
         );
     }
 
@@ -53,6 +56,12 @@ public class NtfyNotificationListener {
     private void handleDisconnect(ClientDisconnectEvent event) {
         NtfyApi.INSTANCE.notify(CONFIG.notifications.ntfy.offline, "Disconnected",
             "Disconnected: " + event.reason());
+    }
+
+    private void handleJobEnded(JobEndedEvent event) {
+        var r = event.report();
+        NtfyApi.INSTANCE.notify(r.state() == JobReport.State.FINISHED ? CONFIG.notifications.ntfy.jobFinished : CONFIG.notifications.ntfy.jobStopped,
+            r.title(), r.notice());
     }
 
     private void handleLoginFailed(ClientLoginFailedEvent event) {

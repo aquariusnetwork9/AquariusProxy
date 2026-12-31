@@ -1,6 +1,8 @@
 package com.aquarius.module.api;
 
 import com.github.rfresh2.EventConsumer;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.network.codec.PacketCodecRegistries;
 import com.aquarius.network.codec.PacketHandlerCodec;
 import lombok.Getter;
@@ -81,6 +83,7 @@ public abstract class Module extends ModuleUtils {
                 if (serverPacketHandlerCodec != null) {
                     PacketCodecRegistries.SERVER_REGISTRY.register(serverPacketHandlerCodec);
                 }
+                if (this instanceof Job job && job.worksWhileEnabled()) Jobs.started(job);
                 onEnable();
                 debug("Enabled");
             }
@@ -105,6 +108,7 @@ public abstract class Module extends ModuleUtils {
                     PacketCodecRegistries.SERVER_REGISTRY.unregister(serverPacketHandlerCodec);
                 }
                 onDisable();
+                if (this instanceof Job job) Jobs.stopped(job, "switched off");
                 debug("Disabled");
             }
         } catch (Exception e) {

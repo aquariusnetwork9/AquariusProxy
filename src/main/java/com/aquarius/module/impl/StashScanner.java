@@ -4,6 +4,8 @@ import com.github.rfresh2.EventConsumer;
 import com.aquarius.cache.data.inventory.Container;
 import com.aquarius.database.StashDatabase;
 import com.aquarius.event.client.ClientBotTick;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.feature.player.World;
 import com.aquarius.feature.stash.KitClassifier;
@@ -23,7 +25,7 @@ import static com.aquarius.Globals.BARITONE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.DATABASE;
 
-public class StashScanner extends AbstractFieldModule {
+public class StashScanner extends AbstractFieldModule implements Job {
 
     private enum State { IDLE, PLAN, SCAN, FINALIZE }
 
@@ -35,6 +37,9 @@ public class StashScanner extends AbstractFieldModule {
     private int scanId = -1;
     private int scanned, unreached, shulkersFound;
     private boolean complete, paused, hazardPaused;
+
+    @Override
+    public String jobName() { return "Stash Scanner"; }
 
     @Override
     public boolean enabledSetting() { return CONFIG.client.extra.stashScanner.enabled; }
@@ -79,8 +84,11 @@ public class StashScanner extends AbstractFieldModule {
         restoreBreaking(); restorePlacing();
         if (scanId != -1 && db() != null) db().abortScan(scanId);
         paused = true; state = State.IDLE;
-        warn("StashScanner paused: {}.", reason);
-        inGameAlertActivePlayer("<red>StashScanner paused: " + reason);
+        Jobs.failed(this, reason, tally());
+    }
+
+    private String tally() {
+        return scanned + " chests, " + shulkersFound + " shulkers, " + unreached + " unreachable";
     }
 
     private void finish() {
@@ -88,9 +96,7 @@ public class StashScanner extends AbstractFieldModule {
         restoreBreaking(); restorePlacing();
         if (scanId != -1 && db() != null) db().finishScan(scanId, scanned, unreached, shulkersFound);
         complete = true; state = State.IDLE;
-        info("StashScanner: complete — {} chests, {} unreachable, {} shulkers.", scanned, unreached, shulkersFound);
-        inGameAlertActivePlayer("<green>StashScanner done: " + scanned + " chests, " + shulkersFound + " shulkers ("
-            + unreached + " unreachable)");
+        Jobs.finished(this, "every chest was visited", tally());
         CONFIG.client.extra.stashScanner.enabled = false;
         syncEnabledFromConfig();
     }
@@ -101,10 +107,10 @@ public class StashScanner extends AbstractFieldModule {
         if (state == State.IDLE || complete || paused) return;
 
         if (cfg.pauseOnPlayer && playerNearby(cfg.playerPauseRange)) {
-            if (!hazardPaused) { hazardPaused = true; if (BARITONE.isActive()) BARITONE.stop(); warn("StashScanner: player nearby - pausing."); }
+            if (!hazardPaused) { hazardPaused = true; if (BARITONE.isActive()) BARITONE.stop(); warn("StashScanner: player nearby - pausing."); Jobs.waiting(this, "a player is nearby"); }
             return;
         }
-        if (hazardPaused) { hazardPaused = false; info("StashScanner: clear - resuming."); }
+        if (hazardPaused) { hazardPaused = false; Jobs.started(this); info("StashScanner: clear - resuming."); }
 
         if (timer > 0) { timer--; return; }
 

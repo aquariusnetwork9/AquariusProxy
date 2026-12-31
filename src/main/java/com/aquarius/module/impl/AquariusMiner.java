@@ -13,6 +13,8 @@ import com.aquarius.feature.inventory.actions.MoveToHotbarSlot;
 import com.aquarius.feature.inventory.actions.SetHeldItem;
 import com.aquarius.feature.inventory.actions.ShiftClick;
 import com.aquarius.feature.inventory.util.InventoryUtil;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.feature.pathfinder.util.RotationUtils;
 import com.aquarius.feature.player.World;
@@ -48,7 +50,7 @@ import com.aquarius.util.config.Config.Client.Extra.AquariusMiner.AreaMode;
 import com.aquarius.util.config.Config.Client.Extra.AquariusMiner.MineMode;
 import com.aquarius.util.config.Config.Client.Extra.AquariusMiner.OreTool;
 
-public class AquariusMiner extends Module {
+public class AquariusMiner extends Module implements Job {
     private static final int ACTION_PRIORITY = 3000;
 
     private final Timer mineTimer = Timers.tickTimer();
@@ -211,6 +213,9 @@ public class AquariusMiner extends Module {
     private int lastTripCount = -1;
 
     @Override
+    public String jobName() { return "Miner"; }
+
+    @Override
     public boolean enabledSetting() {
         return CONFIG.client.extra.aquariusMiner.enabled;
     }
@@ -303,6 +308,7 @@ public class AquariusMiner extends Module {
     }
 
     private void resetToStart() {
+        Jobs.started(this);
         int px = MathHelper.floorI(CACHE.getPlayerCache().getX());
         int pz = MathHelper.floorI(CACHE.getPlayerCache().getZ());
         BARITONE.getMineProcess().cancel();
@@ -476,10 +482,10 @@ public class AquariusMiner extends Module {
         var cfg = CONFIG.client.extra.aquariusMiner;
         if (!CACHE.getPlayerCache().isAlive()) {
             if (wasAlive && cfg.mineMode == MineMode.OreSearch && !complete && !paused) {
-                warn("Bot died - ending the ore run.");
                 if (BARITONE.isActive()) BARITONE.stop();
                 cancelOreMine();
                 complete = true;
+                Jobs.failed(this, "the bot died", "");
                 endRun("bot died");
             }
             wasAlive = false;
@@ -537,11 +543,13 @@ public class AquariusMiner extends Module {
                 areaActive = false; sawActive = false;
                 warn("Player within {} blocks - pausing mining.", (int) cfg.playerPauseRange);
                 inGameAlertActivePlayer("<yellow>Aquarius Miner paused: player nearby");
+                Jobs.waiting(this, "a player is nearby");
             }
             return;
         }
         if (hazardPaused) {
             hazardPaused = false;
+            Jobs.started(this);
             info("Clear - resuming mining.");
         }
 
@@ -743,8 +751,7 @@ public class AquariusMiner extends Module {
 
     private void completeRun() {
         complete = true;
-        info("Quarry complete: cleared the {}-chunk area.", areaChunksTotal);
-        inGameAlertActivePlayer("<green>Aquarius Miner complete");
+        Jobs.finished(this, "area cleared", areaChunksTotal + " chunks");
         endRun("area cleared");
     }
 
@@ -1244,8 +1251,7 @@ public class AquariusMiner extends Module {
             }
             paused = true;
             if (BARITONE.isActive()) BARITONE.stop();
-            warn("Storage cycle freed no space (out of containers or all full). Mining paused.");
-            inGameAlertActivePlayer("<red>Aquarius Miner paused: storage exhausted");
+            Jobs.failed(this, "storage is used up (out of containers, or all full)", "");
             endRun("storage exhausted");
             return;
         }
@@ -1262,8 +1268,7 @@ public class AquariusMiner extends Module {
                 .owner(this).actions(new CloseContainer()).priority(ACTION_PRIORITY).build());
         }
         if (BARITONE.isActive()) BARITONE.stop();
-        warn("Storage cycle aborted: {}. Mining paused - toggle /aquariusminer off/on to retry.", reason);
-        inGameAlertActivePlayer("<red>Aquarius Miner storage failed: " + reason);
+        Jobs.failed(this, "storing the haul failed: " + reason, "");
     }
 
     private @Nullable BlockPos selectStorageSpot() {
@@ -1395,12 +1400,16 @@ public class AquariusMiner extends Module {
         else { shulkPos = spot; setEchestPhase(EchestPhase.PLACE_SHULKER); }
     }
 
+    private static boolean cfgHasNoOres() {
+        var cfg = CONFIG.client.extra.aquariusMiner;
+        return cfg.mineMode == MineMode.OreSearch && cfg.oreTargets.isEmpty();
+    }
+
     private void pauseInvFull(String why) {
         paused = true;
         if (BARITONE.isActive()) BARITONE.stop();
         areaActive = false; sawActive = false;
-        warn("Inventory full and cannot store ({}). Mining paused. Resolve, then toggle /aquariusminer off/on.", why);
-        inGameAlertActivePlayer("<red>Aquarius Miner paused: inventory full (" + why + ")");
+        Jobs.failed(this, cfgHasNoOres() ? why : "inventory full: " + why, "");
         if (CONFIG.client.extra.aquariusMiner.storageEnabled) endRun("storage exhausted (" + why + ")");
     }
 
@@ -1678,8 +1687,9 @@ public class AquariusMiner extends Module {
                 beginDepositTrip();
             } else {
                 complete = true;
-                info("Ender chest is full of filled shulkers - run complete. (Set deposit chests for an unlimited run.)");
-                inGameAlertActivePlayer("<green>Aquarius Miner: ender chest packed full - done");
+                String full = "the ender chest is full of filled shulkers (set deposit chests to go on without an end)";
+                if (areaLimited) Jobs.failed(this, full, "");
+                else Jobs.finished(this, full, "");
                 endRun("ender chest full");
             }
             return;
@@ -1705,8 +1715,7 @@ public class AquariusMiner extends Module {
         if (CACHE.getPlayerCache().getInventoryCache().getOpenContainerId() != 0) closeContainer();
         if (BARITONE.isActive()) BARITONE.stop();
         if (shulkPos != null && !isAir(shulkPos)) BARITONE.breakBlock(shulkPos.x(), shulkPos.y(), shulkPos.z(), true);
-        warn("Storage cycle aborted: {}. Mining paused - toggle /aquariusminer off/on to retry.", reason);
-        inGameAlertActivePlayer("<red>Aquarius Miner storage failed: " + reason);
+        Jobs.failed(this, "storing the haul failed: " + reason, "");
     }
 
     private void echTimeout(String what) {
@@ -2230,8 +2239,7 @@ public class AquariusMiner extends Module {
         paused = true;
         if (CACHE.getPlayerCache().getInventoryCache().getOpenContainerId() != 0) closeContainer();
         if (BARITONE.isActive()) BARITONE.stop();
-        warn("Restock cycle aborted: {}. Mining paused - toggle /aquariusminer off/on to retry.", reason);
-        inGameAlertActivePlayer("<red>Aquarius Miner restock failed: " + reason);
+        Jobs.failed(this, "restocking tools failed: " + reason, "");
     }
 
     private void timeoutRestock(String what) {

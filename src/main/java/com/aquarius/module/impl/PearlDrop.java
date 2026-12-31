@@ -8,6 +8,8 @@ import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.actions.InventoryAction;
 import com.aquarius.feature.inventory.actions.MoveToHotbarSlot;
 import com.aquarius.feature.inventory.actions.SetHeldItem;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.goals.GoalBlock;
 import com.aquarius.feature.player.ClickTarget;
 import com.aquarius.feature.player.Input;
@@ -34,7 +36,7 @@ import java.util.List;
 import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.*;
 
-public class PearlDrop extends Module {
+public class PearlDrop extends Module implements Job {
     public enum DepositResult { IDLE, RUNNING, SUCCESS, PARTIAL, NO_PEARLS, NO_RIM, NO_CHAMBER, OCCUPIED, ABORTED }
 
     public record StasisChamber(int columnX, int columnZ, int soulSandY, int trapdoorY,
@@ -77,6 +79,12 @@ public class PearlDrop extends Module {
     private int verifyTicks;
 
     private int totalThrown, totalChambers, totalFailed;
+
+    @Override
+    public String jobName() { return "Pearl Drop"; }
+
+    @Override
+    public boolean worksWhileEnabled() { return false; }
 
     @Override
     public boolean enabledSetting() {
@@ -180,6 +188,7 @@ public class PearlDrop extends Module {
         if (phase == Phase.IDLE || phase == Phase.DONE) {
             totalThrown = totalChambers = totalFailed = 0;
             result = DepositResult.RUNNING;
+            Jobs.started(this);
             phase = Phase.NEXT;
             phaseTicks = 0;
         }
@@ -195,6 +204,8 @@ public class PearlDrop extends Module {
             submitRelease();
             if (result == DepositResult.RUNNING) result = DepositResult.ABORTED;
             info("PearlDrop aborted: " + why);
+            if (why.equals("disconnected")) Jobs.failed(this, "the bot disconnected", tally());
+            else Jobs.stopped(this, why);
         }
     }
 
@@ -458,6 +469,12 @@ public class PearlDrop extends Module {
         else if (totalThrown > 0) embed.primaryColor();
         else embed.errorColor();
         discordAndIngameNotification(embed);
+        Jobs.ended(this, result == DepositResult.SUCCESS, result == DepositResult.SUCCESS ? "every chamber is filled"
+            : result == DepositResult.PARTIAL ? "some chambers were skipped" : "no pearls were thrown (" + result.name().toLowerCase().replace('_', ' ') + ")", tally());
+    }
+
+    private String tally() {
+        return totalThrown + " pearls in " + totalChambers + " chambers" + (totalFailed > 0 ? ", " + totalFailed + " skipped" : "");
     }
 
     private void abortOverhang(String why) {

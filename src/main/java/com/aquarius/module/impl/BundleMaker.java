@@ -7,6 +7,8 @@ import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.actions.ClickItem;
 import com.aquarius.feature.inventory.actions.InventoryAction;
 import com.aquarius.feature.inventory.actions.ShiftClick;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.mc.block.BlockPos;
 import com.aquarius.mc.item.ItemRegistry;
@@ -27,7 +29,7 @@ import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.INVENTORY;
 
-public class BundleMaker extends AbstractFieldModule {
+public class BundleMaker extends AbstractFieldModule implements Job {
 
     private enum State { IDLE, WORK, RESTOCK, DEPOSIT, RETURN }
 
@@ -41,6 +43,9 @@ public class BundleMaker extends AbstractFieldModule {
     private int lastSig;
     private String result = "idle";
     private boolean paused, complete;
+
+    @Override
+    public String jobName() { return "Bundle Maker"; }
 
     @Override
     public boolean enabledSetting() { return CONFIG.client.extra.bundleMaker.enabled; }
@@ -58,8 +63,8 @@ public class BundleMaker extends AbstractFieldModule {
         crafted = 0; holders = 0; rounds = 0; deposited = 0; stalls = 0; lastSig = 0;
         own.clear();
         var cfg = cfg();
-        if (cfg.automate && (!cfg.leatherSet || !cfg.stringSet || !cfg.outputSet)) { finish("set the leather, string and output chests first (.bundlemaker leather/string/output here)"); return; }
-        if (cfg.automate && !cfg.dyeColor.isEmpty() && !cfg.dyeSet && countItem(this::isDye) == 0) { finish("dyeing is on: set the dye chest (.bundlemaker dyechest here) or carry dye"); return; }
+        if (cfg.automate && (!cfg.leatherSet || !cfg.stringSet || !cfg.outputSet)) { finish("set the leather, string and output chests first (.bundlemaker leather/string/output here)", false); return; }
+        if (cfg.automate && !cfg.dyeColor.isEmpty() && !cfg.dyeSet && countItem(this::isDye) == 0) { finish("dyeing is on: set the dye chest (.bundlemaker dyechest here) or carry dye", false); return; }
         for (int i = 9; i <= 44; i++) {
             ItemStack s = CACHE.getPlayerCache().getPlayerInventory().get(i);
             if (isBundle(s)) own.add(s);
@@ -81,17 +86,17 @@ public class BundleMaker extends AbstractFieldModule {
 
     private void go(State s) { state = s; step = 0; timer = 0; attempts = 0; restockIdx = 0; }
 
-    private void finish(String why) {
+    private void finish(String why) { finish(why, true); }
+
+    private void finish(String why, boolean ok) {
         if (BARITONE.isActive()) BARITONE.stop();
         if (openContainerId() != 0) closeContainer();
         restoreBreaking();
         complete = true;
         state = State.IDLE;
         result = why;
-        String msg = "BundleMaker done: " + why + " (" + crafted + " bundles crafted, " + holders + " holders filled"
-            + (cfg().automate ? ", " + deposited + " stacks deposited in " + rounds + " rounds" : "") + ")";
-        info(msg);
-        inGameAlertActivePlayer("<green>" + msg);
+        if (ok) Jobs.finished(this, why, tally());
+        else Jobs.failed(this, why, tally());
         cfg().enabled = false;
         syncEnabledFromConfig();
     }
@@ -102,8 +107,12 @@ public class BundleMaker extends AbstractFieldModule {
         paused = true;
         state = State.IDLE;
         result = "paused: " + why;
-        warn("BundleMaker paused: {}. Fix it and toggle .bundlemaker off/on.", why);
-        inGameAlertActivePlayer("<red>BundleMaker paused: " + why);
+        Jobs.failed(this, why, tally());
+    }
+
+    private String tally() {
+        return crafted + " bundles crafted, " + holders + " holders filled"
+            + (cfg().automate ? ", " + deposited + " stacks deposited in " + rounds + " rounds" : "");
     }
 
     private void onTick(ClientBotTick event) {
@@ -354,8 +363,10 @@ public class BundleMaker extends AbstractFieldModule {
         timer = cfg.settleTicks;
     }
 
+    private boolean madeAny() { return crafted > 0 || holders > 0 || deposited > 0; }
+
     private void finishWork(String why) {
-        if (!cfg().automate) { finish(why); return; }
+        if (!cfg().automate) { finish(why, why.startsWith("out of") ? madeAny() : why.equals("nothing left to do")); return; }
         go(State.DEPOSIT);
     }
 
@@ -393,7 +404,7 @@ public class BundleMaker extends AbstractFieldModule {
             if (!have) {
                 if (finalPass) {
                     if (dyePos() != null && countItem(this::isDye) > startDye) { go(State.RETURN); return; }
-                    finish("supplies ran out after " + rounds + " rounds"); return;
+                    finish("supplies ran out after " + rounds + " rounds", madeAny()); return;
                 }
                 finalPass = true;
                 go(State.DEPOSIT);
@@ -439,7 +450,7 @@ public class BundleMaker extends AbstractFieldModule {
     private void tickDeposit() {
         var cfg = cfg();
         BlockPos out = outputPos();
-        if (out == null) { finish("no output chest"); return; }
+        if (out == null) { finish("no output chest", false); return; }
         if (!openAt(out)) return;
         Container c = openContainer();
         if (c == null) return;
@@ -453,7 +464,7 @@ public class BundleMaker extends AbstractFieldModule {
             if (!go) continue;
             boolean room = false;
             for (int j = 0; j < chest; j++) if (!real(c.getItemStack(j))) { room = true; break; }
-            if (!room) { closeContainer(); finish("the output chest is full"); return; }
+            if (!room) { closeContainer(); finish("the output chest is full", false); return; }
             shiftClick(c, i);
             deposited++;
             timer = cfg.settleTicks;
@@ -469,7 +480,7 @@ public class BundleMaker extends AbstractFieldModule {
 
     private void tickReturn() {
         BlockPos p = dyePos();
-        if (p == null) { finish("supplies ran out after " + rounds + " rounds"); return; }
+        if (p == null) { finish("supplies ran out after " + rounds + " rounds", madeAny()); return; }
         if (!openAt(p)) return;
         Container c = openContainer();
         if (c == null) return;
@@ -487,7 +498,7 @@ public class BundleMaker extends AbstractFieldModule {
             }
         }
         closeContainer();
-        finish("supplies ran out after " + rounds + " rounds");
+        finish("supplies ran out after " + rounds + " rounds", madeAny());
     }
 
     private String gridText() {

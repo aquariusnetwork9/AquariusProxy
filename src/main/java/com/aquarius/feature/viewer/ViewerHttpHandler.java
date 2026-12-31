@@ -23,6 +23,8 @@ import com.aquarius.command.api.Command;
 import com.aquarius.command.api.CommandContext;
 import com.aquarius.command.api.CommandSources;
 import com.aquarius.feature.highways.GriefMap;
+import com.aquarius.feature.job.JobReport;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.map.Brightness;
 import com.aquarius.feature.map.MapGenerator;
 import com.aquarius.feature.pathfinder.SafeWalk;
@@ -110,6 +112,10 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         }
         if (path.equals("/control/state")) {
             respondJson(ctx, HttpResponseStatus.OK, GSON.toJson(controlState()));
+            return;
+        }
+        if (path.equals("/control/jobs")) {
+            respondJson(ctx, HttpResponseStatus.OK, GSON.toJson(Map.of("jobs", jobReports(Jobs.all()), "ended", jobReports(Jobs.ended()))));
             return;
         }
         if (path.equals("/control/lookingat")) {
@@ -1033,9 +1039,14 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
         ac.put("status", MODULE.get(com.aquarius.module.impl.AutoCrafter.class).statusLine());
         ac.put("templateCopies", true);
         m.put("autoCrafter", ac);
+        m.put("jobs", jobReports(Jobs.all()));
         m.put("control", CONFIG.server.viewer.control);
         m.put("t", System.currentTimeMillis());
         return m;
+    }
+
+    private static List<Map<String, Object>> jobReports(List<JobReport> reports) {
+        return reports.stream().map(JobReport::toMap).toList();
     }
 
     private static final double LOOK_REACH = 96.0;

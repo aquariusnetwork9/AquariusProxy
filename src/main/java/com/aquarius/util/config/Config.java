@@ -2260,6 +2260,8 @@ public final class Config {
         public boolean mentionOnNonWhitelistedClientConnected = false;
         public boolean mentionOnSpectatorDisconnected = false;
         public boolean mentionRoleOnPrioUpdate = true;
+        public boolean jobNotifications = true;
+        public boolean mentionRoleOnJobStopped = false;
         public boolean mentionRoleOnDeviceCodeAuth = true;
         public boolean manageProfileImage = true;
         public boolean manageNickname = true;
@@ -2329,6 +2331,8 @@ public final class Config {
             public final NtfyEvent offline = new NtfyEvent(true, 4, "red_circle");
             public final NtfyEvent online = new NtfyEvent(true, 2, "green_circle");
             public final NtfyEvent proxyEvent = new NtfyEvent(true, 1, "");
+            public final NtfyEvent jobFinished = new NtfyEvent(true, 3, "white_check_mark");
+            public final NtfyEvent jobStopped = new NtfyEvent(true, 4, "warning");
 
             public static class NtfyEvent {
                 public boolean enabled;

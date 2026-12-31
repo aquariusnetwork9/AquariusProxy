@@ -7,6 +7,8 @@ import com.aquarius.feature.enchant.EnchantCost;
 import com.aquarius.feature.enchant.EnchantCost.EnchItem;
 import com.aquarius.feature.enchant.EnchantOptimizer;
 import com.aquarius.feature.enchant.EnchantTemplates;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.feature.player.ClickTarget;
 import com.aquarius.feature.player.Input;
@@ -34,7 +36,7 @@ import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.INPUTS;
 
-public class Enchanter extends AbstractFieldModule {
+public class Enchanter extends AbstractFieldModule implements Job {
 
     private enum State {
         IDLE, SCAN_LAYOUT, NEXT_ITEM, PLAN, GATHER, PULL_BOTTLES, UNPACK, COMBINE, DEPOSIT, DONE
@@ -87,12 +89,16 @@ public class Enchanter extends AbstractFieldModule {
     private int xpNeed;
     private int cyclesDone;
     private String doneReason = "stopped";
+    private boolean doneShort;
     private volatile String lastReason = "";
     private boolean paused;
     private boolean complete;
     private boolean hazardPaused;
     private volatile boolean rescanRequested;
     private volatile boolean scanOnly;
+
+    @Override
+    public String jobName() { return "Enchanter"; }
 
     @Override
     public boolean enabledSetting() { return CONFIG.client.extra.enchanter.enabled; }
@@ -123,7 +129,7 @@ public class Enchanter extends AbstractFieldModule {
 
     @Override
     public void onEnable() {
-        paused = false; complete = false; hazardPaused = false;
+        paused = false; complete = false; hazardPaused = false; doneShort = false;
         lastReason = "";
         reconnectGrace = 0;
         cyclesDone = 0;
@@ -170,8 +176,8 @@ public class Enchanter extends AbstractFieldModule {
         complete = true;
         state = State.IDLE;
         lastReason = reason;
-        info("Enchanter: {} ({} items enchanted).", reason, cyclesDone);
-        inGameAlertActivePlayer("<green>Enchanter done: " + reason + " (" + cyclesDone + " items)");
+        if (doneShort) Jobs.failed(this, reason, tally());
+        else Jobs.finished(this, reason, tally());
         CONFIG.client.extra.enchanter.enabled = false;
         syncEnabledFromConfig();
         if (CONFIG.client.extra.enchanter.autoDisconnect) executeCommand("disconnect", true);
@@ -184,9 +190,10 @@ public class Enchanter extends AbstractFieldModule {
         paused = true;
         state = State.IDLE;
         lastReason = reason;
-        warn("Enchanter paused: {}. Fix it and toggle /enc off/on.", reason);
-        inGameAlertActivePlayer("<red>Enchanter paused: " + reason);
+        Jobs.failed(this, reason, tally());
     }
+
+    private String tally() { return cyclesDone + " enchanted"; }
 
     public void requestRescan() { rescanRequested = true; }
 
@@ -203,7 +210,7 @@ public class Enchanter extends AbstractFieldModule {
             if (--reconnectGrace > 0) return;
             info("Enchanter: world loaded after (re)connect - resuming.");
         }
-        if (rescanRequested) { rescanRequested = false; onEnable(); return; }
+        if (rescanRequested) { rescanRequested = false; Jobs.started(this); onEnable(); return; }
         if (state == State.IDLE || complete || paused) return;
 
         if (cfg.pauseOnPlayer && playerNearby(cfg.playerPauseRange)) {
@@ -211,10 +218,11 @@ public class Enchanter extends AbstractFieldModule {
                 hazardPaused = true;
                 if (BARITONE.isActive()) BARITONE.stop();
                 warn("Enchanter: player within {} blocks - pausing.", (int) cfg.playerPauseRange);
+                Jobs.waiting(this, "a player is nearby");
             }
             return;
         }
-        if (hazardPaused) { hazardPaused = false; info("Enchanter: clear - resuming."); }
+        if (hazardPaused) { hazardPaused = false; Jobs.started(this); info("Enchanter: clear - resuming."); }
 
         if (timer > 0) { timer--; return; }
 
@@ -326,6 +334,7 @@ public class Enchanter extends AbstractFieldModule {
             complete = true;
             state = State.IDLE;
             lastReason = "station scanned";
+            Jobs.stopped(this, lastReason);
             CONFIG.client.extra.enchanter.enabled = false;
             syncEnabledFromConfig();
             return;
@@ -919,7 +928,7 @@ public class Enchanter extends AbstractFieldModule {
                     go(State.NEXT_ITEM);
                     return;
                 }
-                if (outputFull(c)) { closeContainer(); doneReason = "output chest is full"; go(State.DONE); return; }
+                if (outputFull(c)) { closeContainer(); doneReason = "output chest is full"; doneShort = true; go(State.DONE); return; }
                 if (!inventoryBusy()) shiftClick(c, src);
                 timer = cfg.fillDelayTicks;
             }

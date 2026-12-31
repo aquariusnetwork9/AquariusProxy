@@ -4,6 +4,8 @@ import com.github.rfresh2.EventConsumer;
 import com.aquarius.event.client.ClientBotTick;
 import com.aquarius.event.client.ClientDeathEvent;
 import com.aquarius.feature.elytra.Route;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.feature.player.World;
 import com.aquarius.mc.block.BlockRegistry;
@@ -20,7 +22,7 @@ import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.MODULE;
 
-public class ElytraTrip extends Module {
+public class ElytraTrip extends Module implements Job {
 
     private enum Phase {
         IDLE,
@@ -70,6 +72,9 @@ public class ElytraTrip extends Module {
     private double objX, objZ;
     private double lineAx, lineAz;
     private double lineDx, lineDz;
+
+    @Override
+    public String jobName() { return "Trip"; }
 
     @Override
     public boolean enabledSetting() {
@@ -239,6 +244,7 @@ public class ElytraTrip extends Module {
                 CONFIG.client.extra.regear.equipElytra = true;
             }
             CONFIG.client.extra.regear.enabled = true;
+            Jobs.partOf(rg, jobName());
             rg.setFlightRefill(true);
             rg.syncEnabledFromConfig();
             gearStarted = true;
@@ -248,7 +254,9 @@ public class ElytraTrip extends Module {
         }
         if (rg.isPaused()) {
             restoreRegearConfig(); gearStarted = false;
-            abort("gear-up failed — Regear could not kit up (check the ender chest + a kit shulker named per `regear name`).\n" + FlightGear.report());
+            var gear = Jobs.last(rg);
+            abort("gear-up failed: " + (gear == null || gear.reason().isEmpty() ? "Regear could not kit up" : gear.reason())
+                + " (check the ender chest + a kit shulker named per `regear name`).\n" + FlightGear.report());
             return;
         }
         if (rg.isComplete()) {
@@ -269,6 +277,7 @@ public class ElytraTrip extends Module {
         rg.popProfile();
         if (!gearUsedProfile) CONFIG.client.extra.regear.equipElytra = savedEquipElytra;
         ConfigLoans.giveBack("trip");
+        Jobs.partOf(rg, null);
         rg.setFlightRefill(false);
         gearUsedProfile = false;
     }
@@ -704,8 +713,7 @@ public class ElytraTrip extends Module {
         BARITONE.stop();
         cfg.tripActive = false;
         clearRouteState();
-        inGameAlertActivePlayer("<green>Trip complete: " + why);
-        info("Trip complete: {}", why);
+        Jobs.finished(this, why, "");
         if (cfg.goalLogout || cfg.goalSetSpawn) {
             elytra().runGroundedStop(cfg.goalLogout, cfg.goalSetSpawn, cfg.goalRelogMinutes, cfg.goalRelogOnSpawnFail);
             return;
@@ -720,8 +728,7 @@ public class ElytraTrip extends Module {
         BARITONE.stop();
         CONFIG.client.extra.elytraPilot.tripActive = false;
         clearRouteState();
-        inGameAlertActivePlayer("<red>Trip aborted: " + why);
-        warn("Trip aborted: {}", why);
+        Jobs.failed(this, why, "");
         syncEnabledFromConfig();
     }
 }

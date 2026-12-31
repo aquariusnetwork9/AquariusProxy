@@ -5,6 +5,8 @@ import com.aquarius.event.client.ClientBotTick;
 import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.actions.MoveToHotbarSlot;
 import com.aquarius.feature.inventory.actions.SetHeldItem;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.goals.GoalBlock;
 import com.aquarius.feature.pathfinder.util.ToolSet;
 import com.aquarius.feature.player.ClickTarget;
@@ -41,7 +43,7 @@ import static com.aquarius.Globals.INPUTS;
 import static com.aquarius.Globals.INVENTORY;
 import static com.github.rfresh2.EventConsumer.of;
 
-public class HighwayBuilder extends AbstractFieldModule {
+public class HighwayBuilder extends AbstractFieldModule implements Job {
 
     public enum Phase { IDLE, BUILD, SUPPLY, PAUSED, COMPLETE }
 
@@ -80,6 +82,12 @@ public class HighwayBuilder extends AbstractFieldModule {
     private @Nullable BlockPos supSpot;
 
     @Override
+    public String jobName() { return "Highway Builder"; }
+
+    @Override
+    public boolean worksWhileEnabled() { return false; }
+
+    @Override
     public boolean enabledSetting() {
         return CONFIG.client.extra.highwayBuilder.enabled;
     }
@@ -115,7 +123,10 @@ public class HighwayBuilder extends AbstractFieldModule {
         noDrops(true);
         gatesPushed = true;
         clearJob();
-        if (phase == Phase.IDLE && CONFIG.client.extra.highwayBuilder.originSet && geometry()) phase = Phase.BUILD;
+        if (phase == Phase.IDLE && CONFIG.client.extra.highwayBuilder.originSet && geometry()) {
+            phase = Phase.BUILD;
+            Jobs.started(this);
+        }
         reconnectGrace = 0;
     }
 
@@ -171,6 +182,7 @@ public class HighwayBuilder extends AbstractFieldModule {
         syncEnabledFromConfig();
         clearJob();
         sup = Sup.NONE;
+        Jobs.started(this);
         info("Highway build started: {} from {} {} {}, {}-wide obsidian floor{}, {}-high tunnel{}.", cfg.direction,
             cfg.originX, floorY, cfg.originZ, cfg.floorWidth, cfg.guardrails ? " with guardrails" : "", cfg.clearHeight,
             cfg.targetDistance > 0 ? ", " + cfg.targetDistance + " blocks" : "");
@@ -202,6 +214,7 @@ public class HighwayBuilder extends AbstractFieldModule {
             if (openContainerId() != 0) closeContainer();
             clearJob();
             sup = Sup.NONE;
+            Jobs.waiting(this, "paused by command");
             info("Highway build paused.");
         }
     }
@@ -211,6 +224,7 @@ public class HighwayBuilder extends AbstractFieldModule {
         phase = Phase.BUILD;
         frontier = Math.max(0, frontier - 2);
         failures.clear();
+        Jobs.started(this);
         info("Highway build resumed.");
         return null;
     }
@@ -1155,18 +1169,19 @@ public class HighwayBuilder extends AbstractFieldModule {
     private void complete() {
         phase = Phase.COMPLETE;
         if (BARITONE.isActive()) BARITONE.stop();
-        String msg = "Highway build complete: " + frontier + " blocks, " + placed + " obsidian placed, " + cleared + " dug, "
-            + sealed + " lava sealed, " + farmed + " ender chests mined" + (skipped > 0 ? ", " + skipped + " given up" : "") + ".";
-        info(msg);
-        inGameAlertActivePlayer("<green>" + msg);
+        Jobs.finished(this, "the highway is built", tally());
+    }
+
+    private String tally() {
+        return frontier + " blocks, " + placed + " obsidian placed, " + cleared + " dug, "
+            + sealed + " lava sealed, " + farmed + " ender chests mined" + (skipped > 0 ? ", " + skipped + " given up" : "");
     }
 
     private void pauseOut(String reason) {
         phase = Phase.PAUSED;
         if (BARITONE.isActive()) BARITONE.stop();
         clearJob();
-        warn("Highway build paused: {}", reason);
-        inGameAlertActivePlayer("<yellow>Highway build paused: " + reason);
+        Jobs.failed(this, reason, tally());
     }
 
     private static @Nullable int[] resolveDir(String s) {

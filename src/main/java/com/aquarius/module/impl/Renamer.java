@@ -6,6 +6,8 @@ import com.aquarius.event.client.ClientBotTick;
 import com.aquarius.feature.enchant.EnchantCost;
 import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.actions.RenameItem;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.feature.player.ClickTarget;
 import com.aquarius.feature.player.Input;
@@ -37,7 +39,7 @@ import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.INPUTS;
 import static com.aquarius.Globals.INVENTORY;
 
-public class Renamer extends AbstractFieldModule {
+public class Renamer extends AbstractFieldModule implements Job {
 
     public static final String ANY = "*";
     public static final String SHULKERS = "shulkers";
@@ -66,6 +68,9 @@ public class Renamer extends AbstractFieldModule {
     private boolean paused, complete;
     private int startBottles;
     private @Nullable String pendingFinish;
+
+    @Override
+    public String jobName() { return "Renamer"; }
 
     @Override
     public boolean enabledSetting() { return CONFIG.client.extra.renamer.enabled; }
@@ -98,7 +103,7 @@ public class Renamer extends AbstractFieldModule {
         sources.clear(); scanQueue.clear(); snapshot.clear(); ownCounts.clear();
         working = null; throwState = 0; pendingFinish = null;
         var cfg = CONFIG.client.extra.renamer;
-        if (cfg.rules.isEmpty()) { finish("no rename rules (.rename add <item> <name>)"); return; }
+        if (cfg.rules.isEmpty()) { finish("no rename rules (.rename add <item> <name>)", false); return; }
         ownDoneStacks = 0;
         startBottles = 0;
         for (int i = 9; i <= 44; i++) {
@@ -121,16 +126,17 @@ public class Renamer extends AbstractFieldModule {
 
     private void go(State s) { state = s; step = 0; timer = 0; attempts = 0; }
 
-    private void finish(String why) {
+    private void finish(String why) { finish(why, true); }
+
+    private void finish(String why, boolean ok) {
         if (BARITONE.isActive()) BARITONE.stop();
         if (openContainerId() != 0) closeContainer();
         restoreBreaking();
         complete = true;
         state = State.IDLE;
         result = why;
-        String msg = "Renamer done: " + why + " (" + renamed + " items in " + stacks + " stacks" + (skipped > 0 ? ", " + skipped + " skipped" : "") + ")";
-        info(msg);
-        inGameAlertActivePlayer("<green>" + msg);
+        if (ok) Jobs.finished(this, why, tally());
+        else Jobs.failed(this, why, tally());
         CONFIG.client.extra.renamer.enabled = false;
         syncEnabledFromConfig();
     }
@@ -141,8 +147,11 @@ public class Renamer extends AbstractFieldModule {
         paused = true;
         state = State.IDLE;
         result = "paused: " + why;
-        warn("Renamer paused: {}. Fix it and toggle .rename off/on.", why);
-        inGameAlertActivePlayer("<red>Renamer paused: " + why);
+        Jobs.failed(this, why, tally());
+    }
+
+    private String tally() {
+        return renamed + " items renamed in " + stacks + " stacks" + (skipped > 0 ? ", " + skipped + " skipped" : "");
     }
 
     private void onTick(ClientBotTick event) {
@@ -300,7 +309,7 @@ public class Renamer extends AbstractFieldModule {
         if (openContainerId() != 0) { closeContainer(); timer = CONFIG.client.extra.renamer.actionDelayTicks; return; }
         if (!reachedMax() && findInInv(this::pulledToRename) != -1) { go(State.ANVIL); return; }
         if (findInInv(this::isDone) != -1 && depositableCount() > 0) { go(State.DEPOSIT); return; }
-        if (reachedMax()) { wrapUp("renamed " + renamed + " items (max reached)"); return; }
+        if (reachedMax()) { wrapUp("reached the max number of items"); return; }
         srcPos = null;
         for (BlockPos p : sources) {
             if (snapshot.getOrDefault(p, List.of()).stream().anyMatch(this::needsRename)) { srcPos = p; break; }
@@ -632,7 +641,7 @@ public class Renamer extends AbstractFieldModule {
                     go(State.PICK); timer = cfg.actionDelayTicks;
                     return;
                 }
-                if (!chestTakes(c, c.getItemStack(src))) { closeContainer(); finish("output chest is full"); return; }
+                if (!chestTakes(c, c.getItemStack(src))) { closeContainer(); finish("output chest is full", false); return; }
                 shiftClick(c, src);
                 timer = cfg.fillDelayTicks;
             }

@@ -6,6 +6,8 @@ import com.aquarius.event.client.ClientBotTick;
 import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.util.InventoryActionMacros;
 import com.aquarius.feature.inventory.util.InventoryUtil;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.mc.block.BlockPos;
 import com.aquarius.mc.item.ItemData;
@@ -27,7 +29,7 @@ import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.INVENTORY;
 
-public class Regear extends AbstractFieldModule {
+public class Regear extends AbstractFieldModule implements Job {
 
     private enum State {
         IDLE, RELOCATE, ACQUIRE, PLACE_ECHEST, PATH_ECHEST, OPEN_ECHEST, PULL_KIT, CLOSE_ECHEST,
@@ -97,6 +99,9 @@ public class Regear extends AbstractFieldModule {
     }
 
     @Override
+    public String jobName() { return "Regear"; }
+
+    @Override
     public boolean enabledSetting() { return CONFIG.client.extra.regear.enabled; }
 
     @Override
@@ -151,8 +156,7 @@ public class Regear extends AbstractFieldModule {
         flightRefill = false;
         elytraRefill = false;
         mendBottleTarget = 0;
-        warn("Regear paused: {}. Toggle /regear off/on to retry.", reason);
-        inGameAlertActivePlayer("<red>Regear paused: " + reason);
+        Jobs.failed(this, reason, "");
     }
 
     private void finishOk() {
@@ -162,8 +166,7 @@ public class Regear extends AbstractFieldModule {
         flightRefill = false;
         elytraRefill = false;
         mendBottleTarget = 0;
-        info("Regear complete - geared up.");
-        inGameAlertActivePlayer("<green>Regear complete");
+        Jobs.finished(this, "geared up", "");
         if (CONFIG.client.extra.regear.disableWhenDone) {
             CONFIG.client.extra.regear.enabled = false;
             syncEnabledFromConfig();
@@ -180,10 +183,11 @@ public class Regear extends AbstractFieldModule {
                 hazardPaused = true;
                 if (BARITONE.isActive()) BARITONE.stop();
                 warn("Regear: player within {} blocks - pausing.", (int) cfg.playerPauseRange);
+                Jobs.waiting(this, "a player is nearby");
             }
             return;
         }
-        if (hazardPaused) { hazardPaused = false; info("Regear: clear - resuming."); }
+        if (hazardPaused) { hazardPaused = false; Jobs.started(this); info("Regear: clear - resuming."); }
 
         if (timer > 0) { timer--; return; }
 

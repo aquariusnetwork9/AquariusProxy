@@ -1,6 +1,7 @@
 package com.aquarius.module.impl;
 
 import com.aquarius.discord.Embed;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.litematica.io.BuildSeries;
 import com.aquarius.feature.litematica.io.SchematicReaders;
 import com.aquarius.feature.litematica.io.SchematicSplitter;
@@ -234,9 +235,8 @@ final class LitematicaSeries {
             if (r != null) {
                 waitTicks = -1;
                 if (allDone) {
-                    b.info("Series complete: every part is built.");
-                    b.discordNotification(Embed.builder().title("Series complete").description(r).successColor());
-                } else b.warn("Series stopped: {}", r);
+                    Jobs.finished(b, "every part of the series is built", "");
+                } else Jobs.failed(b, "the series stopped: " + r, "");
             }
         }
     }

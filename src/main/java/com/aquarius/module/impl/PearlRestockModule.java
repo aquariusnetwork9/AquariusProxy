@@ -9,6 +9,8 @@ import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.actions.CloseContainer;
 import com.aquarius.feature.inventory.actions.InventoryAction;
 import com.aquarius.feature.inventory.util.InventoryActionMacros;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.mc.block.BlockPos;
 import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.module.api.Module;
@@ -21,7 +23,7 @@ import java.util.List;
 import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.*;
 
-public class PearlRestockModule extends Module {
+public class PearlRestockModule extends Module implements Job {
     private static final long CONTAINER_OPEN_TIMEOUT_MS = 5_000L;
     private static final int INVENTORY_PRIORITY = 1000;
 
@@ -41,6 +43,12 @@ public class PearlRestockModule extends Module {
     private long waitOpenUntilMs;
     private int lookTicksRemaining;
     private int lookLockTicksRemaining;
+
+    @Override
+    public String jobName() { return "Pearl Restock"; }
+
+    @Override
+    public boolean worksWhileEnabled() { return false; }
 
     @Override
     public boolean enabledSetting() {
@@ -77,6 +85,7 @@ public class PearlRestockModule extends Module {
         }
         this.startPos = startPos;
         state = State.PENDING;
+        Jobs.started(this);
         info("Queued pearl restock from ["
             + CONFIG.client.extra.pearlPlus.restock.x + ", "
             + CONFIG.client.extra.pearlPlus.restock.y + ", "
@@ -228,6 +237,7 @@ public class PearlRestockModule extends Module {
             builder.errorColor();
         }
         discordAndIngameNotification(builder);
+        Jobs.ended(this, success, description, "");
         if (pathHome) {
             BARITONE.pathTo(returnPos.x(), returnPos.y(), returnPos.z())
                 .addExecutedListener(f -> discordAndIngameNotification(

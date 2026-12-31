@@ -14,6 +14,8 @@ import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.actions.*;
 import com.aquarius.feature.inventory.util.InventoryActionMacros;
 import com.aquarius.feature.inventory.util.InventoryUtil;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.Baritone;
 import com.aquarius.feature.pathfinder.PathingRequestFuture;
 import com.aquarius.feature.trader.BookSigns;
@@ -53,7 +55,7 @@ import java.util.*;
 import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.*;
 
-public class VillagerTrader extends Module {
+public class VillagerTrader extends Module implements Job {
     private State state = State.ENTRYPOINT;
     private final Cache<UUID, Boolean> interactedVillagersCache = CacheBuilder.newBuilder()
         .build();
@@ -99,6 +101,9 @@ public class VillagerTrader extends Module {
     private static final int WALK_MAX_TICKS = 1200;
     private boolean purchaseHadClicks = false;
     private int purchaseSettleTicks = 0;
+
+    @Override
+    public String jobName() { return "Villager Trader"; }
 
     @Override
     public boolean enabledSetting() {
@@ -161,6 +166,7 @@ public class VillagerTrader extends Module {
         if (reason == null || reason.equals(reportedIdle)) return;
         reportedIdle = reason;
         warn("Nothing to do: {}", reason);
+        Jobs.waiting(this, "nothing to do: " + reason);
         if (CONFIG.client.extra.villagerTrader.logTradeStatusToDiscord) {
             discordNotification(Embed.builder()
                 .title("Villager Trader Has Nothing To Do")
@@ -419,6 +425,7 @@ public class VillagerTrader extends Module {
                     reportIdle();
                     return;
                 }
+                if (reportedIdle != null) Jobs.started(this);
                 reportedIdle = null;
                 outputChestFull = false;
                 resetTradeCounter();

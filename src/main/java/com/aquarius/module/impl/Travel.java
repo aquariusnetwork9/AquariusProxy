@@ -3,6 +3,8 @@ package com.aquarius.module.impl;
 import com.github.rfresh2.EventConsumer;
 import com.aquarius.event.client.ClientBotTick;
 import com.aquarius.event.client.ClientDeathEvent;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.BlockStateInterface;
 import com.aquarius.feature.pathfinder.PlayerContext;
 import com.aquarius.feature.pathfinder.SafeWalk;
@@ -32,7 +34,7 @@ import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.*;
 
 /** Gets the bot to a place on foot, by elytra or both, without breaking a block. */
-public class Travel extends Module {
+public class Travel extends Module implements Job {
     public enum State { IDLE, WALKING, FLYING, WALKING_IN, ARRIVED, FAILED, STOPPED }
 
     public record Trip(int x, @Nullable Integer y, int z, @Nullable String place, @Nullable BlockPos landing) {}
@@ -53,6 +55,12 @@ public class Travel extends Module {
     private int equipTicks;
     private int walkId;
     private int settleTicks = -1;
+
+    @Override
+    public String jobName() { return "Travel"; }
+
+    @Override
+    public boolean worksWhileEnabled() { return false; }
 
     @Override
     public boolean enabledSetting() {
@@ -88,6 +96,7 @@ public class Travel extends Module {
             MODULE.get(ElytraTrip.class).syncEnabledFromConfig();
         }
         trip = to;
+        Jobs.started(this);
         onEnd = whenDone;
         reason = "";
         closest = null;
@@ -224,6 +233,8 @@ public class Travel extends Module {
         if (flying) MODULE.get(ElytraPilot.class).endFlight();
         if (result != State.ARRIVED) BARITONE.stop();
         info(result == State.ARRIVED ? "Arrived" : "Trip ended: " + why);
+        if (result == State.STOPPED) Jobs.stopped(this, why);
+        else Jobs.ended(this, result == State.ARRIVED, result == State.ARRIVED && why.isEmpty() ? "arrived" : why, "");
         var done = onEnd;
         onEnd = null;
         if (done != null) done.accept(this);

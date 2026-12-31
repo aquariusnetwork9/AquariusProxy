@@ -3,6 +3,8 @@ package com.aquarius.module.impl;
 import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.actions.MoveToHotbarSlot;
 import com.aquarius.feature.inventory.actions.SetHeldItem;
+import com.aquarius.feature.job.JobReport;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.litematica.BuildPlan;
 import com.aquarius.feature.litematica.TargetState;
 import com.aquarius.feature.litematica.io.BuildSeries;
@@ -160,6 +162,7 @@ final class LitematicaSupply {
     void reset() { reset(false); }
 
     void reset(boolean refilled) {
+        craftProblem = "";
         job = Job.NONE;
         index.clear();
         indexed.clear();
@@ -829,6 +832,10 @@ final class LitematicaSupply {
         return false;
     }
 
+    private String craftProblem = "";
+
+    String craftProblem() { return craftProblem; }
+
     private void craftTick() {
         int st = b.craftState();
         if (st == 0 && System.currentTimeMillis() < craftDeadline) return;
@@ -836,8 +843,11 @@ final class LitematicaSupply {
         b.endCraft();
         int got = it == null ? 0 : loose().getOrDefault(it, 0) - craftHadBefore;
         if (it != null) {
+            var report = Jobs.last(MODULE.get(AutoCrafter.class));
+            craftProblem = st == 0 ? "Crafting " + it + " took too long" : got > 0 && st > 0 ? ""
+                : "Crafting " + it + " failed" + (report == null || report.state() != JobReport.State.FAILED ? "" : ": " + report.reason());
             if (st == 0) b.warn("Crafting {} took too long; carrying on.", it);
-            else if (st < 0 || got <= 0) b.warn("Couldn't craft {}{}.", it, st < 0 ? " (AutoCrafter stopped on a problem)" : "");
+            else if (st < 0 || got <= 0) b.warn("{}.", craftProblem);
             else b.info("Crafted {} {}.", got, it);
             if (st != 1 || got <= 0) craftFailed.put(it, System.currentTimeMillis() + 120_000);
         }

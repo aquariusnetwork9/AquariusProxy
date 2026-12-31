@@ -5,6 +5,8 @@ import com.aquarius.Proxy;
 import com.aquarius.cache.data.entity.EntityLiving;
 import com.aquarius.cache.data.entity.EntityStandard;
 import com.aquarius.cache.data.inventory.Container;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.player.raycast.RaycastHelper;
 import com.aquarius.event.client.ChunkDataEvent;
 import com.aquarius.event.client.ClientBotTick;
@@ -75,7 +77,7 @@ import static com.aquarius.Globals.INVENTORY;
 import static com.aquarius.Globals.MODULE;
 import static com.aquarius.util.DisconnectMessages.PITSTOP_DISCONNECT;
 
-public class ElytraPilot extends Module {
+public class ElytraPilot extends Module implements Job {
 
     private enum Phase { IDLE, TAKEOFF, CRUISE, BOUNCE, HOVER, HOP, PASS, REROUTE, DETOUR, SWAP, RESUPPLY, DESCEND, LAND, FLYIN, LANDWALK, WALKOUT, FLYOUT, EMERGENCY, PITSTOP_LAND, STOP_ACT, DONE }
 
@@ -290,6 +292,9 @@ public class ElytraPilot extends Module {
     private int placedBedId = -1;
 
     @Override
+    public String jobName() { return "Flight"; }
+
+    @Override
     public boolean enabledSetting() {
         return CONFIG.client.extra.elytraPilot.enabled;
     }
@@ -346,6 +351,7 @@ public class ElytraPilot extends Module {
     public void onDisable() {
         if (phase == Phase.WALKOUT || phase == Phase.LANDWALK) BARITONE.stop();
         reset();
+        Jobs.partOf(this, null);
     }
 
     public String lastFailure() {
@@ -386,6 +392,8 @@ public class ElytraPilot extends Module {
     }
 
     public void beginFlight() {
+        Jobs.partOf(this, "a trip");
+        Jobs.started(this);
         CONFIG.client.extra.elytraPilot.enabled = true;
         syncEnabledFromConfig();
         reset();
@@ -2960,6 +2968,7 @@ public class ElytraPilot extends Module {
             }
             rg.setMendBottleTarget(shouldMend() ? cfg.mendBottleCount : 0);
             CONFIG.client.extra.regear.enabled = true;
+            Jobs.partOf(rg, jobName());
             rg.syncEnabledFromConfig();
             resupplyStarted = true;
             resupplyTicks = 0;
@@ -3007,6 +3016,7 @@ public class ElytraPilot extends Module {
         rg.setElytraRefill(false, 0);
         rcfg.enabled = false;
         rg.syncEnabledFromConfig();
+        Jobs.partOf(rg, null);
         resupplyStarted = false;
         resupplyUsedProfile = false;
     }
@@ -3671,8 +3681,8 @@ public class ElytraPilot extends Module {
         lastFlightSuccess = success;
         endDetour();
         BARITONE.stop();
-        inGameAlertActivePlayer("<green>ElytraPilot: " + why);
-        info("Flight complete: " + why);
+        if (success) Jobs.finished(this, why, "");
+        else Jobs.failed(this, why, "");
     }
 
     private void abort(String why) {
@@ -3681,7 +3691,6 @@ public class ElytraPilot extends Module {
         lastFlightSuccess = false;
         endDetour();
         BARITONE.stop();
-        inGameAlertActivePlayer("<red>ElytraPilot aborted: " + why);
-        warn("Aborted: " + why);
+        Jobs.failed(this, why, "");
     }
 }

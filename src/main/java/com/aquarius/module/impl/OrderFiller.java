@@ -5,6 +5,8 @@ import com.aquarius.cache.data.inventory.Container;
 import com.aquarius.database.StashDatabase;
 import com.aquarius.database.StashQueue;
 import com.aquarius.event.client.ClientBotTick;
+import com.aquarius.feature.job.Job;
+import com.aquarius.feature.job.Jobs;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.feature.stash.StashModel.ChestRow;
 import com.aquarius.feature.stash.StashModel.ReservedShulker;
@@ -22,7 +24,7 @@ import static com.aquarius.Globals.BARITONE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.DATABASE;
 
-public class OrderFiller extends AbstractFieldModule {
+public class OrderFiller extends AbstractFieldModule implements Job {
 
     private enum State { IDLE, ROUTE, REACH_CHEST, WITHDRAW, REACH_OUTGOING, DEPOSIT, FINISH }
 
@@ -42,6 +44,12 @@ public class OrderFiller extends AbstractFieldModule {
     private int prevWindowShulkers;
     private @Nullable ReservedShulker pendingPull;
     private int pendingTries;
+
+    @Override
+    public String jobName() { return "Order Filler"; }
+
+    @Override
+    public boolean worksWhileEnabled() { return false; }
 
     @Override
     public boolean enabledSetting() { return CONFIG.client.extra.orderFiller.enabled; }
@@ -90,8 +98,7 @@ public class OrderFiller extends AbstractFieldModule {
         if (BARITONE.isActive()) BARITONE.stop();
         restoreBreaking(); restorePlacing();
         paused = true; state = State.IDLE;
-        warn("OrderFiller paused: {}.", reason);
-        inGameAlertActivePlayer("<red>OrderFiller paused: " + reason);
+        Jobs.failed(this, reason, "");
     }
 
     public void pause() { paused = true; if (BARITONE.isActive()) BARITONE.stop(); }
@@ -137,6 +144,7 @@ public class OrderFiller extends AbstractFieldModule {
         if (db == null) { abort("stash database not enabled"); return; }
         resetJob();
         orderId = id;
+        Jobs.started(this);
         db.setOrderStatus(id, "filling");
         publishStatus("filling", null);
         remaining.addAll(db.loadReservedShulkers(id));
@@ -267,7 +275,8 @@ public class OrderFiller extends AbstractFieldModule {
         db.setOrderStatus(orderId, status);
         db.logFulfillment(orderId, "manifest", outgoing != null ? outgoing.id() : null, null, shortTotal, null);
         db.markManifestPosted(orderId);
-        info("OrderFiller: order {} {} ({} short).", orderId, status, shortTotal);
+        if (shortTotal == 0) Jobs.finished(this, "order " + orderId + " is delivered", "");
+        else Jobs.failed(this, "order " + orderId + " is " + shortTotal + " short", "");
         publishStatus(status, "short=" + shortTotal);
         publishStatus("manifest", null);
         resetJob();
@@ -281,7 +290,7 @@ public class OrderFiller extends AbstractFieldModule {
             db.setOrderStatus(orderId, "failed");
             db.logFulfillment(orderId, "error", null, null, null, reason);
         }
-        warn("OrderFiller: order {} failed — {}.", orderId, reason);
+        Jobs.failed(this, "order " + orderId + " failed: " + reason, "");
         publishStatus("failed", reason);
         if (BARITONE.isActive()) BARITONE.stop();
         resetJob();
