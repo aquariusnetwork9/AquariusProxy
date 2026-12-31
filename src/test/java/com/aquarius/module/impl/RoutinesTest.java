@@ -76,6 +76,17 @@ public class RoutinesTest {
     private State state() { return Jobs.last(bot).state(); }
 
     @Test
+    public void loggingOutAsTheLastStepEndsIt() {
+        steps("wait 1s", "disconnect");
+        assertNull(bot.start("r", 1));
+        ticks(1);
+        assertEquals("step 2 of 2, disconnect", Jobs.last(bot).reason());
+        bot.onStopped();
+        assertEquals(State.FINISHED, state());
+        assertFalse(Routines.isRunning());
+    }
+
+    @Test
     public void aStepCanHaveSeveralCommands() {
         steps("autocraft clear && autocraft add torch 64 && autocraft on", "disconnect");
         assertNull(bot.start("r", 0));

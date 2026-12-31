@@ -54,6 +54,13 @@ public final class Jobs {
         REPORTS.put(now.job(), new JobReport(now.job(), State.WAITING, reason, "", "", now.partOf(), now.startedAt(), 0, false));
     }
 
+    /** Running, and what it is on. */
+    public static synchronized void working(Job job, String on) {
+        run(job);
+        var now = REPORTS.get(job.jobName());
+        REPORTS.put(now.job(), new JobReport(now.job(), State.RUNNING, on, "", "", now.partOf(), now.startedAt(), 0, false));
+    }
+
     /** Waiting, with nothing left to do for now. A routine takes that as done. */
     public static synchronized void idle(Job job, String reason) {
         waiting(job, reason);

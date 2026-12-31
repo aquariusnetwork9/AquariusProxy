@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import static com.aquarius.Globals.*;
 import static com.github.rfresh2.EventConsumer.of;
@@ -33,6 +34,7 @@ public class Routines extends Module implements Job {
     private static final int NO_JOB_TICKS = 40;
     private static final int MAX_INTERRUPTIONS = 10;
     private static final int STEADY_TICKS = 200;
+    private static final Pattern LOGS_OUT = Pattern.compile("(?i)(^|&& )disconnect$");
     private static final Set<String> MAY_DIE = Set.of("Regear", "Trip", "Flight");
     private static final Map<String, String> SWITCH_OFF = Map.ofEntries(
         Map.entry("Miner", "aquariusminer off"),
@@ -183,6 +185,10 @@ public class Routines extends Module implements Job {
 
     synchronized void onStopped() {
         if (!isRunning()) return;
+        if (phase == Phase.WATCH && cfg().job.isEmpty() && LOGS_OUT.matcher(step().command).find()) {
+            advance();
+            if (!isRunning()) return;
+        }
         interrupted = true;
         Jobs.waiting(this, "the bot is offline or a player controls it");
     }
@@ -207,6 +213,7 @@ public class Routines extends Module implements Job {
         var cfg = cfg();
         quiet = 0;
         workedTicks = 0;
+        Jobs.working(this, "step " + (cfg.step + 1) + " of " + routine().steps.size() + ", " + step().command);
         if (cfg.until > 0) { phase = Phase.WAIT; return; }
         var command = step().command;
         var wait = Routine.waitSeconds(command);
