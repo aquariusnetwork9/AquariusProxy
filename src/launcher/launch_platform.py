@@ -14,7 +14,7 @@ from version import Version
 
 
 def validate_linux_cpu_flags() -> bool:
-    x86_64_v3_flags = ["avx", "avx2", "bmi1", "bmi2", "fma", "sse4_1", "sse4_2", "ssse3"]
+    x86_64_v2_flags = ["popcnt", "sse4_1", "sse4_2", "ssse3"]  # what the build is compiled for
     try:
         output = subprocess.check_output(["cat", "/proc/cpuinfo"], stderr=subprocess.STDOUT, text=True)
         flags = []
@@ -22,7 +22,7 @@ def validate_linux_cpu_flags() -> bool:
             if line.startswith("flags"):
                 flags = line.split(": ")[1].split(" ")
                 break
-        for flag in x86_64_v3_flags:
+        for flag in x86_64_v2_flags:
             if flag not in flags:
                 warn(
                     "Unsupported CPU. "
