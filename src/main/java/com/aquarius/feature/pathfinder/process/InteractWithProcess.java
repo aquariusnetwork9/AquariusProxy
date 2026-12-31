@@ -624,10 +624,12 @@ public class InteractWithProcess extends BaritoneProcessHelper {
             }
             Position center = World.blockInteractionCenter(x, y, z);
             Vector2f rot = RotationHelper.rotationTo(center.x(), center.y(), center.z());
+            // a sneaking click with something in hand doesn't open the block, and AntiAFK sneaks
+            boolean standUpFirst = !leftClick && CACHE.getPlayerCache().isSneaking();
             INPUTS.submit(
                 InputRequest.builder()
                     .owner(this)
-                    .input(in.build())
+                    .input(standUpFirst ? Input.builder().build() : in.build())
                     .yaw(rot.getX())
                     .pitch(rot.getY())
                     .priority(Baritone.getPriority() + 1)
