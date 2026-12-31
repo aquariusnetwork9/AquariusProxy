@@ -612,6 +612,11 @@ public class InteractWithProcess extends BaritoneProcessHelper {
             return true;
         }
 
+        private boolean looksAtIt() {
+            var seen = RaycastHelper.playerEyeRaycastThroughToBlockTarget(x, y, z, BOT.getYaw(), BOT.getPitch());
+            return seen.hit() && seen.x() == x && seen.y() == y && seen.z() == z;
+        }
+
         public void interact() {
             var in = Input.builder()
                 .hand(Hand.MAIN_HAND)
@@ -625,11 +630,12 @@ public class InteractWithProcess extends BaritoneProcessHelper {
             Position center = World.blockInteractionCenter(x, y, z);
             Vector2f rot = RotationHelper.rotationTo(center.x(), center.y(), center.z());
             // a sneaking click with something in hand doesn't open the block, and AntiAFK sneaks
-            boolean standUpFirst = !leftClick && CACHE.getPlayerCache().isSneaking();
+            // and the server has to see the bot look at the block before the click arrives
+            boolean getReady = !leftClick && (CACHE.getPlayerCache().isSneaking() || !looksAtIt());
             INPUTS.submit(
                 InputRequest.builder()
                     .owner(this)
-                    .input(standUpFirst ? Input.builder().build() : in.build())
+                    .input(getReady ? Input.builder().build() : in.build())
                     .yaw(rot.getX())
                     .pitch(rot.getY())
                     .priority(Baritone.getPriority() + 1)
