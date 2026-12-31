@@ -218,6 +218,11 @@ public final class Bot extends ModuleUtils {
         }
     }
 
+    public boolean keysReleased() {
+        var in = lastSentMovementInput;
+        return !(in.pressingForward || in.pressingBack || in.pressingLeft || in.pressingRight || in.jumping || in.sneaking || in.sprinting);
+    }
+
     void requestMovement(final InputRequest request, final InputRequestFuture inputRequestFuture) {
         var reqInput = request.input();
         if (reqInput != null) {

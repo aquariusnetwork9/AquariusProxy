@@ -41,10 +41,12 @@ import java.util.function.Predicate;
 
 import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.BARITONE;
+import static com.aquarius.Globals.BOT;
 import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.INVENTORY;
 import static com.aquarius.Globals.INPUTS;
+import static com.aquarius.Globals.MODULE;
 
 public class AutoCrafter extends AbstractFieldModule implements Job {
 
@@ -54,8 +56,8 @@ public class AutoCrafter extends AbstractFieldModule implements Job {
     }
 
     private State state = State.IDLE;
-    private int step, timer, attempts;
-    private long awaitFrom = -1;
+    private int step, timer, attempts, unanswered;
+    private long awaitFrom = -1, askedAt;
     private boolean paused, complete;
     private String doneReason = "stopped";
     private @Nullable GoalNear pathGoal;
@@ -239,6 +241,7 @@ public class AutoCrafter extends AbstractFieldModule implements Job {
     private void onTick(ClientBotTick event) {
         if (notReady()) return;
         if (state == State.IDLE || complete || paused) return;
+        boolean still = !inOwnGrid() || standStill();
         if (timer > 0) {
             if (awaitFrom >= 0 && windowState() && openContainerId() != 0
                 && CACHE.getPlayerCache().getInventoryCache().serverUpdates() > awaitFrom) {
@@ -248,9 +251,25 @@ public class AutoCrafter extends AbstractFieldModule implements Job {
             timer--;
             return;
         }
+        if (!still) return;
         long u0 = CACHE.getPlayerCache().getInventoryCache().serverUpdates();
         tickState();
         awaitFrom = timer > 0 ? u0 : -1;
+    }
+
+    private boolean inOwnGrid() {
+        if (openContainerId() != 0 || BARITONE.isActive()) return false;
+        return switch (state) {
+            case CRAFT, DUP, SHIELD, GRID, REPAIR, RECOLOR -> true;
+            default -> false;
+        };
+    }
+
+    // Grim drops inventory clicks made while a movement key is held (MultiActionsC)
+    private boolean standStill() {
+        INPUTS.submit(InputRequest.builder().owner(this).input(Input.builder().build())
+            .priority(Math.max(ACTION_PRIORITY, MODULE.get(AntiAFK.class).getPriority() + 2)).build());
+        return BOT.keysReleased();
     }
 
     private boolean windowState() {
@@ -882,7 +901,19 @@ public class AutoCrafter extends AbstractFieldModule implements Job {
         }
     }
 
+    private static long serverTime() {
+        var t = CACHE.getChunkCache().getWorldTimeData();
+        return t == null ? 0 : t.getGameTime();
+    }
+
+    // The server sends its time every 20 ticks: two of those later, it has handled the clicks
+    private boolean serverAnswered() { return serverTime() - askedAt >= 40; }
+
+    private boolean outOfTries(int tries) { return serverAnswered() ? ++attempts > tries : ++unanswered > 60; }
+
     private void submit(InventoryAction... actions) {
+        askedAt = serverTime();
+        unanswered = 0;
         INVENTORY.submit(InventoryActionRequest.builder().owner(this).actions(actions)
             .actionDelayTicks(0).priority(ACTION_PRIORITY).build());
     }
@@ -898,17 +929,24 @@ public class AutoCrafter extends AbstractFieldModule implements Job {
         int gridN = useTable ? 9 : 4;
         if (plan == null) { go(State.SELECT); return; }
 
-        if (resultClicks > 0 && stepIdx < plan.steps.size()) {
+        if ((resultClicks > 0 || noProgress > 0) && stepIdx < plan.steps.size()) {
             CraftRecipe r0 = plan.steps.get(stepIdx).recipe();
             int have = countOut(c, r0.out());
             int done = Math.max(0, have - outBefore) / r0.count();
             dbg("result: had {} now {} -> {} crafts, remaining {} -> {}", outBefore, have, done, remaining, remaining - done);
-            remaining -= done;
-            crafted += done * r0.count();
-            resultClicks = 0;
-            if (done == 0 && ++noProgress > 6) { abort("crafting " + r0.out() + " stopped making progress (inventory full?)"); return; }
-            if (done > 0) noProgress = 0;
-            return;
+            if (done > 0) {
+                remaining -= done;
+                crafted += done * r0.count();
+                resultClicks = 0;
+                noProgress = 0;
+                return;
+            }
+            if (resultClicks > 0) {
+                if (serverAnswered() ? ++noProgress > 12 : ++unanswered > 60) { abort("crafting " + r0.out() + " stopped making progress (inventory full?)"); return; }
+                if (noProgress > 0 && noProgress % 4 == 0) resultClicks = 0;
+                timer = cfg.settleTicks;
+                return;
+            }
         }
         ItemStack cursor = mouseStack();
         if (real(cursor)) {
@@ -1042,11 +1080,11 @@ public class AutoCrafter extends AbstractFieldModule implements Job {
 
         ItemStack res = c.getItemStack(0);
         if (!real(res)) {
-            if (++attempts > 10) { abort("no crafting result for " + r.id() + " (grid " + gridDump(c, gridN) + ")"); return; }
+            if (outOfTries(10)) { abort("no crafting result for " + r.id() + " (grid " + gridDump(c, gridN) + ")"); return; }
             timer = cfg.settleTicks; return;
         }
         attempts = 0;
-        outBefore = countOut(c, r.out());
+        if (noProgress == 0) outBefore = countOut(c, r.out());
         int gridMin = minHave;
         boolean equal = true;
         for (int g : want.keySet()) { ItemStack gs = c.getItemStack(g); if (!real(gs) || gs.getAmount() != gridMin) equal = false; }
@@ -1791,7 +1829,7 @@ public class AutoCrafter extends AbstractFieldModule implements Job {
             timer = cfg.settleTicks; return;
         }
         if (!real(c.getItemStack(0))) {
-            if (++attempts > 10) { abort("banner copy recipe gave no result (grid " + gridDump(c, 4) + ")"); return; }
+            if (outOfTries(10)) { abort("banner copy recipe gave no result (grid " + gridDump(c, 4) + ")"); return; }
             timer = cfg.settleTicks; return;
         }
         attempts = 0;
@@ -1841,7 +1879,7 @@ public class AutoCrafter extends AbstractFieldModule implements Job {
             timer = cfg.settleTicks; return;
         }
         if (!real(c.getItemStack(0))) {
-            if (++attempts > 10) { abort("shield decoration gave no result"); return; }
+            if (outOfTries(10)) { abort("shield decoration gave no result"); return; }
             timer = cfg.settleTicks; return;
         }
         attempts = 0;
@@ -2228,7 +2266,7 @@ public class AutoCrafter extends AbstractFieldModule implements Job {
             return;
         }
         if (!real(c.getItemStack(0))) {
-            if (++attempts > 10) { abort("no result for " + g.label + " (grid " + gridDump(c, gridN) + ")"); return; }
+            if (outOfTries(10)) { abort("no result for " + g.label + " (grid " + gridDump(c, gridN) + ")"); return; }
             timer = cfg.settleTicks; return;
         }
         attempts = 0;
@@ -2346,7 +2384,7 @@ public class AutoCrafter extends AbstractFieldModule implements Job {
                         submit(new com.aquarius.feature.inventory.actions.ContainerButtonClick(cid, b));
                         timer = cfg.settleTicks; return;
                     }
-                    if (++attempts > 10) { abort("no result at the " + j.block() + " for " + j.out()); return; }
+                    if (outOfTries(10)) { abort("no result at the " + j.block() + " for " + j.out()); return; }
                     timer = cfg.settleTicks; return;
                 }
                 attempts = 0;
