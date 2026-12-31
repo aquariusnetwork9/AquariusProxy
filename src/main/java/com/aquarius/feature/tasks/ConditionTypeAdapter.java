@@ -7,6 +7,7 @@ import com.google.gson.stream.JsonWriter;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalTime;
 
 import static com.aquarius.Globals.DEFAULT_LOG;
 
@@ -31,6 +32,12 @@ public class ConditionTypeAdapter extends TypeAdapter<Condition> {
                 writer.value(interval.getStartTime().toString());
                 writer.name("interval");
                 writer.value(interval.getInterval().toString());
+                writer.endObject();
+            }
+            case DailyCondition daily -> {
+                writer.beginObject();
+                writer.name("time");
+                writer.value(daily.getTime().toString());
                 writer.endObject();
             }
             default -> {
@@ -86,6 +93,14 @@ public class ConditionTypeAdapter extends TypeAdapter<Condition> {
                 var interval = Duration.parse(intervalString);
                 reader.endObject();
                 condition = new IntervalCondition(startTime, interval);
+            }
+            case "DailyCondition" -> {
+                reader.beginObject();
+                if (!reader.nextName().equals("time")) {
+                    return null;
+                }
+                condition = new DailyCondition(LocalTime.parse(reader.nextString()));
+                reader.endObject();
             }
             default -> {
                 reader.skipValue();

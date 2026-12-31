@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalTime;
 
 import static com.aquarius.Globals.EVENT_BUS;
 import static com.aquarius.Globals.GSON;
@@ -56,6 +57,13 @@ public class TaskSerializerTest {
         var str = GSON.toJson(condition, Condition.class);
         var result = GSON.fromJson(str, Condition.class);
         assertEquals(condition, result);
+    }
+
+    @Test
+    public void testDailyCondition() {
+        Condition condition = new DailyCondition(LocalTime.of(4, 0));
+        var str = GSON.toJson(condition, Condition.class);
+        assertEquals(condition, GSON.fromJson(str, Condition.class));
     }
 
     @Test

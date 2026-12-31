@@ -20,6 +20,10 @@ import net.dv8tion.jda.api.utils.TimeFormat;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 
 import static com.mojang.brigadier.arguments.IntegerArgumentType.getInteger;
 import static com.mojang.brigadier.arguments.StringArgumentType.greedyString;
@@ -31,6 +35,7 @@ import static com.aquarius.command.brigadier.ToggleArgumentType.getToggle;
 import static com.aquarius.command.brigadier.ToggleArgumentType.toggle;
 
 public class TasksCommand extends Command {
+    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("H:mm");
     private static final BiMap<String, Class<?>> EVENT_MAP = ImmutableBiMap.of(
         "connect", ClientConnectEvent.class,
         "death", ClientDeathEvent.class,
@@ -51,11 +56,13 @@ public class TasksCommand extends Command {
                 Examples:
                 `tasks add timed loadMyPearl 15m pearlLoader load rfresh`
                 `tasks add interval mapgen 30s 1h map generate`
+                `tasks add daily morning 08:00 say good morning`
                 `tasks add event continueTraveling online once b goto 0 1500`
                 """)
             .usageLines(
                 "add timed <id> <delay> <command>",
                 "add interval <id> <startDelay> <repeatDelay> <command>",
+                "add daily <id> <time> <command>",
                 "add event <id> <" + String.join("/", EVENT_MAP.keySet().stream().sorted().toList()) + "> <repeat/once> <command>",
                 "del <id>",
                 "list",
@@ -118,7 +125,7 @@ public class TasksCommand extends Command {
                     var task = new Task(
                         taskId,
                         new CommandAction(command),
-                        new IntervalCondition(startTimeInstant, repeatDuration),
+                        new IntervalCondition(startTimeInstant.minus(repeatDuration), repeatDuration),
                         new ForeverContinuation()
                     );
                     MODULE.get(Tasks.class).addTask(task);
@@ -131,6 +138,38 @@ public class TasksCommand extends Command {
                         .addField("Command", command);
                     return OK;
                 }))))))
+                .then(literal("daily").then(argument("id", wordWithChars()).then(argument("time", wordWithChars()).then(argument("command", greedyString()).executes(c -> {
+                    var taskId = getString(c, "id");
+                    var command = getString(c, "command");
+                    var parse = COMMAND.parse(CommandContext.create(command, new CommandAction.CommandActionSource()));
+                    if (!parse.getExceptions().isEmpty() || parse.getReader().canRead()) {
+                        c.getSource().getEmbed()
+                            .title("Invalid Command")
+                            .description("Invalid command: `" + command + "`"
+                                + (parse.getExceptions().isEmpty() ? "" : "\nExceptions: " + parse.getExceptions().values())
+                            );
+                        return ERROR;
+                    }
+                    LocalTime time;
+                    try {
+                        time = LocalTime.parse(getString(c, "time"), TIME_FORMAT);
+                    } catch (DateTimeParseException e) {
+                        c.getSource().getEmbed()
+                            .title("Invalid Time Format")
+                            .description("Time format: hh:mm, such as 4:00 or 16:30");
+                        return ERROR;
+                    }
+                    var condition = new DailyCondition(time);
+                    MODULE.get(Tasks.class).addTask(new Task(taskId, new CommandAction(command), condition, new ForeverContinuation()));
+                    c.getSource().getEmbed()
+                        .title("Task Added")
+                        .addField("Task ID", taskId)
+                        .addField("Type", "Daily")
+                        .addField("Time", time + " (" + ZoneId.systemDefault() + ")")
+                        .addField("Next Run", TimeFormat.DATE_TIME_LONG.format(condition.getNext()))
+                        .addField("Command", command);
+                    return OK;
+                })))))
                 .then(literal("event").then(argument("id", wordWithChars()).then(argument("event", enumStrings(EVENT_MAP.keySet())).then(argument("repeat", enumStrings("repeat", "once")).then(argument("command", greedyString()).executes(c -> {
                     var taskId = getString(c, "id");
                     var eventId = getString(c, "event");
@@ -228,6 +267,7 @@ public class TasksCommand extends Command {
                 }
                 yield "Interval";
             }
+            case DailyCondition c -> "Daily";
             case EventCondition c -> "Event";
             case null, default -> "Unknown";
         };

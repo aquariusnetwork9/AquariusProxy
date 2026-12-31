@@ -816,7 +816,7 @@ public final class ViewerHttpHandler extends SimpleChannelInboundHandler<FullHtt
     private static final class ControlConfigRequest { String path; String op; String key; Integer index; JsonElement value; }
 
     private JsonObject controlConfig() {
-        final JsonObject root = GSON.toJsonTree(CONFIG).getAsJsonObject();
+        final JsonObject root = com.aquarius.Globals.GSON.toJsonTree(CONFIG).getAsJsonObject();
         redact(root, "");
         return root;
     }

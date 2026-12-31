@@ -66,9 +66,19 @@ public class IntervalCondition implements Condition {
     public boolean isMet() {
         Instant now = Instant.now();
         if (Duration.between(lastT, now).compareTo(interval) >= 0) {
-            lastT = now;
+            lastT = lastDue(now);
             return true;
         }
         return false;
+    }
+
+    public void skipMissed() {
+        Instant now = Instant.now();
+        if (now.isAfter(lastT)) lastT = lastDue(now);
+    }
+
+    private Instant lastDue(Instant now) {
+        if (!interval.isPositive()) return now;
+        return lastT.plus(interval.multipliedBy(Duration.between(lastT, now).dividedBy(interval)));
     }
 }

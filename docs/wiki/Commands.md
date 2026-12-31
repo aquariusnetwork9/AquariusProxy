@@ -3894,6 +3894,8 @@ Examples:
 
 `tasks add interval mapgen 30s 1h map generate`
 
+`tasks add daily morning 08:00 say good morning`
+
 `tasks add event continueTraveling online once b goto 0 1500`
 
 **Aliases:** `task`
@@ -3903,6 +3905,8 @@ Examples:
   ```tasks add timed <id> <delay> <command>```
 
   ```tasks add interval <id> <startDelay> <repeatDelay> <command>```
+
+  ```tasks add daily <id> <time> <command>```
 
   ```tasks add event <id> <connect/death/disconnect/online/playerConnect/playerDisconnect> <repeat/once> <command>```
 

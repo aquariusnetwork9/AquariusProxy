@@ -2,6 +2,8 @@ package com.aquarius.module.impl;
 
 import com.github.rfresh2.EventConsumer;
 import com.aquarius.event.module.TasksTickEvent;
+import com.aquarius.feature.tasks.ForeverContinuation;
+import com.aquarius.feature.tasks.IntervalCondition;
 import com.aquarius.feature.tasks.Task;
 import com.aquarius.module.api.Module;
 import lombok.Locked;
@@ -17,6 +19,9 @@ import static com.aquarius.Globals.*;
 public class Tasks extends Module {
 
     public Tasks() {
+        for (var task : CONFIG.client.extra.tasks.tasks.values()) {
+            if (task.getContinuation() instanceof ForeverContinuation && task.getCondition() instanceof IntervalCondition c) c.skipMissed();
+        }
         EXECUTOR.scheduleWithFixedDelay(Tasks::postTick, 50, 50, TimeUnit.MILLISECONDS);
     }
 
