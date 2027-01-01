@@ -113,7 +113,7 @@ public class CommandUsage {
             + usageLines.stream()
             .map(line -> "\n" + commandSource.commandPrefix() + name + " " + line)
             .collect(Collectors.joining());
-        result += "\n\n[Commands Wiki](https://link.2b2t.vc/0)";
+        result += "\n\n[Commands Wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Command-Reference)";
         if (isTooLongForDiscordDescription(result)) {
             DEFAULT_LOG.debug("Full command usage too long for discord description: {}", name);
             return this.mediumSerialize(commandSource);
@@ -127,7 +127,7 @@ public class CommandUsage {
             + usageLines.stream()
             .map(line -> "\n" + commandSource.commandPrefix() + name + " " + line)
             .collect(Collectors.joining());
-        result += "\n\n[Commands Wiki](https://link.2b2t.vc/0)";
+        result += "\n\n[Commands Wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Command-Reference)";
         if (isTooLongForDiscordDescription(result)) {
             DEFAULT_LOG.debug("Medium command usage too long for discord description: {}", name);
             return this.shortSerialize(commandSource);
@@ -144,7 +144,7 @@ public class CommandUsage {
                             " / " + commandSource.commandPrefix(),
                             ""));
         }
-        result += "\n\n[Commands Wiki](https://link.2b2t.vc/0)";
+        result += "\n\n[Commands Wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Command-Reference)";
         return result;
     }
 

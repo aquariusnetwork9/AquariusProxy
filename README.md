@@ -18,7 +18,7 @@ It keeps everything ZenithProxy does — an always-online account you can also l
 
 > 🖥 **Run and control your bots from your browser with [Aquarius Bot Manager](https://github.com/aquariusnetwork9/Aquarius-Bot-Manager) (ABM).** It installs Java and AquariusProxy for you, runs as many bots as you like on one machine, and gives each one a live 3D view, a map, its inventory, a console, and switches and settings for the modules on its [Control Surface](https://github.com/aquariusnetwork9/Aquarius-Bot-Manager/wiki/Control-Surface), with their own tabs for the builder, the AutoCrafter, the Renamer and the BundleMaker. It's the easiest way to run AquariusProxy.
 
-> AquariusProxy implements only the Minecraft network protocol (no rendering / lighting / world-gen). It reads, modifies, cancels, and injects packets in either direction. See the original [ZenithProxy](https://github.com/rfresh2/ZenithProxy) project for the proxy fundamentals and the [2b2t.vc wiki](https://wiki.2b2t.vc) for the full **stock** command reference.
+> AquariusProxy implements only the Minecraft network protocol (no rendering / lighting / world-gen). It reads, modifies, cancels, and injects packets in either direction. See the original [ZenithProxy](https://github.com/rfresh2/ZenithProxy) project for the proxy fundamentals and the [wiki](https://github.com/aquariusnetwork9/AquariusProxy/wiki) for guides and every command.
 
 ---
 

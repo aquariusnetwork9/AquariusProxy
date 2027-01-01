@@ -3036,7 +3036,7 @@ Attacks entities near the player.
 
 
 
-Custom targets list: https://link.2b2t.vc/1
+Custom target names: https://github.com/aquariusnetwork9/AquariusProxy/wiki/Entity-Names
 
 
 

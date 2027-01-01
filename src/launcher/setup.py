@@ -20,7 +20,7 @@ def setup_execute(config: LaunchConfig):
     if native:  # otherwise we will always select java
         while True:
             info("Select a AquariusProxy platform: (1/2)")
-            info("More info: https://wiki.2b2t.vc/Setup/#release-channels")
+            info("More info: https://github.com/aquariusnetwork9/AquariusProxy/wiki/Installation#native-build")
             info("1. java")
             info(f"2. {native}" + (" (Recommended)" if native == "linux" else ""))
             i1 = input("> ")
@@ -179,7 +179,7 @@ def setup_execute(config: LaunchConfig):
     info("")
 
     if discord_bot:
-        info("Discord bot setup instructions: https://wiki.2b2t.vc/Discord-Bot-Guide")
+        info("Discord bot setup instructions: https://github.com/aquariusnetwork9/AquariusProxy/wiki/Discord-Bot-Setup")
         discord_verify_verbose = False
         while True:
             info("Enter Discord bot token:")
