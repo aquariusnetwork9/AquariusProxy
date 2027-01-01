@@ -42,6 +42,7 @@ public class PlayerPositionHandler implements ClientEventLoopPacketHandler<Clien
         }
         BARITONE.onPlayerPosRotate();
         SpectatorSync.syncPlayerPositionWithSpectators();
+        session.getTrace().setback(System.currentTimeMillis());
         EVENT_BUS.postAsync(new PlayerSetbackEvent(packet.getId()));
         return true;
     }

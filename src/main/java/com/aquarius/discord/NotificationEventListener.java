@@ -20,11 +20,8 @@ import com.aquarius.feature.api.fileio.FileIOApi;
 import com.aquarius.feature.job.JobReport;
 import com.aquarius.feature.player.World;
 import com.aquarius.feature.queue.Queue;
-import com.aquarius.module.impl.AntiAFK;
-import com.aquarius.module.impl.SessionTimeLimit;
 import com.aquarius.util.ChatUtil;
 import com.aquarius.util.DisconnectReasonInfo;
-import com.aquarius.util.math.MathHelper;
 import net.dv8tion.jda.api.OnlineStatus;
 import net.dv8tion.jda.api.components.buttons.Button;
 import net.dv8tion.jda.api.entities.Activity;
@@ -43,6 +40,8 @@ import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.*;
 import static com.aquarius.command.impl.StatusCommand.getCoordinates;
 import static com.aquarius.discord.DiscordBot.*;
+import static com.aquarius.util.DisconnectDiagnosis.PROXY_REFUSED_DELAY_SECONDS;
+import static com.aquarius.util.DisconnectDiagnosis.PROXY_REFUSED_LIMIT;
 import static com.aquarius.util.math.MathHelper.formatDuration;
 import static java.util.Arrays.asList;
 import static java.util.Objects.nonNull;
@@ -205,60 +204,29 @@ public class NotificationEventListener {
         sendEmbedMessage(embedBuilder);
     }
 
-    // without a queue the clock starts at the login, up to a minute before the bot is in the world
-    static boolean isAfkKick(Duration online) {
-        return online.toSeconds() >= 19 * 60 + 30 && online.toSeconds() <= 21 * 60 + 30;
-    }
-
     public void handleDisconnectEvent(ClientDisconnectEvent event) {
         var category = DisconnectReasonInfo.getDisconnectCategory(event.reason());
         var embed = Embed.builder()
             .title("Disconnected")
-            .addField("Reason", event.reason(), false)
+            .addField("Reason", event.reason(), false);
+        if (event.probably() != null) embed.addField("Probably", capitalize(event.probably()), false);
+        embed
             .addField("Why?", category.getWikiURL(), false)
             .addField("Category", category.toString(), false)
             .addField("Online Duration", formatDuration(event.onlineDurationWithQueueSkip()), false)
             .errorColor();
         if (Proxy.getInstance().isOn2b2t()) {
             switch (category) {
-                case KICK -> {
-                    if (!event.wasInQueue() && isAfkKick(event.onlineDuration())) {
-                        embed.description("2b2t kicks accounts that do nothing for 20 minutes.\n\n"
-                            + (MODULE.get(AntiAFK.class).isEnabled()
-                                ? "AntiAFK is on. Check that `antiAFK swing` or `antiAFK walk` is on too."
-                                : "Turn on AntiAFK: `antiAFK on`"));
-                    } else if (!Proxy.getInstance().isPrio()) {
-                        if (event.onlineDuration().toSeconds() >= 0L && event.onlineDuration().toSeconds() <= 1L) {
-                            embed.description("""
-                      You have likely been kicked for reaching the 2b2t non-prio account IP limit.
-                      Consider configuring a connection proxy with the `clientConnection` command.
-                      Or migrate AquariusProxy instances to multiple hosts/IP's.
-                      """);
-                        } else if (event.wasInQueue() && event.queuePosition() <= 1) {
-                            embed.description("""
-                      You have likely been kicked due to being IP banned by 2b2t.
-
-                      To check, try connecting and waiting through queue with the same account from a different IP.
-                      """);
-                        } else if (!event.wasInQueue()
-                            && MathHelper.isInRange( // whether we were kicked at session time limit +- 30s
-                            event.onlineDuration().toSeconds(),
-                            MODULE.get(SessionTimeLimit.class).getSessionTimeLimit().toSeconds(), 30L)
-                        ) {
-                            embed.description("""
-                        You have likely been kicked for reaching the non-prio session time limit.
-
-                        2b2t kicks non-prio players after %s hours online.
-                        """.formatted(MODULE.get(SessionTimeLimit.class).getSessionTimeLimit().toHours()));
-                        }
-                    }
-                }
-                case CONNECTION_ISSUE, CONNECTION_ISSUE_PLAYER, CONNECTION_ISSUE_2B2T -> {
-                    embed.addField("2b2t Status", "https://status.2b2t.org/");
-                }
+                case CONNECTION_ISSUE, CONNECTION_ISSUE_PLAYER, CONNECTION_ISSUE_2B2T -> embed.addField("2b2t Status", "https://status.2b2t.org/", false);
             }
         }
-        if (CONFIG.discord.mentionRoleOnDisconnect) {
+        var proxyGaveUp = event.proxyRefusals() == PROXY_REFUSED_LIMIT;
+        if (proxyGaveUp) {
+            embed.title("Connection Proxy Refused")
+                .description("The proxy refused the bot " + PROXY_REFUSED_LIMIT + " times in a row. Until it works again, AutoReconnect only tries every "
+                    + PROXY_REFUSED_DELAY_SECONDS / 60 + " minutes.\n\nFix the plan with your provider or set another one with `clientConnection proxy`.");
+        }
+        if (CONFIG.discord.mentionRoleOnDisconnect || proxyGaveUp) {
             sendEmbedMessage(notificationMention(), embed);
         } else {
             sendEmbedMessage(embed);

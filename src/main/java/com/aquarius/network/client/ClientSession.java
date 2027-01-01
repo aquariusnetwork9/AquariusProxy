@@ -6,11 +6,14 @@ import com.aquarius.event.client.ClientConnectEvent;
 import com.aquarius.event.client.ClientDisconnectEvent;
 import com.aquarius.mc.biome.BiomeRegistry;
 import com.aquarius.mc.block.BlockRegistry;
+import com.aquarius.module.impl.AntiAFK;
+import com.aquarius.module.impl.SessionTimeLimit;
 import com.aquarius.network.ClientKeepAliveTask;
 import com.aquarius.network.ClientPacketPingTask;
 import com.aquarius.network.ClientPongTask;
 import com.aquarius.network.codec.PacketCodecRegistries;
 import com.aquarius.util.ComponentSerializer;
+import com.aquarius.util.DisconnectDiagnosis;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.DefaultEventLoop;
 import io.netty.channel.EventLoop;
@@ -30,11 +33,13 @@ import org.geysermc.mcprotocollib.protocol.data.game.chunk.PalettedWorldState;
 import org.geysermc.mcprotocollib.protocol.data.handshake.HandshakeIntent;
 import org.geysermc.mcprotocollib.protocol.packet.handshake.serverbound.ClientIntentionPacket;
 import org.geysermc.mcprotocollib.protocol.packet.login.serverbound.ServerboundHelloPacket;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 import static com.aquarius.Globals.*;
+import static com.aquarius.util.DisconnectMessages.MANUAL_DISCONNECT;
 import static com.aquarius.via.AquariusViaInitializer.VIA_USER;
 import static java.util.Objects.isNull;
 
@@ -63,6 +68,10 @@ public class ClientSession extends TcpClientSession {
     private int protocolVersionId;
     private static final ClientTickManager clientTickManager = new ClientTickManager();
     private PalettedWorldState palettedWorldState = createPalettedWorldState(1);
+    private final SessionTrace trace = new SessionTrace(System.currentTimeMillis());
+    private static int failures = 0;
+    private static int proxyRefusals = 0;
+    private static int refusedProxy = 0;
 
     public ClientSession(String host, int port, String bindAddress, MinecraftProtocol protocol, ProxyInfo proxyInfo, TcpConnectionManager tcpManager) {
         super(host, port, bindAddress, 0, protocol, proxyInfo, tcpManager);
@@ -79,6 +88,7 @@ public class ClientSession extends TcpClientSession {
         if (online) {
             clientTickManager.startClientTicks();
             wasOnline = true;
+            trace.inGame(System.currentTimeMillis());
         }
         else clientTickManager.stopClientTicks();
     }
@@ -130,6 +140,7 @@ public class ClientSession extends TcpClientSession {
 
     @Override
     public void callPacketReceived(Packet packet) {
+        trace.received(System.currentTimeMillis());
         try {
             var state = this.getPacketProtocol().getInboundState();
             final Packet p = PacketCodecRegistries.CLIENT_REGISTRY.handleInbound(packet, this);
@@ -170,6 +181,7 @@ public class ClientSession extends TcpClientSession {
 
     @Override
     public void callPacketSent(Packet packet) {
+        trace.sent(packet, System.currentTimeMillis());
         try {
             PacketCodecRegistries.CLIENT_REGISTRY.handlePostOutgoing(packet, this);
         } catch (Exception e) {
@@ -226,6 +238,7 @@ public class ClientSession extends TcpClientSession {
 
     @Override
     public void callDisconnected(Component reason, Throwable cause) {
+        var now = System.currentTimeMillis();
         setDisconnected(true);
         String reasonStr;
         try {
@@ -235,6 +248,8 @@ public class ClientSession extends TcpClientSession {
             reasonStr = isNull(reason) ? "Disconnected" : ComponentSerializer.serializeJson(reason);
         }
         CLIENT_LOG.info("Disconnected: {}", reason != null ? reason : reasonStr);
+        var probably = diagnose(reasonStr, now);
+        if (probably != null) CLIENT_LOG.info("Probably: {}", probably);
         var onlineDuration = Duration.ofSeconds(Proxy.getInstance().getOnlineTimeSeconds());
         var onlineDurationWithQueueSkip = Duration.ofSeconds(Proxy.getInstance().getOnlineTimeSecondsWithQueueSkip());
         try {
@@ -244,7 +259,40 @@ public class ClientSession extends TcpClientSession {
         } catch (Exception e) {
             CLIENT_LOG.error("Error awaiting client event loop shutdown", e);
         }
-        EVENT_BUS.post(new ClientDisconnectEvent(reasonStr, onlineDuration, onlineDurationWithQueueSkip, Proxy.getInstance().isInQueue(), Proxy.getInstance().getQueuePosition()));
+        EVENT_BUS.post(new ClientDisconnectEvent(reasonStr, MANUAL_DISCONNECT.equals(reasonStr), onlineDuration, onlineDurationWithQueueSkip, Proxy.getInstance().isInQueue(), Proxy.getInstance().getQueuePosition(), probably, proxyRefusals));
+    }
+
+    private @Nullable String diagnose(String reason, long now) {
+        try {
+            var proxy = Proxy.getInstance();
+            var gotIn = wasOnline || inQueue;
+            failures = gotIn || MANUAL_DISCONNECT.equals(reason) ? 0 : failures + 1;
+            var currentProxy = CONFIG.client.connectionProxy.fingerprint();
+            if (currentProxy != refusedProxy) proxyRefusals = 0;
+            refusedProxy = currentProxy;
+            proxyRefusals = DisconnectDiagnosis.isProxyRefusal(reason) ? proxyRefusals + 1 : 0;
+            return DisconnectDiagnosis.explain(DisconnectDiagnosis.Snapshot.builder()
+                .reason(reason)
+                .on2b2t(proxy.isOn2b2t())
+                .prio(proxy.isPrio())
+                .viaProxy(CONFIG.client.connectionProxy.enabled)
+                .antiAfk(MODULE.get(AntiAFK.class).isEnabled())
+                .gotIn(gotIn)
+                .inQueue(proxy.isInQueue())
+                .queuePosition(proxy.getQueuePosition())
+                .onlineSeconds(proxy.getOnlineTimeSeconds())
+                .sessionLimitSeconds(MODULE.get(SessionTimeLimit.class).getSessionTimeLimit().toSeconds())
+                .idleSeconds(trace.idleSeconds(now))
+                .silentSeconds(trace.silentSeconds(now))
+                .tps(TPS.getTPSValue())
+                .clickedTooFast(trace.clickedTooFast(now))
+                .setbacks(trace.setbacks(now))
+                .failures(failures)
+                .build());
+        } catch (Exception e) {
+            CLIENT_LOG.debug("Error looking into the disconnect", e);
+            return null;
+        }
     }
 
     public ProtocolVersion getProtocolVersion() {

@@ -13,6 +13,7 @@ import com.aquarius.util.ChatUtil;
 
 import static com.aquarius.Globals.CONFIG;
 import static com.aquarius.Globals.EVENT_BUS;
+import static com.aquarius.util.DisconnectDiagnosis.PROXY_REFUSED_LIMIT;
 import static com.github.rfresh2.EventConsumer.of;
 
 public class NtfyNotificationListener {
@@ -54,8 +55,9 @@ public class NtfyNotificationListener {
     }
 
     private void handleDisconnect(ClientDisconnectEvent event) {
-        NtfyApi.INSTANCE.notify(CONFIG.notifications.ntfy.offline, "Disconnected",
-            "Disconnected: " + event.reason());
+        var title = event.proxyRefusals() == PROXY_REFUSED_LIMIT ? "Connection proxy refused" : "Disconnected";
+        NtfyApi.INSTANCE.notify(CONFIG.notifications.ntfy.offline, title,
+            "Disconnected: " + event.reason() + (event.probably() != null ? "\nProbably: " + event.probably() : ""));
     }
 
     private void handleJobEnded(JobEndedEvent event) {

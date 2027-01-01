@@ -2022,6 +2022,10 @@ public final class Config {
             public int port = 7890;
             public String user = "";
             public String password = "";
+
+            public int fingerprint() {
+                return java.util.Objects.hash(enabled, type, host, port, user, password);
+            }
         }
         public static final class AutoDrop {
             public @Nullable Integer priority = null;

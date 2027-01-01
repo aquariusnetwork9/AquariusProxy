@@ -17,6 +17,8 @@ import java.util.concurrent.Future;
 
 import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.*;
+import static com.aquarius.util.DisconnectDiagnosis.PROXY_REFUSED_DELAY_SECONDS;
+import static com.aquarius.util.DisconnectDiagnosis.PROXY_REFUSED_LIMIT;
 import static com.aquarius.util.DisconnectMessages.*;
 
 public class AutoReconnect extends Module {
@@ -56,7 +58,12 @@ public class AutoReconnect extends Module {
     }
 
     public void handleDisconnectEvent(ClientDisconnectEvent event) {
-        var autoReconnectEvent = new AutoReconnectDecisionEvent(event, CONFIG.client.extra.autoReconnect.delaySeconds);
+        var delaySeconds = CONFIG.client.extra.autoReconnect.delaySeconds;
+        if (event.proxyRefusals() >= PROXY_REFUSED_LIMIT && delaySeconds < PROXY_REFUSED_DELAY_SECONDS) {
+            delaySeconds = PROXY_REFUSED_DELAY_SECONDS;
+            info("The connection proxy refused the bot {} times in a row, trying again in {} minutes. A new proxy or `connect` tries right away.", event.proxyRefusals(), delaySeconds / 60);
+        }
+        var autoReconnectEvent = new AutoReconnectDecisionEvent(event, delaySeconds);
         EVENT_BUS.post(autoReconnectEvent);
         if (!autoReconnectEvent.isCancelled()) {
             scheduleAutoReconnect(autoReconnectEvent.getDelaySeconds());
@@ -95,10 +102,12 @@ public class AutoReconnect extends Module {
     }
 
     private void delayBeforeReconnect(int delaySeconds) {
+        var proxy = CONFIG.client.connectionProxy.fingerprint();
         EVENT_BUS.postAsync(new AutoReconnectEvent(delaySeconds));
         // random jitter to help prevent multiple clients from logging in at the same time
         Wait.waitRandomMs(1000);
         for (int i = delaySeconds; i > 0; i-=10) {
+            if (proxy != CONFIG.client.connectionProxy.fingerprint()) return;
             info("Reconnecting in {}s", i);
             Wait.wait(Math.min(10, i));
         }
