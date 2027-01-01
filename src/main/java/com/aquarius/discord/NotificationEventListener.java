@@ -807,6 +807,7 @@ public class NotificationEventListener {
     }
 
     public void handleNoTotemsEvent(final NoTotemsEvent event) {
+        if (!CONFIG.client.extra.autoTotem.noTotemsAlert) return;
         var embed = Embed.builder()
             .title("Player Out of Totems")
             .errorColor();

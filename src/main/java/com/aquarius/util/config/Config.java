@@ -2372,12 +2372,19 @@ public final class Config {
             public boolean enabled = false;
             public String server = "https://ntfy.sh";
             public String topic = "";
+            public String relay = ""; // set by Aquarius Bot Manager, gets every alert
             public final NtfyEvent visualRange = new NtfyEvent(true, 5, "warning,eyes");
             public final NtfyEvent offline = new NtfyEvent(true, 4, "red_circle");
             public final NtfyEvent online = new NtfyEvent(true, 2, "green_circle");
             public final NtfyEvent proxyEvent = new NtfyEvent(true, 1, "");
             public final NtfyEvent jobFinished = new NtfyEvent(true, 3, "white_check_mark");
             public final NtfyEvent jobStopped = new NtfyEvent(true, 4, "warning");
+            public final NtfyEvent combat = new NtfyEvent(false, 5, "crossed_swords");
+            public final NtfyEvent security = new NtfyEvent(false, 4, "no_entry");
+            public final NtfyEvent queue = new NtfyEvent(false, 3, "hourglass_flowing_sand");
+            public final NtfyEvent accountAlert = new NtfyEvent(false, 5, "key");
+            public final NtfyEvent proxyAccess = new NtfyEvent(false, 2, "bust_in_silhouette");
+            public final NtfyEvent maintenance = new NtfyEvent(false, 2, "wrench");
 
             public static class NtfyEvent {
                 public boolean enabled;

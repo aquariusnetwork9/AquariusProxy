@@ -8,6 +8,8 @@ import com.aquarius.event.client.ClientTickEvent;
 import com.aquarius.event.module.NoTotemsEvent;
 import com.aquarius.event.module.PlayerTotemPopAlertEvent;
 import com.aquarius.event.module.TotemPopEvent;
+import com.aquarius.feature.api.ntfy.NtfyAlert;
+import com.aquarius.feature.api.ntfy.NtfyApi;
 import com.aquarius.feature.inventory.actions.CloseContainer;
 import com.aquarius.feature.inventory.actions.MoveToHotbarSlot;
 import com.aquarius.mc.item.ItemRegistry;
@@ -110,13 +112,13 @@ public class AutoTotem extends AbstractInventoryModule {
             //  and don't want to block main hand actions unnecessarily
             delay = doInventoryActions();
         }
-        if (CONFIG.client.extra.autoTotem.noTotemsAlert
+        if ((CONFIG.client.extra.autoTotem.noTotemsAlert || NtfyApi.INSTANCE.wanted(NtfyAlert.NO_TOTEMS))
             && lastNoTotemsAlert.plus(noTotemsAlertCooldown).isBefore(Instant.now())
             && Proxy.getInstance().isOnlineForAtLeastDuration(Duration.ofSeconds(5))) {
             var totemCount = countTotems();
             if (totemCount < 1) {
                 lastNoTotemsAlert = Instant.now();
-                info("No Totems Left");
+                if (CONFIG.client.extra.autoTotem.noTotemsAlert) info("No Totems Left");
                 EVENT_BUS.postAsync(new NoTotemsEvent());
             }
         }
@@ -128,6 +130,7 @@ public class AutoTotem extends AbstractInventoryModule {
             EXECUTOR.schedule(() -> {
                 var totemCount = countTotems();
                 EVENT_BUS.postAsync(new PlayerTotemPopAlertEvent(totemCount));
+                if (totemCount == 0) lastNoTotemsAlert = Instant.EPOCH;
                 info("Player Totem Popped - {} remaining", totemCount);
             }, 1, TimeUnit.SECONDS);
         }
