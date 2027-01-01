@@ -16,7 +16,14 @@ fh.setLevel(logging.DEBUG)
 logger.addHandler(fh)
 file_formatter = logging.Formatter("[%(asctime)s] [%(levelname)s] %(message)s", "%Y/%m/%d %H:%M:%S")
 fh.setFormatter(file_formatter)
-fh.doRollover()
+try:
+    fh.doRollover()
+except PermissionError:
+    if "--no-launcher-update" not in sys.argv:
+        raise
+    # Windows: launchers from before 2027 still hold the log when they start us, and start the bot themselves once we return
+    print("Launcher updated. It is used from the next start on.")
+    sys.exit(0)
 
 def debug(msg: str):
     logger.debug(msg)
