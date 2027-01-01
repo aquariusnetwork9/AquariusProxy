@@ -37,7 +37,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import static com.github.rfresh2.EventConsumer.of;
@@ -206,6 +205,11 @@ public class NotificationEventListener {
         sendEmbedMessage(embedBuilder);
     }
 
+    // without a queue the clock starts at the login, up to a minute before the bot is in the world
+    static boolean isAfkKick(Duration online) {
+        return online.toSeconds() >= 19 * 60 + 30 && online.toSeconds() <= 21 * 60 + 30;
+    }
+
     public void handleDisconnectEvent(ClientDisconnectEvent event) {
         var category = DisconnectReasonInfo.getDisconnectCategory(event.reason());
         var embed = Embed.builder()
@@ -218,7 +222,12 @@ public class NotificationEventListener {
         if (Proxy.getInstance().isOn2b2t()) {
             switch (category) {
                 case KICK -> {
-                    if (!Proxy.getInstance().isPrio()) {
+                    if (!event.wasInQueue() && isAfkKick(event.onlineDuration())) {
+                        embed.description("2b2t kicks accounts that do nothing for 20 minutes.\n\n"
+                            + (MODULE.get(AntiAFK.class).isEnabled()
+                                ? "AntiAFK is on. Check that `antiAFK swing` or `antiAFK walk` is on too."
+                                : "Turn on AntiAFK: `antiAFK on`"));
+                    } else if (!Proxy.getInstance().isPrio()) {
                         if (event.onlineDuration().toSeconds() >= 0L && event.onlineDuration().toSeconds() <= 1L) {
                             embed.description("""
                       You have likely been kicked for reaching the 2b2t non-prio account IP limit.
@@ -241,17 +250,6 @@ public class NotificationEventListener {
 
                         2b2t kicks non-prio players after %s hours online.
                         """.formatted(MODULE.get(SessionTimeLimit.class).getSessionTimeLimit().toHours()));
-                        } else if (!event.wasInQueue()
-                            && MathHelper.isInRange( // whether we were kicked at 20 minutes +- 30s
-                            event.onlineDuration().toSeconds(),
-                            TimeUnit.MINUTES.toSeconds(20),
-                            30L)
-                        ) {
-                            String msg = "You have possibly been kicked by 2b2t's AntiAFK plugin";
-                            if (!MODULE.get(AntiAFK.class).isEnabled()) {
-                                msg += "\n\nConsider enabling AquariusProxy's AntiAFK module: `antiAFK on`";
-                            }
-                            embed.description(msg);
                         }
                     }
                 }
