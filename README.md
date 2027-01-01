@@ -2,7 +2,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/MC-1.21.4-brightgreen.svg" alt="Minecraft"/>
-  <img src="https://img.shields.io/badge/version-6.1.0-blue.svg" alt="Version"/>
+  <img src="https://img.shields.io/badge/version-6.2.0-blue.svg" alt="Version"/>
   <img src="https://img.shields.io/badge/release-stable-brightgreen.svg" alt="Stable"/>
   <img src="https://img.shields.io/badge/license-AGPL--3.0-orange.svg" alt="License"/>
   <a href="https://github.com/aquariusnetwork9/AquariusProxy/releases"><img src="https://img.shields.io/github/downloads/aquariusnetwork9/AquariusProxy/total.svg?label=downloads&color=success" alt="Downloads"/></a>
@@ -24,13 +24,34 @@ It keeps everything ZenithProxy does — an always-online account you can also l
 
 ## Contents
 
+- [What's new in 6.2](#whats-new-in-62)
 - [What's new in 6.1](#whats-new-in-61)
 - [What's new in 6.0](#whats-new-in-60)
+- [What's new in 5.14](#whats-new-in-514)
 - [What's different from ZenithProxy](#whats-different-from-zenithproxy)
 - [Quick start](#quick-start)
 - [Built-in modules](#built-in-modules)
 - [Plugins](#plugins)
 - [Credits & license](#credits--license)
+
+---
+
+## What's new in 6.2
+
+6.2.0 is a stable release, built by GitHub Actions with a signed build-provenance attestation. It comes as the Java jar (launcher channel `java.1.21.4`) and, for the first time, as native builds for Windows and Linux (`windows.1.21.4`, `linux.1.21.4`). Full notes: **[What's New →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Whats-New)**.
+
+| Change | Status |
+| --- | --- |
+| **Native builds for Windows and Linux** — run without Java and with less memory; everything built in works the same, plugin jars can't be loaded. [Guide →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Installation#native-build) | ✅ one bot ran on 2b2t with each |
+| **Travel** (`travel to <place>`) — from inside one building to inside another: walks, flies, lands softly, opens doors, gates and hatches, never breaks a block. [Guide →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Movement-and-Transport#travel-door-to-door) | ✅ trips between bases on 2b2t |
+| **Routines, daily tasks and job reports** — jobs in a row that survive a restart, `tasks add daily`, and a message when a job finished or stopped early and why. [Guide →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Commands-Everyday#routine) | ⚠️ Grim test server |
+| **Sorter** (`sorter`) — puts items into the chests they belong in, by signs and item frames, and packs shulkers. [Guide →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Sorter) | ⚠️ Grim test server |
+| **Villager Roller** — rolls villagers until they sell the books you want. [Guide →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/VillagerRoller) | ⚠️ Grim test server |
+| **Pearl channel** — members pull their own pearl from Discord with `/pearl`. [Guide →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/PearlChannel) | ⚠️ tested with real Discord on a test server |
+| **AutoAmethyst built in** — harvests an amethyst geode around the clock. | ⚠️ Grim test server |
+| **Faster crafting and kit making** — 10% under 2b2t's click limit, nothing to set. | ✅ measured on 2b2t |
+| **Smarter pathfinder** — finds more ways, searches faster, says so when a place can't be reached; `pathfinder walk` never breaks or places a block. | ⚠️ Grim test server; safe walk used on 2b2t |
+| **Disconnects say why** — the likely cause under every disconnect, and slow retries when a proxy refuses the bot. [Guide →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Disconnects) | ⚠️ tested against a stand-in server |
 
 ---
 
@@ -61,7 +82,12 @@ It keeps everything ZenithProxy does — an always-online account you can also l
 | **Enchanter** — ~43% fewer XP bottles, faster throws, exact anvil cost. | ⚠️ Grim test server |
 | **Multiple Discord manager roles** — `discord role <id>,<id>` / `role add` / `role del`. | ✅ |
 
---- | --- |
+---
+
+## What's new in 5.14
+
+| Change | Status |
+| --- | --- |
 | **ZenithProxy 3.8.3** — AquariusProxy is now based on ZenithProxy 3.8.3 for Java 1.21.4. | ✅ |
 | **E-bounce reworked for Grim** — a new `jumptoggle` input style deploys the elytra only on a fresh jump press, uses the fastest pitch for each tick of the hop, and re-deploys the same tick the server ends the glide. | ⚠️ ~36 b/s with no Grim flags on a test server; not yet confirmed on 2b2t |
 | **PearlPlus 2.2.1** — Grim-safe trapdoor clicks, chamber-claim release and restock from a container. | ✅ |
@@ -108,7 +134,7 @@ Everything from upstream ZenithProxy (AntiAFK, AutoEat, KillAura, AutoTotem, Aut
 
 **Easiest:** install [Aquarius Bot Manager](https://github.com/aquariusnetwork9/Aquarius-Bot-Manager/wiki/Installation), click **🚀 Deploy** and pick **AquariusProxy**. ABM downloads Java and the jar for you, and you control the bot from the dashboard. To run it by hand instead, read on.
 
-> ⚠️ **Java only — supported platforms & specs.** AquariusProxy is validated **only on the Java release channel** (the `.jar`, run on **Java 21+**) on **Windows, Ubuntu/Linux, and macOS**. The native GraalVM (`linux`) build and any other OS or runtime are **not tested or validated** — use the Java jar. The JVM + ViaVersion need roughly **600 MB on top of the OS**, so run it on a host with **at least 1 GB of RAM (2 GB recommended)**. A 512 MB VPS is **not** enough.
+> **Platforms & specs.** The **Java build** (the `.jar`, on **Java 21+**) runs on **Windows, Ubuntu/Linux and macOS** and can load plugin jars. The JVM + ViaVersion need roughly **600 MB on top of the OS**, so run it on a host with **at least 1 GB of RAM (2 GB recommended)**. The **[native build](https://github.com/aquariusnetwork9/AquariusProxy/wiki/Installation#native-build)** (new in 6.2) is a normal Windows or Linux program for 64-bit Intel/AMD: no Java and less memory, but no plugin jars. On Linux it needs a system from 2022 or later, such as Ubuntu 22.04.
 
 AquariusProxy runs on **Java 21+**. Build it:
 
@@ -135,7 +161,7 @@ gh attestation verify AquariusProxy.jar --repo aquariusnetwork9/AquariusProxy
 
 Each module below links to its wiki page for the setup guide and commands.
 
-> **Validation status (6.1.0):** every feature is live-validated on 2b2t **except** the ones marked ⚠️ — **PearlDrop**, the **Enchanter**, the **Litematica builder**, the **HighwayBuilder**, the **Renamer**, **BundleMaker** and ElytraPilot's **multi-leg long-haul** trip planner — which are built and tested on a Grim server but not yet fully run live.
+> **Validation status (6.2.0):** every feature is live-validated on 2b2t **except** the ones marked ⚠️ — **PearlDrop**, the **Litematica builder**, the **HighwayBuilder**, the **Renamer**, **BundleMaker**, the **Sorter**, the **Villager Roller**, **routines**, **AutoAmethyst**, the Discord **pearl channel** and ElytraPilot's **multi-leg long-haul** trip planner — which are built and tested on a Grim server but not yet fully run live.
 
 ### AquariusMiner — AFK quarry
 
@@ -245,7 +271,7 @@ Autonomous elytra flight: deploys, steers, fires fireworks, simulates its own ph
 
 📖 [ElytraPilot wiki →](https://github.com/aquariusnetwork9/AquariusProxy/wiki/ElytraPilot)
 
-### Enchanter — anvil auto-enchanting *(⚠️ not yet validated live)*
+### Enchanter — anvil auto-enchanting *(validated live on 2b2t)*
 
 Auto-builds fully-enchanted "max template" gear in an anvil station: pulls un-enchanted gear and pre-made enchanted books from chests and turns them into god gear one piece at a time, in the **cheapest possible anvil order**, funding the XP itself from a chest of bottles.
 
@@ -303,7 +329,7 @@ pearl bot, a shared base bot, and an admin can all share one proxy with the righ
 
 ## Plugins
 
-The modules above are native built-ins, but AquariusProxy also keeps ZenithProxy's **plugin** system: drop-in jars that add your own modules and commands without rebuilding the proxy. Put plugin jars in the `plugins` folder next to the launcher and restart (supported on the **`java`** channel only — the native build can't load jars at runtime).
+The modules above are native built-ins, but AquariusProxy also keeps ZenithProxy's **plugin** system: drop-in jars that add your own modules and commands without rebuilding the proxy. Put plugin jars in the `plugins` folder next to the launcher and restart (supported on the **`java`** channel only — the native builds can't load jars at runtime).
 
 Build your own from the **[AquariusProxy Plugin Template](https://github.com/aquariusnetwork9/aquariusproxy-plugin-template)** — the AquariusProxy counterpart to rfresh2's example plugin.
 
