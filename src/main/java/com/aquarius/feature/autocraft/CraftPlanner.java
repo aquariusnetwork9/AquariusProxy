@@ -59,7 +59,7 @@ public final class CraftPlanner {
             }
             Map<String, Integer> m = new LinkedHashMap<>();
             for (var e : start.entrySet()) {
-                int d = e.getValue() - low.getOrDefault(e.getKey(), e.getValue());
+                int d = e.getValue() - Math.min(low.getOrDefault(e.getKey(), e.getValue()), end.getOrDefault(e.getKey(), 0));
                 if (d > 0) m.put(e.getKey(), d);
             }
             return m;
