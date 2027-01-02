@@ -338,7 +338,9 @@ public class InteractWithProcess extends BaritoneProcessHelper {
 
         public boolean entityInPlaceTarget() {
             var entityCbs = new ArrayList<LocalizedCollisionBox>();
-            var blockCb = new LocalizedCollisionBox(new CollisionBox(0, 1, 0, 1, 0, 1), x, y, z);
+            // a bot standing against the wall next to the spot touches it, and that is no obstacle
+            double e = 1.0E-7;
+            var blockCb = new LocalizedCollisionBox(new CollisionBox(e, 1 - e, e, 1 - e, e, 1 - e), x, y, z);
             World.getEntityCollisionBoxes(blockCb, entityCbs, entity -> entity.getEntityData().blocksBuilding());
             if (!entityCbs.isEmpty()) {
                 return true;
