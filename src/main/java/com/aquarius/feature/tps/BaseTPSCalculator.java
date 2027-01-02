@@ -6,11 +6,13 @@ import lombok.Locked;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 public abstract class BaseTPSCalculator {
-    private final CircularFifoQueue<Double> tickRates;
+    private record Sample(double ticks, long ns) {}
+
+    private final CircularFifoQueue<Sample> samples;
     private final ReentrantReadWriteLock rwLock = new ReentrantReadWriteLock();
 
     public BaseTPSCalculator(int tpsBufferSize) {
-        tickRates = new CircularFifoQueue<>(tpsBufferSize);
+        samples = new CircularFifoQueue<>(tpsBufferSize);
     }
 
     /**
@@ -19,23 +21,25 @@ public abstract class BaseTPSCalculator {
      */
     @Locked
     public void recordTick(long nsElapsed, double expectedTicksBetween) {
-        double tps = expectedTicksBetween / (nsElapsed / (1000.0 * 1000.0 * 1000.0));
-        tickRates.add(tps);
+        samples.add(new Sample(expectedTicksBetween, nsElapsed));
     }
 
     @Locked
     public void reset() {
-        tickRates.clear();
+        samples.clear();
     }
 
     @Locked
     private double getTickRateAverage() {
-        if (tickRates.isEmpty()) return 20.0;
-        double sum = 0f;
-        for (var d : tickRates) {
-            sum += d;
+        // all ticks over all the time: the average of the rates jumps when two updates arrive shortly after each other
+        double ticks = 0;
+        double ns = 0;
+        for (var sample : samples) {
+            ticks += sample.ticks();
+            ns += sample.ns();
         }
-        return sum / tickRates.size();
+        if (ns <= 0) return 20.0;
+        return ticks / (ns / (1000.0 * 1000.0 * 1000.0));
     }
 
     public String getTPS() {

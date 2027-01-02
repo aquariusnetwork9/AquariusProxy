@@ -3,21 +3,30 @@ package com.aquarius.module.impl;
 import com.github.rfresh2.EventConsumer;
 import com.aquarius.Proxy;
 import com.aquarius.cache.data.entity.Entity;
+import com.aquarius.cache.data.entity.EntityLiving;
 import com.aquarius.cache.data.entity.EntityPlayer;
 import com.aquarius.cache.data.inventory.Container;
 import com.aquarius.event.client.ClientBotTick;
 import com.aquarius.feature.inventory.InventoryActionRequest;
 import com.aquarius.feature.inventory.actions.CloseContainer;
 import com.aquarius.feature.inventory.actions.DropItem;
+import com.aquarius.feature.inventory.actions.InventoryAction;
 import com.aquarius.feature.inventory.actions.MoveToHotbarSlot;
 import com.aquarius.feature.inventory.actions.SetHeldItem;
 import com.aquarius.feature.inventory.actions.ShiftClick;
 import com.aquarius.feature.inventory.util.InventoryUtil;
 import com.aquarius.feature.job.Job;
 import com.aquarius.feature.job.Jobs;
+import com.aquarius.feature.miner.LightMap;
+import com.aquarius.feature.miner.Weapon;
+import com.aquarius.feature.pathfinder.Baritone;
 import com.aquarius.feature.pathfinder.goals.GoalNear;
 import com.aquarius.feature.pathfinder.util.RotationUtils;
+import com.aquarius.feature.player.Input;
+import com.aquarius.feature.player.InputRequest;
 import com.aquarius.feature.player.World;
+import com.aquarius.feature.player.raycast.RaycastHelper;
+import com.aquarius.feature.sorter.PackPlan;
 import com.aquarius.mc.block.BlockPos;
 import com.aquarius.mc.food.FoodData;
 import com.aquarius.mc.food.FoodRegistry;
@@ -44,7 +53,10 @@ import static com.aquarius.Globals.BARITONE;
 import static com.aquarius.Globals.BOT;
 import static com.aquarius.Globals.CACHE;
 import static com.aquarius.Globals.CONFIG;
+import static com.aquarius.Globals.INPUTS;
 import static com.aquarius.Globals.INVENTORY;
+import static com.aquarius.Globals.MODULE;
+import com.aquarius.util.RequestFuture;
 import com.aquarius.util.config.Config.Client.Extra.AquariusMiner.AreaAnchor;
 import com.aquarius.util.config.Config.Client.Extra.AquariusMiner.AreaMode;
 import com.aquarius.util.config.Config.Client.Extra.AquariusMiner.MineMode;
@@ -103,9 +115,64 @@ public class AquariusMiner extends Module implements Job {
     private boolean collecting = false;
     private int collectTargetId = -1;
     private int collectTargetTicks = 0;
+    private int collectIdleTicks = 0;
+    private boolean collectSteppedCloser = false;
+    private static final int COLLECT_IDLE_TICKS = 20;
     private int collectTotalTicks = 0;
     private final java.util.Set<Integer> collectSkip = new java.util.HashSet<>();
     private static final int COLLECT_ITEM_TICKS = 20 * 8;
+
+    private boolean lighting = false;
+    private boolean lightThenNextBox = false;
+    private LightMap.@Nullable Box lightBox = null;
+    private @Nullable BlockPos lightSpot = null;
+    private int lightTicks = 0;
+    private int lightStood = 0;
+    private int lightHandTicks = 0;
+    private int lightsInBox = 0;
+    private int lightFails = 0;
+    private int lightCheckTicks = 0;
+    private boolean saidNoLights = false;
+    private final java.util.Set<Long> lightSkip = new java.util.HashSet<>();
+    private final java.util.Set<Long> ownLights = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final int LIGHT_TIMEOUT_TICKS = 20 * 6;
+    private static final int LIGHT_SETTLE_TICKS = 10;
+    private static final int MAX_LIGHTS_PER_BOX = 8;
+    private static final int MAX_LIGHT_FAILS = 6;
+
+    private static final java.util.Set<EntityType> SKELETONS = java.util.EnumSet.of(EntityType.SKELETON, EntityType.STRAY, EntityType.BOGGED);
+    private static final int FIGHT_TIMEOUT_TICKS = 20 * 30;
+    private static final int FIGHT_IGNORE_TICKS = 20 * 60;
+    private static final int FIGHT_OUT_OF_SIGHT_TICKS = 20 * 2;
+    private static final double FIGHT_LEASH = 4;
+    private static final double AIM_HEIGHT = 0.6;
+    private Weapon weapon = Weapon.NONE;
+    private int fightTargetId = -1;
+    private int fightTicks = 0;
+    private int fightUnseenTicks = 0;
+    private int chaseTicks = 0;
+    private boolean fightPathPushed = false;
+    private boolean savedFightBreak, savedFightPlace, savedFightParkourPlace;
+    private int savedFightFall;
+    private int ticks = 0;
+    private boolean saidNoWeapon = false;
+    private final java.util.Map<Integer, Integer> fightIgnore = new java.util.HashMap<>();
+
+    private boolean armed = false;
+    private int swapWaitTicks = 0;
+    private static final int SWAP_ANSWER_TICKS = 10;
+    private ItemStack @Nullable [] hotbarBefore = null;
+    private boolean hotbarRestoring = false;
+    private int hotbarRestoreTicks = 0;
+    private boolean nextBoxAfterRestore = false;
+
+    private boolean tidying = false;
+    private int tidyTicks = 0;
+    private int tidyCooldown = 0;
+    private @Nullable RequestFuture tidyRequest = null;
+    private static final int TIDY_COOLDOWN_TICKS = 20 * 5;
+    private static final int TIDY_RETRY_TICKS = 20;
+    private static final int TIDY_TIMEOUT_TICKS = 40;
 
     private String restockKeyword = "pickaxe";
 
@@ -127,6 +194,8 @@ public class AquariusMiner extends Module implements Job {
         REOPEN_ECHEST, RETURN_SHULKER, CLOSE_ECHEST2, BREAK_ECHEST, PICKUP_ECHEST, DONE
     }
     private boolean restocking = false;
+    private boolean restockAnyPick = false;
+    private boolean toolsUsedUp = false;
     private RestockPhase restockPhase = RestockPhase.PLACE_ECHEST;
     private int restockStepTicks = 0;
     private @Nullable BlockPos restockEchestPos = null;
@@ -134,21 +203,40 @@ public class AquariusMiner extends Module implements Job {
     private @Nullable ItemData restockEchestItem = null;
     private @Nullable ItemData restockShulkerItem = null;
 
-    private enum FoodPhase {
+    private @Nullable BlockPos digPos = null;
+    private @Nullable BlockPos digBlock = null;
+    private Runnable digThen = () -> { };
+    private int digTicks = 0;
+    private boolean digGaveUp = false;
+    private final java.util.Set<Long> digTried = new java.util.HashSet<>();
+    private static final int DIG_TIMEOUT_TICKS = 20 * 8;
+    private static final List<String> DIG_NEVER = List.of("shulker_box", "chest", "barrel", "furnace", "smoker", "dispenser",
+        "dropper", "crafter", "spawner", "bookshelf", "jukebox", "beacon");
+
+    private enum Supply {
+        FOOD("food"), LIGHTS("light");
+        private final String label;
+        Supply(String label) { this.label = label; }
+    }
+    private Supply supply = Supply.FOOD;
+
+    private enum SupplyPhase {
         PLACE_ECHEST, OPEN_ECHEST, TAKE_SHULKER, CLOSE_ECHEST,
-        PLACE_SHULKER, OPEN_SHULKER, TAKE_FOOD, CLOSE_SHULKER, BREAK_SHULKER, PICKUP_SHULKER,
+        PLACE_SHULKER, OPEN_SHULKER, TAKE_ITEMS, CLOSE_SHULKER, BREAK_SHULKER, PICKUP_SHULKER,
         REOPEN_ECHEST, RETURN_SHULKER, CLOSE_ECHEST2, BREAK_ECHEST, PICKUP_ECHEST, DONE
     }
-    private boolean foodRestocking = false;
-    private FoodPhase foodPhase = FoodPhase.PLACE_ECHEST;
-    private int foodStepTicks = 0;
-    private boolean foodRestockExhausted = false;
-    private int foodTakeStall = 0;
-    private int lastFoodCount = -1;
-    private @Nullable BlockPos foodEchestPos = null;
-    private @Nullable BlockPos foodShulkerPos = null;
-    private @Nullable ItemData foodEchestItem = null;
-    private @Nullable ItemData foodShulkerItem = null;
+    private boolean supplyRestocking = false;
+    private SupplyPhase supplyPhase = SupplyPhase.PLACE_ECHEST;
+    private int supplyStepTicks = 0;
+    private final java.util.Set<Supply> suppliesUsedUp = java.util.EnumSet.noneOf(Supply.class);
+    private int supplyTakeStall = 0;
+    private int supplyRetryAt = 0;
+    private static final int SUPPLY_RETRY_TICKS = 20 * 30;
+    private int lastSupplyCount = -1;
+    private @Nullable BlockPos supplyEchestPos = null;
+    private @Nullable BlockPos supplyShulkerPos = null;
+    private @Nullable ItemData supplyEchestItem = null;
+    private @Nullable ItemData supplyShulkerItem = null;
 
     private enum EchestPhase {
         RELOCATE, PLACE_ECHEST, OPEN_ECHEST, STOCK_EMPTIES, TAKE_EMPTY, CLOSE_ECHEST,
@@ -184,6 +272,11 @@ public class AquariusMiner extends Module implements Job {
     private boolean echestExhausted = false;
     private boolean finishAfterEchest = false;
     private int echFillStall = 0;
+    private boolean packChosen = false;
+    private @Nullable String packItem = null;
+    private boolean packStarted = false;
+    private int packedThisStop = 0;
+    private static final int MAX_PACKS_PER_STOP = 12;
     private int lastEchCount = -1;
 
     private enum DepositPhase {
@@ -224,7 +317,8 @@ public class AquariusMiner extends Module implements Job {
     public List<EventConsumer<?>> registerEvents() {
         return List.of(
             of(ClientBotTick.class, this::onTick),
-            of(ClientBotTick.Starting.class, this::onStarting)
+            of(ClientBotTick.Starting.class, this::onStarting),
+            of(ClientBotTick.Stopped.class, e -> { endFight(); dropHotbarRestore(); })
         );
     }
 
@@ -232,11 +326,17 @@ public class AquariusMiner extends Module implements Job {
     public void onEnable() {
         syncOreConfig();
         pushCaveSettings();
+        ownLights.clear();
+        saidNoLights = false; saidNoWeapon = false; lightFails = 0;
         resetToStart();
     }
 
     @Override
     public void onDisable() {
+        endFight();
+        endLighting();
+        dropHotbarRestore();
+        stopDigging();
         if (BARITONE.isActive()) BARITONE.stop();
         BARITONE.getMineProcess().cancel();
         oreEmptyStreak = 0;
@@ -250,8 +350,10 @@ public class AquariusMiner extends Module implements Job {
         echestCycle = false;
         echestExhausted = false;
         restocking = false;
-        foodRestocking = false;
-        foodRestockExhausted = false;
+        supplyRestocking = false;
+        suppliesUsedUp.clear();
+        supplyRetryAt = 0;
+        toolsUsedUp = false;
         depositing = false;
         collecting = false;
         finishAfterDeposit = false;
@@ -309,6 +411,9 @@ public class AquariusMiner extends Module implements Job {
 
     private void resetToStart() {
         Jobs.started(this);
+        endFight();
+        endLighting();
+        fightIgnore.clear();
         int px = MathHelper.floorI(CACHE.getPlayerCache().getX());
         int pz = MathHelper.floorI(CACHE.getPlayerCache().getZ());
         BARITONE.getMineProcess().cancel();
@@ -318,7 +423,7 @@ public class AquariusMiner extends Module implements Job {
         areaActive = false; sawActive = false; clearTicks = 0; subBoxRetries = 0;
         legitActive = false; legitBreakPos = null; legitBreakTicks = 0; legitRepathTicks = 0; legitRepathTarget = Long.MIN_VALUE; legitSkip.clear();
         storing = false; restocking = false; storePos = null; storeItem = null;
-        foodRestocking = false; foodRestockExhausted = false; foodEchestPos = null; foodShulkerPos = null;
+        supplyRestocking = false; suppliesUsedUp.clear(); toolsUsedUp = false; stopDigging(); supplyEchestPos = null; supplyShulkerPos = null;
         echestCycle = false; echestExhausted = false; finishAfterEchest = false; echPos = null; shulkPos = null;
         depositing = false; finishAfterDeposit = false; tripExtracted = false; tripRefilled = false; triedChests.clear();
         collecting = false; collectTargetId = -1; collectSkip.clear();
@@ -480,7 +585,12 @@ public class AquariusMiner extends Module implements Job {
 
     private void onTick(ClientBotTick event) {
         var cfg = CONFIG.client.extra.aquariusMiner;
+        ticks++;
         if (!CACHE.getPlayerCache().isAlive()) {
+            endFight();
+            endLighting();
+            dropHotbarRestore();
+            stopDigging();
             if (wasAlive && cfg.mineMode == MineMode.OreSearch && !complete && !paused) {
                 if (BARITONE.isActive()) BARITONE.stop();
                 cancelOreMine();
@@ -501,7 +611,7 @@ public class AquariusMiner extends Module implements Job {
             info("World loaded after (re)connect - resuming mining.");
             if (cfg.areaMode == AreaMode.LoadedAtStart) requestReanchor();
         }
-        if (reanchorRequested && !storing && !echestCycle && !restocking && !foodRestocking && !depositing) {
+        if (reanchorRequested && !storing && !echestCycle && !restocking && !supplyRestocking && !depositing) {
             reanchorRequested = false;
             if (BARITONE.isActive()) BARITONE.stop();
             info("Re-anchoring to a new area (command).");
@@ -510,6 +620,10 @@ public class AquariusMiner extends Module implements Job {
         }
         if (complete || paused) return;
 
+        if (digPos != null) {
+            digTick();
+            return;
+        }
         if (storing) {
             storeTick();
             return;
@@ -522,12 +636,21 @@ public class AquariusMiner extends Module implements Job {
             restockTick();
             return;
         }
-        if (foodRestocking) {
-            foodTick();
+        if (supplyRestocking) {
+            supplyTick();
             return;
         }
         if (depositing) {
             depositTripTick();
+            return;
+        }
+        if (fightTick()) return;
+        if (hotbarRestoring) {
+            restoreHotbarTick();
+            return;
+        }
+        if (lighting) {
+            lightTick();
             return;
         }
         if (collecting) {
@@ -553,18 +676,11 @@ public class AquariusMiner extends Module implements Job {
             info("Clear - resuming mining.");
         }
 
-        if (!INVENTORY.hasActiveRequest()) {
-            if (!(cfg.dropJunk && dropHotbarJunk())) {
-                if (!sweepHotbarTargets()) {
-                    if (cfg.dropJunk) dropOneJunk();
-                }
-            }
-        }
-
         boolean invFull = emptyPlayerSlots() <= STORE_RESERVE_SLOTS
             || (cfg.requireFullStacks
                 ? !canHoldMoreKeep()
                 : emptyMainSlots() <= cfg.freeSlotsBeforeFull);
+        if (tidyTick(invFull)) return;
         if (invFull && hasKeepItems()) {
             if (cfg.dropJunk && hotbarHasJunk()) return;
             if (hasEnderChest()) {
@@ -584,14 +700,11 @@ public class AquariusMiner extends Module implements Job {
             return;
         }
 
-        if (cfg.restockTools && toolNeedsRestock() && hasRestockSource()) {
-            beginRestock();
-            return;
-        }
+        if (cfg.restockTools && supplyRetryAt <= ticks && toolNeedsRestock() && hasRestockSource() && beginRestock()) return;
 
-        if (cfg.restockFood && !foodRestockExhausted && countGoodFood() < cfg.minFoodOnHand && hasRestockSource()) {
-            beginFoodRestock();
-            return;
+        for (Supply what : Supply.values()) {
+            if (supplyRetryAt > ticks || suppliesUsedUp.contains(what) || !supplyLow(what) || !hasRestockSource()) continue;
+            if (beginSupplyRestock(what)) return;
         }
 
         if (cfg.mineMode == MineMode.OreSearch) {
@@ -633,6 +746,11 @@ public class AquariusMiner extends Module implements Job {
     }
 
     private void afterSubBox() {
+        if (beginLighting(subBoxLightBox(), true)) return;
+        nextSubBox();
+    }
+
+    private void nextSubBox() {
         subBoxRetries = 0;
         if (subBoxIdx + 1 < subBoxes.size()) {
             subBoxIdx++;
@@ -662,7 +780,18 @@ public class AquariusMiner extends Module implements Job {
         if (collectTargetId != -1) {
             Entity e = CACHE.getEntityCache().getEntities().get(collectTargetId);
             if (e != null && !e.isRemoved() && e.getEntityType() == EntityType.ITEM) {
-                if (++collectTargetTicks > COLLECT_ITEM_TICKS) { collectSkip.add(collectTargetId); collectTargetId = -1; }
+                collectIdleTicks = BARITONE.isActive() ? 0 : collectIdleTicks + 1;
+                if (collectIdleTicks > 0) standStill();
+                boolean stuck = collectIdleTicks > COLLECT_IDLE_TICKS;
+                if (stuck && !collectSteppedCloser && ++collectTargetTicks <= COLLECT_ITEM_TICKS) {
+                    // next to it wasn't close enough
+                    collectSteppedCloser = true;
+                    collectIdleTicks = 0;
+                    BlockPos p = e.blockPos();
+                    BARITONE.pathTo(new GoalNear(p.x(), p.y(), p.z(), 0));
+                    return;
+                }
+                if (stuck || ++collectTargetTicks > COLLECT_ITEM_TICKS) { collectSkip.add(collectTargetId); collectTargetId = -1; }
                 else return;
             } else collectTargetId = -1;
         }
@@ -671,8 +800,10 @@ public class AquariusMiner extends Module implements Job {
         if (next == null) { finishCollect(); return; }
         collectTargetId = next.getEntityId();
         collectTargetTicks = 0;
+        collectIdleTicks = 0;
+        collectSteppedCloser = false;
         BlockPos p = next.blockPos();
-        BARITONE.pathTo(new GoalNear(p.x(), p.y(), p.z(), 2));
+        BARITONE.pathTo(new GoalNear(p.x(), p.y(), p.z(), 1));
     }
 
     private @Nullable Entity nearestDrop() {
@@ -688,7 +819,7 @@ public class AquariusMiner extends Module implements Job {
             if (collectSkip.contains(e.getEntityId())) continue;
             BlockPos p = e.blockPos();
             if (p.x() < x1 || p.x() > x2 || p.z() < z1 || p.z() > z2 || p.y() < yLo || p.y() > yHi) continue;
-            if (!isKeepDrop(e)) continue;
+            if (!isKeepDrop(e) && !isOwnLightDrop(e)) continue;
             double d = CACHE.getPlayerCache().distanceSqToSelf(e);
             if (d < bestD) { bestD = d; best = e; }
         }
@@ -698,6 +829,10 @@ public class AquariusMiner extends Module implements Job {
     private boolean isKeepDrop(Entity e) {
         ItemStack stack = e.getMetadataValue(8, MetadataTypes.ITEM, ItemStack.class);
         return stack != null && isKeep(stack);
+    }
+
+    private boolean isOwnLightDrop(Entity e) {
+        return CONFIG.client.extra.aquariusMiner.placeLights && isLight(e.getMetadataValue(8, MetadataTypes.ITEM, ItemStack.class));
     }
 
     private void finishCollect() {
@@ -758,6 +893,12 @@ public class AquariusMiner extends Module implements Job {
     private void oreMineTick() {
         var cfg = CONFIG.client.extra.aquariusMiner;
         var mine = BARITONE.getMineProcess();
+        if (++lightCheckTicks >= 20) {
+            lightCheckTicks = 0;
+            BlockPos feet = BARITONE.getPlayerContext().playerFeet();
+            if (!isAir(feet) || World.getBlock(feet.x(), feet.y() - 1, feet.z()).isAir()) { /* in the air or climbing */ }
+            else if (beginLighting(new LightMap.Box(feet.x() - 2, feet.y() - 1, feet.z() - 2, feet.x() + 2, feet.y() + 1, feet.z() + 2), false)) return;
+        }
         if (mine.isActive()) return;
         if (cfg.oreTargets.isEmpty()) {
             pauseInvFull("no ore targets set (.aqm ore add <block>)");
@@ -999,7 +1140,7 @@ public class AquariusMiner extends Module implements Job {
             for (int z = sb[1]; z <= sb[3]; z++)
                 for (int y = y1; y <= y2; y++) {
                     var b = World.getBlock(x, y, z);
-                    if (b.isAir() || World.isFluid(b) || b.destroySpeed() < 0) continue;
+                    if (b.isAir() || World.isFluid(b) || b.destroySpeed() < 0 || isOwnLight(b.name(), x, y, z)) continue;
                     if (legitSkip.contains(packPos(x, y, z))) continue;
                     out.add(new BlockPos(x, y, z));
                 }
@@ -1045,7 +1186,7 @@ public class AquariusMiner extends Module implements Job {
                     if (++budget > BUDGET) return false;
                     var b = World.getBlock(x, y, z);
                     if (b.isAir() || World.isFluid(b)) continue;
-                    if (b.name().equals("bedrock")) continue;
+                    if (b.name().equals("bedrock") || isOwnLight(b.name(), x, y, z)) continue;
                     if (x == feet.x() && z == feet.z() && (y == feet.y() || y == feet.y() - 1)) continue;
                     return true;
                 }
@@ -1288,13 +1429,97 @@ public class AquariusMiner extends Module implements Job {
                 if (echAvoidSpot != null && cand.equals(echAvoidSpot)) continue;
                 if (!World.getBlock(cand.x(), cand.y(), cand.z()).isAir()) continue;
                 var floor = World.getBlock(cand.x(), cand.y() - 1, cand.z());
-                if (floor.isAir() || World.isFluid(floor)) continue;
+                if (floor.isAir() || World.isFluid(floor) || !hasRoomToOpen(cand)) continue;
                 if (playerBoxIntersects(cand)) continue;
                 if (entityOccupies(cand)) continue;
                 return cand;
             }
         }
         return null;
+    }
+
+    /** Ender chests and shulkers don't open below a solid block. */
+    private boolean hasRoomToOpen(BlockPos p) { return !World.getBlockState(p.x(), p.y() + 1, p.z()).isShapeFullBlock(); }
+
+    /**
+     * In a narrow tunnel there can be nowhere to put a container. Digs out a spot next to the bot, two high so that the
+     * container opens, and goes on with {@code then} once there is one, or after everything around failed. False when
+     * there is nothing to dig.
+     */
+    private boolean digSpot(Runnable then) {
+        if (digGaveUp) return false;
+        BlockPos p = spotToDig();
+        if (p == null) return false;
+        if (BARITONE.isActive()) BARITONE.stop();
+        cancelOreMine();
+        areaActive = false; sawActive = false;
+        digTried.add(packPos(p));
+        digPos = p;
+        digBlock = null;
+        digThen = then;
+        digTicks = 0;
+        info("No room for a container here - digging out {}.", p);
+        return true;
+    }
+
+    private void digTick() {
+        boolean found = selectStorageSpot() != null;
+        if (!found && ++digTicks <= DIG_TIMEOUT_TICKS) {
+            BlockPos block = !isAir(digPos) ? digPos : !hasRoomToOpen(digPos) ? digPos.above() : null;
+            if (block != null && !block.equals(digBlock)) {
+                digBlock = block;
+                BARITONE.breakBlock(block.x(), block.y(), block.z(), true);
+            }
+            return;
+        }
+        if (BARITONE.isActive()) BARITONE.stop();
+        Runnable then = digThen;
+        digPos = null;
+        if (!found && digSpot(then)) return;
+        digGaveUp = !found;
+        then.run();
+        digGaveUp = false;
+        if (digPos == null) digTried.clear();
+    }
+
+    private void stopDigging() {
+        digPos = null;
+        digTried.clear();
+    }
+
+    private void digSpotForEchest(boolean forShulker) {
+        String what = forShulker ? "shulker" : "ender chest";
+        boolean digs = digSpot(() -> {
+            BlockPos spot = selectStorageSpot();
+            if (spot == null) { abortEchest("no spot to place the " + what); return; }
+            if (forShulker) { shulkPos = spot; setEchestPhase(EchestPhase.PLACE_SHULKER); }
+            else { echPos = spot; setEchestPhase(EchestPhase.PLACE_ECHEST); }
+        });
+        if (!digs) abortEchest("no spot to place the " + what);
+    }
+
+    private @Nullable BlockPos spotToDig() {
+        BlockPos pf = BARITONE.getPlayerContext().playerFeet();
+        int[][] dirs = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+        for (int[] d : dirs) {
+            BlockPos p = pf.add(d[0], 0, d[1]);
+            var floor = World.getBlock(p.x(), p.y() - 1, p.z());
+            if (floor.isAir() || World.isFluid(floor) || digTried.contains(packPos(p)) || playerBoxIntersects(p)) continue;
+            if (isAir(p) && hasRoomToOpen(p)) continue;
+            if ((isAir(p) || canDigOut(p)) && (hasRoomToOpen(p) || canDigOut(p.above()))) return p;
+        }
+        return null;
+    }
+
+    private boolean canDigOut(BlockPos p) {
+        var b = World.getBlock(p.x(), p.y(), p.z());
+        if (b.isAir() || World.isFluid(b) || b.destroySpeed() < 0 || !World.getBlockState(p.x(), p.y(), p.z()).isShapeFullBlock()) return false;
+        for (String keep : DIG_NEVER) if (b.name().contains(keep)) return false;
+        var above = World.getBlock(p.x(), p.y() + 1, p.z()).name();
+        if (above.equals("gravel") || above.endsWith("sand") || above.endsWith("concrete_powder")) return false;
+        int[][] around = {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, 1, 0}};
+        for (int[] a : around) if (World.isFluid(World.getBlock(p.x() + a[0], p.y() + a[1], p.z() + a[2]))) return false;
+        return true;
     }
 
     private boolean entityOccupies(BlockPos p) {
@@ -1375,7 +1600,7 @@ public class AquariusMiner extends Module implements Job {
             BlockPos cand = stand.add(d[0], 0, d[1]);
             if (!World.getBlock(cand.x(), cand.y(), cand.z()).isAir()) continue;
             var floor = World.getBlock(cand.x(), cand.y() - 1, cand.z());
-            if (floor.isAir() || World.isFluid(floor)) continue;
+            if (floor.isAir() || World.isFluid(floor) || !hasRoomToOpen(cand)) continue;
             if (entityOccupies(cand)) continue;
             return true;
         }
@@ -1423,6 +1648,7 @@ public class AquariusMiner extends Module implements Job {
         echStowOnly = stowOnly;
         echestExhausted = false;
         echestReopens = 0;
+        packChosen = false; packItem = null; packStarted = false; packedThisStop = 0;
         echActionPending = false; echBreakIssued = false; echPlaceRetries = 0; echAvoidSpot = null;
         echRelocateTries = 0; echRelocateForShulker = false; echRelocateGoal = null; restoreEchBreak();
         shulkPos = null; shulkItem = null;
@@ -1434,7 +1660,7 @@ public class AquariusMiner extends Module implements Job {
                       : "Inventory full - storing into the ender chest buffer.");
         echPos = selectStorageSpot();
         if (echPos == null) {
-            if (!relocateForStorage(false)) abortEchest("no spot to place the ender chest");
+            if (!relocateForStorage(false)) digSpotForEchest(false);
             return;
         }
         setEchestPhase(EchestPhase.PLACE_ECHEST);
@@ -1466,6 +1692,18 @@ public class AquariusMiner extends Module implements Job {
             case PICKUP_SHULKER, PICKUP_ECHEST -> BARITONE.pickup();
             default -> { }
         }
+    }
+
+    /** With silk touch if the bot has it, or the ender chest turns into obsidian. */
+    private void breakRestockEchest(BlockPos pos) {
+        if (echBreakIssued) return;
+        int silk = findSilkPick();
+        if (silk != -1 && !isSilkPick(CACHE.getPlayerCache().getPlayerInventory().get(36 + CACHE.getPlayerCache().getHeldItemSlot()))) {
+            if (standStill() && !INVENTORY.hasActiveRequest()) holdItemAt(silk);
+            return;
+        }
+        BARITONE.breakBlock(pos.x(), pos.y(), pos.z(), silk == -1);
+        echBreakIssued = true;
     }
 
     private void breakEchestTick() {
@@ -1546,7 +1784,7 @@ public class AquariusMiner extends Module implements Job {
                 BlockPos spot = selectStorageSpot();
                 if (spot == null) {
                     if (relocateForStorage(echRelocateForShulker)) return;
-                    abortEchest("no open ground to place the " + (echRelocateForShulker ? "shulker" : "ender chest"));
+                    digSpotForEchest(echRelocateForShulker);
                     return;
                 }
                 if (echRelocateForShulker) { shulkPos = spot; setEchestPhase(EchestPhase.PLACE_SHULKER); }
@@ -1576,6 +1814,7 @@ public class AquariusMiner extends Module implements Job {
                 if (openId == 0) { reopenEchestOrAbort("ender chest closed early"); return; }
                 Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
                 if (c == null) { echTimeout("open ender chest"); return; }
+                if (CONFIG.client.extra.aquariusMiner.sortShulkers) { takeForPackTick(c); return; }
                 if (findPlayerWindowSlot(c, this::isEmptyShulker) != -1) { setEchestPhase(EchestPhase.CLOSE_ECHEST); return; }
                 if (!containerLoaded(c)) { echTimeout("load ender chest contents"); return; }
                 int src = findContainerSlot(c, this::isEmptyShulker);
@@ -1584,12 +1823,12 @@ public class AquariusMiner extends Module implements Job {
             }
             case CLOSE_ECHEST -> {
                 if (openId == 0) {
-                    int s = InventoryUtil.searchPlayerInventory(this::isEmptyShulker);
+                    int s = InventoryUtil.searchPlayerInventory(this::isPackShulker);
                     if (s == -1) { reopenEchestOrAbort("empty shulker lost after pull"); return; }
                     shulkItem = ItemRegistry.REGISTRY.get(CACHE.getPlayerCache().getPlayerInventory().get(s).getId());
                     shulkPos = selectStorageSpot();
                     if (shulkPos == null) {
-                        if (!relocateForStorage(true)) abortEchest("no spot to place the shulker");
+                        if (!relocateForStorage(true)) digSpotForEchest(true);
                         return;
                     }
                     setEchestPhase(EchestPhase.PLACE_SHULKER);
@@ -1639,7 +1878,7 @@ public class AquariusMiner extends Module implements Job {
         if (openId == 0) { setEchestPhase(EchestPhase.CLOSE_SHULKER); return; }
         if (!depositTimer.tick(cfg.depositDelayTicks)) return;
         Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
-        int src = c == null ? -1 : findWindowKeepHotbarFirst(c);
+        int src = c == null ? -1 : findWindowHotbarFirst(c, s -> isKeep(s) && (packItem == null || matchesName(s, packItem)));
         if (src == -1) { setEchestPhase(EchestPhase.CLOSE_SHULKER); return; }
         int total = keepTotalInWindow(c);
         if (total == lastEchCount) {
@@ -1655,6 +1894,12 @@ public class AquariusMiner extends Module implements Job {
         Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
         int src = c == null ? -1 : (echStowOnly ? findPlayerWindowSlot(c, this::isShulkerBox)
                                                 : findPlayerWindowSlot(c, this::isFilledShulker));
+        if (src == -1 && packChosen) {
+            packChosen = false;
+            packedThisStop++;
+            setEchestPhase(EchestPhase.TAKE_EMPTY);
+            return;
+        }
         if (src == -1) {
             if (!echStowOnly && c != null && findContainerSlot(c, this::isEmptyShulker) == -1 && countInInv(this::isEmptyShulker) == 0) {
                 echestExhausted = true;
@@ -1671,6 +1916,101 @@ public class AquariusMiner extends Module implements Job {
         }
         if (!depositTimer.tick(cfg.depositDelayTicks)) return;
         shiftClick(c, src);
+    }
+
+    /** One kind of block per shulker: picks what to pack next and takes a shulker for it, until nothing is worth packing. */
+    private void takeForPackTick(Container c) {
+        if (packChosen) {
+            if (findPlayerWindowSlot(c, this::isPackShulker) != -1) { setEchestPhase(EchestPhase.CLOSE_ECHEST); return; }
+            int src = packStarted ? fullestStarted(c, packItem) : findContainerSlot(c, this::isEmptyShulker);
+            if (src == -1) { packChosen = false; echTimeout("take a shulker"); return; }
+            shiftClick(c, src);
+            return;
+        }
+        boolean carriesEmpty = findPlayerWindowSlot(c, this::isEmptyShulker) != -1;
+        if (packedThisStop == 0 && !carriesEmpty && !containerLoaded(c)) { echTimeout("load ender chest contents"); return; }
+        boolean hasEmpty = carriesEmpty || findContainerSlot(c, this::isEmptyShulker) != -1;
+        if (packedThisStop < MAX_PACKS_PER_STOP) {
+            var loose = looseKeep(c);
+            int min = finishAfterEchest ? 1 : Math.max(1, CONFIG.client.extra.aquariusMiner.sortMinStacks);
+            if (choosePack(c, loose, min, hasEmpty)) return;
+            // nothing reaches the minimum, but the bot is full, so smaller amounts have to do
+            if (packedThisStop == 0 && choosePack(c, loose, 1, hasEmpty)) return;
+            boolean onlyScraps = PackPlan.choices(loose, java.util.Map.of(), 1, 0, java.util.Set.of()).isEmpty();
+            if (!loose.isEmpty() && hasEmpty && onlyScraps && (packedThisStop == 0 || finishAfterEchest)) {
+                choose(null, false);
+                info("Packing the odds and ends into one shulker.");
+                return;
+            }
+        }
+        if (packedThisStop == 0 && !finishAfterEchest) {
+            if (findContainerSlot(c, this::isLootFilledShulker) == -1) { abortEchest("out of empty shulkers - load empties or stock a supply chest"); return; }
+            echestExhausted = true;
+            info("No empty shulker left, and none that is started has room for what the bot carries.");
+        }
+        setEchestPhase(EchestPhase.CLOSE_ECHEST2);
+    }
+
+    private boolean choosePack(Container c, List<PackPlan.Loose> loose, int minStacks, boolean hasEmpty) {
+        var started = new java.util.HashMap<String, Integer>();
+        for (var l : loose) {
+            int slot = fullestStarted(c, l.item());
+            if (slot != -1) started.put(l.item(), startedCount(c.getItemStack(slot), l.item()));
+        }
+        var worthIt = loose.stream().filter(l -> l.amount() >= minStacks * l.stackSize()).toList();
+        for (var choice : PackPlan.choices(worthIt, started, 1, 0, java.util.Set.of())) {
+            if (choice.started() == 0 && !hasEmpty) continue;
+            choose(choice.item(), choice.started() > 0);
+            info("Packing {} stacks of {} into {} shulker.", choice.stacks(), choice.item(), packStarted ? "a started" : "an empty");
+            return true;
+        }
+        return false;
+    }
+
+    private void choose(@Nullable String item, boolean started) {
+        packChosen = true;
+        packItem = item;
+        packStarted = started;
+        echestStepTicks = 0;
+    }
+
+    private List<PackPlan.Loose> looseKeep(Container c) {
+        var amounts = new java.util.LinkedHashMap<String, PackPlan.Loose>();
+        for (int i = Math.max(0, c.getSize() - 36); i < c.getSize(); i++) {
+            ItemStack s = c.getItemStack(i);
+            if (!isKeep(s)) continue;
+            String name = itemName(s);
+            amounts.merge(name, new PackPlan.Loose(name, maxStackSize(s), s.getAmount()),
+                (a, b) -> new PackPlan.Loose(name, a.stackSize(), a.amount() + b.amount()));
+        }
+        return List.copyOf(amounts.values());
+    }
+
+    private boolean isPackShulker(@Nullable ItemStack s) {
+        return packStarted ? startedCount(s, packItem) > 0 : isEmptyShulker(s);
+    }
+
+    private int fullestStarted(Container c, String item) {
+        int best = -1, most = 0;
+        for (int i = 0; i < c.getSize() - 36; i++) {
+            int n = startedCount(c.getItemStack(i), item);
+            if (n > most) { most = n; best = i; }
+        }
+        return best;
+    }
+
+    /** How many of the item a shulker holds that has nothing else in it and isn't full, or 0. */
+    private int startedCount(@Nullable ItemStack shulker, String item) {
+        if (!isShulkerBox(shulker)) return 0;
+        int n = 0, size = 64;
+        for (ItemStack inner : containerContents(shulker)) {
+            String name = itemName(inner);
+            if (name == null || inner.getAmount() <= 0) continue;
+            if (!name.equals(item)) return 0;
+            n += inner.getAmount();
+            size = maxStackSize(inner);
+        }
+        return n < PackPlan.SLOTS * size ? n : 0;
     }
 
     private void resumeFromEchest() {
@@ -2138,26 +2478,80 @@ public class AquariusMiner extends Module implements Job {
         return false;
     }
 
-    private void beginRestock() {
+    private enum Take { WAIT, DONE, NONE_THERE }
+
+    /**
+     * Takes one matching item out of the open container. What the bot carries has to be read from the window too:
+     * the player inventory isn't updated before the container closes.
+     */
+    private Take takeFromWindow(java.util.function.Predicate<ItemStack> wanted) {
+        Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
+        if (!windowLoaded(c)) return Take.WAIT;
+        if (findPlayerWindowSlot(c, wanted) != -1) return Take.DONE;
+        int slot = findContainerSlot(c, wanted);
+        if (slot == -1) return Take.NONE_THERE;
+        if (depositTimer.tick(CONFIG.client.extra.aquariusMiner.depositDelayTicks)) shiftClick(c, slot);
+        return Take.WAIT;
+    }
+
+    private @Nullable ItemData windowItem(java.util.function.Predicate<ItemStack> wanted) {
+        Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
+        int slot = findPlayerWindowSlot(c, wanted);
+        return slot == -1 ? null : ItemRegistry.REGISTRY.get(c.getItemStack(slot).getId());
+    }
+
+    /** True once the bot doesn't carry one of these anymore. */
+    private boolean returnToWindow(@Nullable ItemData item) {
+        if (item == null) return true;
+        Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
+        if (!windowLoaded(c)) return false;
+        int slot = findPlayerWindowSlot(c, s -> matchesName(s, item.name()));
+        if (slot == -1) return true;
+        if (depositTimer.tick(CONFIG.client.extra.aquariusMiner.depositDelayTicks)) shiftClick(c, slot);
+        return false;
+    }
+
+    /** The contents arrive after the window opens. The bot always carries something, so an all-empty window hasn't loaded. */
+    private boolean windowLoaded(Container c) {
+        for (int i = 0; i < c.getSize(); i++) if (c.getItemStack(i) != Container.EMPTY_STACK) return true;
+        return false;
+    }
+
+    /** What the bot carries, also while a container is open. */
+    private List<ItemStack> carried() {
+        Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
+        int first = c.getContainerId() == 0 ? 9 : Math.max(0, c.getSize() - 36);
+        var out = new java.util.ArrayList<ItemStack>(36);
+        for (int i = first; i < first + 36 && i < c.getSize(); i++) out.add(c.getItemStack(i));
+        return out;
+    }
+
+    private boolean beginRestock() {
+        int echestSlot = InventoryUtil.searchPlayerInventory(this::isEnderChestItem);
+        BlockPos spot = selectStorageSpot();
+        if (spot == null && digSpot(this::beginRestock)) return true;
+        if (echestSlot == -1 || spot == null) {
+            supplyRetryAt = ticks + SUPPLY_RETRY_TICKS;
+            warn("Cannot restock here: no ender chest or no spot for it. Next try in {}s.", SUPPLY_RETRY_TICKS / 20);
+            return false;
+        }
         if (BARITONE.isActive()) BARITONE.stop();
         cancelOreMine();
         areaActive = false; sawActive = false;
         restockKeyword = currentToolKeyword();
+        restockAnyPick = anyPickMines() && !carriesFreshTool(restockKeyword);
         restockShulkerPos = null; restockShulkerItem = null;
-        int echestSlot = InventoryUtil.searchPlayerInventory(s -> matchesName(s, CONFIG.client.extra.aquariusMiner.restockSourceItem));
-        restockEchestItem = echestSlot == -1 ? null
-            : ItemRegistry.REGISTRY.get(CACHE.getPlayerCache().getPlayerInventory().get(echestSlot).getId());
-        restockEchestPos = selectStorageSpot();
-        if (restockEchestItem == null || restockEchestPos == null) { warn("Cannot restock: no ender chest or no spot."); return; }
+        restockEchestItem = ItemRegistry.REGISTRY.get(CACHE.getPlayerCache().getPlayerInventory().get(echestSlot).getId());
+        restockEchestPos = spot;
         restocking = true;
         info("Tool spent - starting restock cycle.");
         setRestockPhase(RestockPhase.PLACE_ECHEST);
+        return true;
     }
 
     private void setRestockPhase(RestockPhase phase) {
         restockPhase = phase;
         restockStepTicks = 0;
-        Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
         switch (phase) {
             case PLACE_ECHEST -> place(restockEchestPos, restockEchestItem);
             case OPEN_ECHEST, REOPEN_ECHEST -> open(restockEchestPos);
@@ -2165,20 +2559,8 @@ public class AquariusMiner extends Module implements Job {
             case OPEN_SHULKER -> open(restockShulkerPos);
             case CLOSE_ECHEST, CLOSE_SHULKER, CLOSE_ECHEST2 -> closeContainer();
             case BREAK_SHULKER -> breakAt(restockShulkerPos);
-            case BREAK_ECHEST -> breakAt(restockEchestPos);
+            case BREAK_ECHEST -> echBreakIssued = false;
             case PICKUP_SHULKER, PICKUP_ECHEST -> BARITONE.pickup();
-            case TAKE_SHULKER -> {
-                int slot = c == null ? -1 : findContainerSlot(c, this::isToolShulker);
-                if (slot >= 0) { restockShulkerItem = ItemRegistry.REGISTRY.get(c.getItemStack(slot).getId()); shiftClick(c, slot); }
-            }
-            case TAKE_TOOL -> {
-                int slot = c == null ? -1 : findContainerSlot(c, this::isFreshTool);
-                if (slot >= 0) shiftClick(c, slot);
-            }
-            case RETURN_SHULKER -> {
-                int slot = c == null ? -1 : findPlayerWindowSlot(c, this::isToolShulker);
-                if (slot >= 0) shiftClick(c, slot);
-            }
             default -> { }
         }
     }
@@ -2190,15 +2572,20 @@ public class AquariusMiner extends Module implements Job {
             case PLACE_ECHEST -> { if (placed(restockEchestPos)) setRestockPhase(RestockPhase.OPEN_ECHEST); else timeoutRestock("place ender chest"); }
             case OPEN_ECHEST -> { if (openId != 0) setRestockPhase(RestockPhase.TAKE_SHULKER); else timeoutRestock("open ender chest"); }
             case TAKE_SHULKER -> {
-                if (InventoryUtil.searchPlayerInventory(this::isToolShulker) != -1) { setRestockPhase(RestockPhase.CLOSE_ECHEST); return; }
-                Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
-                if (c == null) { abortRestock("ender chest closed early"); return; }
-                if (findContainerSlot(c, this::isToolShulker) == -1) { abortRestock("no tool-shulker in the ender chest"); return; }
-                timeoutRestock("take tool-shulker");
+                if (openId == 0) { abortRestock("ender chest closed early"); return; }
+                switch (takeFromWindow(this::isToolShulker)) {
+                    case DONE -> { restockShulkerItem = windowItem(this::isToolShulker); setRestockPhase(RestockPhase.CLOSE_ECHEST); }
+                    case NONE_THERE -> {
+                        if (mineOnWithoutTool()) setRestockPhase(RestockPhase.CLOSE_ECHEST2);
+                        else abortRestock("no tool-shulker in the ender chest");
+                    }
+                    case WAIT -> timeoutRestock("take tool-shulker");
+                }
             }
             case CLOSE_ECHEST -> {
                 if (openId == 0) {
                     restockShulkerPos = selectStorageSpot();
+                    if (restockShulkerPos == null && digSpot(() -> { if (selectStorageSpot() == null) abortRestock("no spot to place the tool-shulker"); })) return;
                     if (restockShulkerPos == null) { abortRestock("no spot to place the tool-shulker"); return; }
                     setRestockPhase(RestockPhase.PLACE_SHULKER);
                 } else timeoutRestock("close ender chest");
@@ -2206,25 +2593,24 @@ public class AquariusMiner extends Module implements Job {
             case PLACE_SHULKER -> { if (placed(restockShulkerPos)) setRestockPhase(RestockPhase.OPEN_SHULKER); else timeoutRestock("place tool-shulker"); }
             case OPEN_SHULKER -> { if (openId != 0) setRestockPhase(RestockPhase.TAKE_TOOL); else timeoutRestock("open tool-shulker"); }
             case TAKE_TOOL -> {
-                if (!toolNeedsRestock()) { setRestockPhase(RestockPhase.CLOSE_SHULKER); return; }
-                Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
-                if (c == null) { abortRestock("tool-shulker closed early"); return; }
-                if (findContainerSlot(c, this::isFreshTool) == -1) { abortRestock("no fresh tool in the tool-shulker"); return; }
-                timeoutRestock("take tool");
+                if (openId == 0) { abortRestock("tool-shulker closed early"); return; }
+                switch (takeFromWindow(this::isFreshTool)) {
+                    case DONE -> setRestockPhase(RestockPhase.CLOSE_SHULKER);
+                    case NONE_THERE -> abortRestock("no fresh tool in the tool-shulker");
+                    case WAIT -> timeoutRestock("take tool");
+                }
             }
             case CLOSE_SHULKER -> { if (openId == 0) setRestockPhase(RestockPhase.BREAK_SHULKER); else timeoutRestock("close tool-shulker"); }
             case BREAK_SHULKER -> { if (isAir(restockShulkerPos)) setRestockPhase(RestockPhase.PICKUP_SHULKER); else timeoutRestock("break tool-shulker"); }
-            case PICKUP_SHULKER -> { if (hasShulkerType(restockShulkerItem) || restockStepTicks > 60) setRestockPhase(RestockPhase.REOPEN_ECHEST); }
+            case PICKUP_SHULKER -> { if (hasShulkerType(restockShulkerItem) || restockStepTicks > 200) setRestockPhase(RestockPhase.REOPEN_ECHEST); }
             case REOPEN_ECHEST -> { if (openId != 0) setRestockPhase(RestockPhase.RETURN_SHULKER); else timeoutRestock("reopen ender chest"); }
             case RETURN_SHULKER -> {
-                if (InventoryUtil.searchPlayerInventory(this::isToolShulker) == -1
-                    && !hasShulkerType(restockShulkerItem)) { setRestockPhase(RestockPhase.CLOSE_ECHEST2); return; }
-                Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
-                if (c == null) { abortRestock("ender chest closed early"); return; }
-                timeoutRestock("return tool-shulker");
+                if (openId == 0) { abortRestock("ender chest closed early"); return; }
+                if (returnToWindow(restockShulkerItem)) setRestockPhase(RestockPhase.CLOSE_ECHEST2);
+                else timeoutRestock("return tool-shulker");
             }
             case CLOSE_ECHEST2 -> { if (openId == 0) setRestockPhase(RestockPhase.BREAK_ECHEST); else timeoutRestock("close ender chest"); }
-            case BREAK_ECHEST -> { if (isAir(restockEchestPos)) setRestockPhase(RestockPhase.PICKUP_ECHEST); else timeoutRestock("break ender chest"); }
+            case BREAK_ECHEST -> { if (isAir(restockEchestPos)) setRestockPhase(RestockPhase.PICKUP_ECHEST); else breakRestockEchest(restockEchestPos); timeoutRestock("break ender chest"); }
             case PICKUP_ECHEST -> { if (restockStepTicks > 60 || !BARITONE.isActive()) setRestockPhase(RestockPhase.DONE); }
             case DONE -> {
                 restocking = false;
@@ -2246,124 +2632,160 @@ public class AquariusMiner extends Module implements Job {
         if (restockStepTicks > CONFIG.client.extra.aquariusMiner.storeStepTimeoutTicks) abortRestock(what + " timed out");
     }
 
-    private void beginFoodRestock() {
+    private boolean beginSupplyRestock(Supply what) {
+        int echestSlot = InventoryUtil.searchPlayerInventory(this::isEnderChestItem);
+        BlockPos spot = selectStorageSpot();
+        if (spot == null && digSpot(() -> beginSupplyRestock(what))) return true;
+        if (echestSlot == -1 || spot == null) {
+            // no room in a narrow tunnel, for example. There may be some further on
+            supplyRetryAt = ticks + SUPPLY_RETRY_TICKS;
+            warn("Cannot restock {} here: no ender chest or no spot for it. Mining on, next try in {}s.", what.label, SUPPLY_RETRY_TICKS / 20);
+            return false;
+        }
         if (BARITONE.isActive()) BARITONE.stop();
         cancelOreMine();
         areaActive = false; sawActive = false;
-        foodShulkerPos = null; foodShulkerItem = null;
-        int echestSlot = InventoryUtil.searchPlayerInventory(this::isEnderChestItem);
-        foodEchestItem = echestSlot == -1 ? null
-            : ItemRegistry.REGISTRY.get(CACHE.getPlayerCache().getPlayerInventory().get(echestSlot).getId());
-        foodEchestPos = selectStorageSpot();
-        if (foodEchestItem == null || foodEchestPos == null) { warn("Cannot restock food: no ender chest or no spot."); return; }
-        foodRestocking = true;
-        info("Food low - starting food restock cycle.");
-        setFoodPhase(FoodPhase.PLACE_ECHEST);
+        supply = what;
+        supplyShulkerPos = null; supplyShulkerItem = null;
+        supplyEchestItem = ItemRegistry.REGISTRY.get(CACHE.getPlayerCache().getPlayerInventory().get(echestSlot).getId());
+        supplyEchestPos = spot;
+        supplyRestocking = true;
+        info("Running low - starting {} restock cycle.", supply.label);
+        setSupplyPhase(SupplyPhase.PLACE_ECHEST);
+        return true;
     }
 
-    private void setFoodPhase(FoodPhase phase) {
-        foodPhase = phase;
-        foodStepTicks = 0;
-        Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
+    private void setSupplyPhase(SupplyPhase phase) {
+        supplyPhase = phase;
+        supplyStepTicks = 0;
         switch (phase) {
-            case PLACE_ECHEST -> place(foodEchestPos, foodEchestItem);
-            case OPEN_ECHEST, REOPEN_ECHEST -> open(foodEchestPos);
-            case PLACE_SHULKER -> place(foodShulkerPos, foodShulkerItem);
-            case OPEN_SHULKER -> open(foodShulkerPos);
+            case PLACE_ECHEST -> place(supplyEchestPos, supplyEchestItem);
+            case OPEN_ECHEST, REOPEN_ECHEST -> open(supplyEchestPos);
+            case PLACE_SHULKER -> place(supplyShulkerPos, supplyShulkerItem);
+            case OPEN_SHULKER -> open(supplyShulkerPos);
             case CLOSE_ECHEST, CLOSE_SHULKER, CLOSE_ECHEST2 -> closeContainer();
-            case BREAK_SHULKER -> breakAt(foodShulkerPos);
-            case BREAK_ECHEST -> breakAt(foodEchestPos);
+            case BREAK_SHULKER -> breakAt(supplyShulkerPos);
+            case BREAK_ECHEST -> echBreakIssued = false;
             case PICKUP_SHULKER, PICKUP_ECHEST -> BARITONE.pickup();
-            case TAKE_SHULKER -> {
-                int slot = c == null ? -1 : findContainerSlot(c, this::isFoodShulker);
-                if (slot >= 0) { foodShulkerItem = ItemRegistry.REGISTRY.get(c.getItemStack(slot).getId()); shiftClick(c, slot); }
-            }
-            case RETURN_SHULKER -> {
-                int slot = c == null ? -1 : findPlayerWindowSlot(c, s -> foodShulkerItem != null && matchesName(s, foodShulkerItem.name()));
-                if (slot >= 0) shiftClick(c, slot);
-            }
-            case TAKE_FOOD -> { foodTakeStall = 0; lastFoodCount = -1; }
+            case TAKE_ITEMS -> { supplyTakeStall = 0; lastSupplyCount = -1; }
             default -> { }
         }
     }
 
-    private void foodTick() {
-        foodStepTicks++;
+    private void supplyTick() {
+        supplyStepTicks++;
         int openId = CACHE.getPlayerCache().getInventoryCache().getOpenContainerId();
-        switch (foodPhase) {
-            case PLACE_ECHEST -> { if (placed(foodEchestPos)) setFoodPhase(FoodPhase.OPEN_ECHEST); else timeoutFood("place ender chest"); }
-            case OPEN_ECHEST -> { if (openId != 0) setFoodPhase(FoodPhase.TAKE_SHULKER); else timeoutFood("open ender chest"); }
+        switch (supplyPhase) {
+            case PLACE_ECHEST -> { if (placed(supplyEchestPos)) setSupplyPhase(SupplyPhase.OPEN_ECHEST); else timeoutSupply("place ender chest"); }
+            case OPEN_ECHEST -> { if (openId != 0) setSupplyPhase(SupplyPhase.TAKE_SHULKER); else timeoutSupply("open ender chest"); }
             case TAKE_SHULKER -> {
-                if (InventoryUtil.searchPlayerInventory(this::isFoodShulker) != -1) { setFoodPhase(FoodPhase.CLOSE_ECHEST); return; }
-                Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
-                if (c == null) { abortFood("ender chest closed early"); return; }
-                if (findContainerSlot(c, this::isFoodShulker) == -1) {
-                    foodRestockExhausted = true;
-                    warn("No food-shulker in the ender chest - food restock disabled for this run.");
-                    inGameAlertActivePlayer("<yellow>Aquarius Miner: no food-shulker to restock");
-                    setFoodPhase(FoodPhase.CLOSE_ECHEST2);
-                    return;
+                if (openId == 0) { abortSupply("ender chest closed early"); return; }
+                switch (takeFromWindow(this::isSupplyShulker)) {
+                    case DONE -> { supplyShulkerItem = windowItem(this::isSupplyShulker); setSupplyPhase(SupplyPhase.CLOSE_ECHEST); }
+                    case NONE_THERE -> {
+                        suppliesUsedUp.add(supply);
+                        warn("No {}-shulker in the ender chest - {} restock disabled for this run.", supply.label, supply.label);
+                        inGameAlertActivePlayer("<yellow>Aquarius Miner: no " + supply.label + "-shulker to restock");
+                        setSupplyPhase(SupplyPhase.CLOSE_ECHEST2);
+                    }
+                    case WAIT -> timeoutSupply("take " + supply.label + "-shulker");
                 }
-                timeoutFood("take food-shulker");
             }
             case CLOSE_ECHEST -> {
                 if (openId == 0) {
-                    foodShulkerPos = selectStorageSpot();
-                    if (foodShulkerPos == null) { abortFood("no spot to place the food-shulker"); return; }
-                    setFoodPhase(FoodPhase.PLACE_SHULKER);
-                } else timeoutFood("close ender chest");
+                    supplyShulkerPos = selectStorageSpot();
+                    if (supplyShulkerPos == null && digSpot(() -> { if (selectStorageSpot() == null) abortSupply("no spot to place the " + supply.label + "-shulker"); })) return;
+                    if (supplyShulkerPos == null) { abortSupply("no spot to place the " + supply.label + "-shulker"); return; }
+                    setSupplyPhase(SupplyPhase.PLACE_SHULKER);
+                } else timeoutSupply("close ender chest");
             }
-            case PLACE_SHULKER -> { if (placed(foodShulkerPos)) setFoodPhase(FoodPhase.OPEN_SHULKER); else timeoutFood("place food-shulker"); }
-            case OPEN_SHULKER -> { if (openId != 0) setFoodPhase(FoodPhase.TAKE_FOOD); else timeoutFood("open food-shulker"); }
-            case TAKE_FOOD -> takeFoodTick();
-            case CLOSE_SHULKER -> { if (openId == 0) setFoodPhase(FoodPhase.BREAK_SHULKER); else timeoutFood("close food-shulker"); }
-            case BREAK_SHULKER -> { if (isAir(foodShulkerPos)) setFoodPhase(FoodPhase.PICKUP_SHULKER); else timeoutFood("break food-shulker"); }
-            case PICKUP_SHULKER -> { if (hasShulkerType(foodShulkerItem) || foodStepTicks > 60) setFoodPhase(FoodPhase.REOPEN_ECHEST); }
-            case REOPEN_ECHEST -> { if (openId != 0) setFoodPhase(FoodPhase.RETURN_SHULKER); else timeoutFood("reopen ender chest"); }
+            case PLACE_SHULKER -> { if (placed(supplyShulkerPos)) setSupplyPhase(SupplyPhase.OPEN_SHULKER); else timeoutSupply("place " + supply.label + "-shulker"); }
+            case OPEN_SHULKER -> { if (openId != 0) setSupplyPhase(SupplyPhase.TAKE_ITEMS); else timeoutSupply("open " + supply.label + "-shulker"); }
+            case TAKE_ITEMS -> takeSupplyTick();
+            case CLOSE_SHULKER -> { if (openId == 0) setSupplyPhase(SupplyPhase.BREAK_SHULKER); else timeoutSupply("close " + supply.label + "-shulker"); }
+            case BREAK_SHULKER -> { if (isAir(supplyShulkerPos)) setSupplyPhase(SupplyPhase.PICKUP_SHULKER); else timeoutSupply("break " + supply.label + "-shulker"); }
+            case PICKUP_SHULKER -> { if (hasShulkerType(supplyShulkerItem) || supplyStepTicks > 200) setSupplyPhase(SupplyPhase.REOPEN_ECHEST); }
+            case REOPEN_ECHEST -> { if (openId != 0) setSupplyPhase(SupplyPhase.RETURN_SHULKER); else timeoutSupply("reopen ender chest"); }
             case RETURN_SHULKER -> {
-                if (!hasShulkerType(foodShulkerItem)) { setFoodPhase(FoodPhase.CLOSE_ECHEST2); return; }
-                Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
-                if (c == null) { abortFood("ender chest closed early"); return; }
-                timeoutFood("return food-shulker");
+                if (openId == 0) { abortSupply("ender chest closed early"); return; }
+                if (returnToWindow(supplyShulkerItem)) setSupplyPhase(SupplyPhase.CLOSE_ECHEST2);
+                else timeoutSupply("return " + supply.label + "-shulker");
             }
-            case CLOSE_ECHEST2 -> { if (openId == 0) setFoodPhase(FoodPhase.BREAK_ECHEST); else timeoutFood("close ender chest"); }
-            case BREAK_ECHEST -> { if (isAir(foodEchestPos)) setFoodPhase(FoodPhase.PICKUP_ECHEST); else timeoutFood("break ender chest"); }
-            case PICKUP_ECHEST -> { if (foodStepTicks > 60 || !BARITONE.isActive()) setFoodPhase(FoodPhase.DONE); }
+            case CLOSE_ECHEST2 -> { if (openId == 0) setSupplyPhase(SupplyPhase.BREAK_ECHEST); else timeoutSupply("close ender chest"); }
+            case BREAK_ECHEST -> { if (isAir(supplyEchestPos)) setSupplyPhase(SupplyPhase.PICKUP_ECHEST); else breakRestockEchest(supplyEchestPos); timeoutSupply("break ender chest"); }
+            case PICKUP_ECHEST -> { if (supplyStepTicks > 60 || !BARITONE.isActive()) setSupplyPhase(SupplyPhase.DONE); }
             case DONE -> {
-                foodRestocking = false;
+                supplyRestocking = false;
                 areaActive = false; sawActive = false;
-                info("Food restock done ({} food on hand); resuming mining.", countGoodFood());
+                if (supplyLow(supply) && suppliesUsedUp.add(supply)) {
+                    warn("Still low after the {} restock - not trying again in this run.", supply.label);
+                }
+                info("Restock done ({} {} on hand); resuming mining.", supplyOnHand(supply), supply.label);
             }
         }
     }
 
-    private void takeFoodTick() {
+    private void takeSupplyTick() {
         var cfg = CONFIG.client.extra.aquariusMiner;
         int openId = CACHE.getPlayerCache().getInventoryCache().getOpenContainerId();
-        if (openId == 0) { setFoodPhase(FoodPhase.CLOSE_SHULKER); return; }
-        if (countGoodFood() >= cfg.foodRestockCount) { setFoodPhase(FoodPhase.CLOSE_SHULKER); return; }
+        if (openId == 0) { setSupplyPhase(SupplyPhase.CLOSE_SHULKER); return; }
+        if (supplyOnHand(supply) >= (supply == Supply.FOOD ? cfg.foodRestockCount : cfg.lightRestockCount)) { setSupplyPhase(SupplyPhase.CLOSE_SHULKER); return; }
         Container c = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
-        int slot = c == null ? -1 : findBestFoodSlot(c);
-        if (slot == -1) { setFoodPhase(FoodPhase.CLOSE_SHULKER); return; }
+        if (!windowLoaded(c)) { timeoutSupply("load " + supply.label + "-shulker contents"); return; }
+        int slot = supply == Supply.FOOD ? findBestFoodSlot(c) : findLightSlot(c);
+        if (slot == -1) { setSupplyPhase(SupplyPhase.CLOSE_SHULKER); return; }
         if (!depositTimer.tick(cfg.depositDelayTicks)) return;
-        int cur = countGoodFood();
-        if (cur == lastFoodCount) {
-            if (++foodTakeStall > 6) { setFoodPhase(FoodPhase.CLOSE_SHULKER); return; }
-        } else { foodTakeStall = 0; lastFoodCount = cur; }
+        int cur = supplyOnHand(supply);
+        if (cur == lastSupplyCount) {
+            if (++supplyTakeStall > 6) { setSupplyPhase(SupplyPhase.CLOSE_SHULKER); return; }
+        } else { supplyTakeStall = 0; lastSupplyCount = cur; }
         shiftClick(c, slot);
     }
 
-    private void abortFood(String reason) {
-        foodRestocking = false;
+    private void abortSupply(String reason) {
+        supplyRestocking = false;
         paused = true;
         if (CACHE.getPlayerCache().getInventoryCache().getOpenContainerId() != 0) closeContainer();
         if (BARITONE.isActive()) BARITONE.stop();
-        warn("Food restock aborted: {}. Mining paused - toggle /aquariusminer off/on to retry.", reason);
-        inGameAlertActivePlayer("<red>Aquarius Miner food restock failed: " + reason);
+        warn("{} restock aborted: {}. Mining paused - toggle /aquariusminer off/on to retry.", supply.label, reason);
+        inGameAlertActivePlayer("<red>Aquarius Miner " + supply.label + " restock failed: " + reason);
     }
 
-    private void timeoutFood(String what) {
-        if (foodStepTicks > CONFIG.client.extra.aquariusMiner.storeStepTimeoutTicks) abortFood(what + " timed out");
+    private void timeoutSupply(String what) {
+        if (supplyStepTicks > CONFIG.client.extra.aquariusMiner.storeStepTimeoutTicks) abortSupply(what + " timed out");
+    }
+
+    private int supplyOnHand(Supply what) { return what == Supply.FOOD ? countGoodFood() : countLights(); }
+
+    private boolean supplyLow(Supply what) {
+        var cfg = CONFIG.client.extra.aquariusMiner;
+        return switch (what) {
+            case FOOD -> cfg.restockFood && countGoodFood() < cfg.minFoodOnHand;
+            case LIGHTS -> cfg.placeLights && cfg.restockLights && countLights() < cfg.minLightsOnHand;
+        };
+    }
+
+    private boolean isSupplyShulker(@Nullable ItemStack s) { return supply == Supply.FOOD ? isFoodShulker(s) : isLightShulker(s); }
+
+    private int countLights() {
+        int n = 0;
+        for (ItemStack s : carried()) if (isLight(s)) n += s.getAmount();
+        return n;
+    }
+
+    private int findLightSlot(Container c) {
+        for (String name : CONFIG.client.extra.aquariusMiner.lightItems) {
+            int slot = findContainerSlot(c, s -> matchesName(s, name));
+            if (slot != -1) return slot;
+        }
+        return -1;
+    }
+
+    /** Lights that are being mined for (glowstone) are haul, not a supply. */
+    private boolean isLightShulker(@Nullable ItemStack s) {
+        if (!isShulkerBox(s)) return false;
+        for (ItemStack inner : containerContents(s)) if (isLight(inner) && !isKeep(inner)) return true;
+        return false;
     }
 
     private @Nullable FoodData foodData(@Nullable ItemStack s) {
@@ -2378,9 +2800,8 @@ public class AquariusMiner extends Module implements Job {
     }
 
     private int countGoodFood() {
-        List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
         int n = 0;
-        for (int i = 9; i <= 44; i++) { ItemStack s = inv.get(i); if (isGoodFood(s)) n += s.getAmount(); }
+        for (ItemStack s : carried()) if (isGoodFood(s)) n += s.getAmount();
         return n;
     }
 
@@ -2445,12 +2866,12 @@ public class AquariusMiner extends Module implements Job {
         return -1;
     }
 
-    private int findWindowKeepHotbarFirst(Container c) {
+    private int findWindowHotbarFirst(Container c, java.util.function.Predicate<ItemStack> wanted) {
         int size = c.getSize();
         int playerStart = Math.max(0, size - 36);
         int hotbarStart = Math.max(playerStart, size - 9);
-        for (int i = hotbarStart; i < size; i++) if (isKeep(c.getItemStack(i))) return i;
-        for (int i = playerStart; i < hotbarStart; i++) if (isKeep(c.getItemStack(i))) return i;
+        for (int i = hotbarStart; i < size; i++) if (wanted.test(c.getItemStack(i))) return i;
+        for (int i = playerStart; i < hotbarStart; i++) if (wanted.test(c.getItemStack(i))) return i;
         return -1;
     }
 
@@ -2492,7 +2913,31 @@ public class AquariusMiner extends Module implements Job {
         return hasFreshToolKw(cfg.restockToolKeyword) ? "shovel" : cfg.restockToolKeyword;
     }
 
-    private boolean isFreshTool(@Nullable ItemStack s) { return isFreshToolKw(s, restockKeyword); }
+    private boolean isFreshTool(@Nullable ItemStack s) { return isFreshToolKw(s, restockKeyword) && (restockAnyPick || isForMining(s)); }
+
+    /** The silk touch pickaxe for the ender chest is no replacement for the one that mines, except when ores are mined with silk touch. */
+    private boolean isForMining(@Nullable ItemStack s) {
+        String n = itemName(s);
+        if (n == null || !n.endsWith("pickaxe")) return true;
+        var cfg = CONFIG.client.extra.aquariusMiner;
+        return isSilkPick(s) == (cfg.mineMode == MineMode.OreSearch && cfg.oreTool == OreTool.SilkTouch);
+    }
+
+    /** Fast area mining also works with silk touch, so there the bot can go on without another pickaxe. */
+    private boolean anyPickMines() {
+        var cfg = CONFIG.client.extra.aquariusMiner;
+        return cfg.mineMode != MineMode.OreSearch && !cfg.legitMine;
+    }
+
+    private boolean carriesFreshTool(String kw) { return carries(s -> isFreshToolKw(s, kw)); }
+
+    /** No tool to restock, but the bot can do without: closes up and mines on instead of stopping. */
+    private boolean mineOnWithoutTool() {
+        if (!anyPickMines() || !carriesFreshTool(restockKeyword)) return false;
+        toolsUsedUp = true;
+        warn("No {} without silk touch left to restock - mining on with the silk touch one.", restockKeyword);
+        return true;
+    }
 
     private boolean isFreshToolKw(@Nullable ItemStack s, String kw) {
         String name = itemName(s);
@@ -2502,8 +2947,8 @@ public class AquariusMiner extends Module implements Job {
 
     private boolean hasFreshToolKw(String kw) {
         List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
-        for (int i = 9; i <= 44; i++) if (isFreshToolKw(inv.get(i), kw)) return true;
-        return false;
+        for (int i = 9; i <= 44; i++) if (isFreshToolKw(inv.get(i), kw) && isForMining(inv.get(i))) return true;
+        return toolsUsedUp && carriesFreshTool(kw);
     }
 
     private boolean hasFreshToolInShulker(String kw) {
@@ -2537,39 +2982,48 @@ public class AquariusMiner extends Module implements Job {
         return InventoryUtil.searchPlayerInventory(this::isStorageItem) != -1;
     }
 
-    private void dropOneJunk() {
-        List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
-        int slot = -1;
-        for (int i = 9; i <= 44; i++) {
-            if (isJunk(inv.get(i))) { slot = i; break; }
-        }
-        if (slot == -1) return;
-        INVENTORY.submit(InventoryActionRequest.builder()
-            .owner(this)
-            .actions(new DropItem(slot, DropItemAction.DROP_SELECTED_STACK))
-            .priority(ACTION_PRIORITY)
-            .build());
-    }
-
     private boolean hotbarHasJunk() {
         List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
         for (int i = 36; i <= 44; i++) if (isJunk(inv.get(i))) return true;
         return false;
     }
 
-    private boolean dropHotbarJunk() {
-        List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
-        for (int i = 36; i <= 44; i++) {
-            if (isJunk(inv.get(i))) {
-                INVENTORY.submit(InventoryActionRequest.builder()
-                    .owner(this)
-                    .actions(new DropItem(i, DropItemAction.DROP_SELECTED_STACK))
-                    .priority(ACTION_PRIORITY)
-                    .build());
-                return true;
-            }
+    /** Drops junk and moves the haul out of the hotbar, all in one go while the bot stands still, because Grim drops clicks made on the move. */
+    private boolean tidyTick(boolean urgent) {
+        if (!tidying) {
+            if (--tidyCooldown > (urgent ? TIDY_COOLDOWN_TICKS - TIDY_RETRY_TICKS : 0)) return false;
+            if (!BOT.isOnGround() || BOT.isSneaking() || MODULE.get(AutoEat.class).isEating()) return false;
+            if (INVENTORY.hasActiveRequest() || tidyActions().isEmpty()) return false;
+            tidying = true;
+            tidyTicks = 0;
+            tidyRequest = null;
         }
-        return false;
+        boolean done = tidyRequest != null && tidyRequest.isDone();
+        if (done || ++tidyTicks > TIDY_TIMEOUT_TICKS) {
+            tidying = false;
+            tidyCooldown = TIDY_COOLDOWN_TICKS;
+            return false;
+        }
+        int priority = Baritone.getPriority() + 10;
+        INPUTS.submit(InputRequest.builder().owner(this).input(Input.builder().build()).priority(priority).build());
+        if (tidyRequest == null && BOT.keysReleased()) {
+            var request = INVENTORY.submit(InventoryActionRequest.builder().owner(this)
+                .actions(tidyActions()).actionDelayTicks(1).priority(priority).build());
+            if (request != RequestFuture.rejected) tidyRequest = request;
+        }
+        return true;
+    }
+
+    private List<InventoryAction> tidyActions() {
+        var actions = new java.util.ArrayList<InventoryAction>();
+        Container inv = CACHE.getPlayerCache().getInventoryCache().getOpenContainer();
+        if (inv == null || inv.getContainerId() != 0) return actions;
+        for (int i = 9; i <= 44; i++) {
+            ItemStack s = inv.getItemStack(i);
+            if (CONFIG.client.extra.aquariusMiner.dropJunk && isJunk(s)) actions.add(new DropItem(i, DropItemAction.DROP_SELECTED_STACK));
+            else if (i >= 36 && isKeep(s) && mainInvHasRoomFor(inv, s)) actions.add(new ShiftClick(0, i, ShiftClickItemAction.LEFT_CLICK));
+        }
+        return actions;
     }
 
     private boolean isJunk(@Nullable ItemStack stack) {
@@ -2584,6 +3038,11 @@ public class AquariusMiner extends Module implements Job {
         if (name.equals("totem_of_undying")) return false;
         if (isWorkingTool(name)) return false;
         if (isGoodFood(stack)) return false;
+        if (cfg.placeLights && isLight(stack)) return false;
+        if (cfg.skeletonDefense) {
+            if (name.equals("arrow") || name.equals("spectral_arrow") || name.equals("tipped_arrow")) return false;
+            if (isBow(name)) return !isBowToKeep(stack);
+        }
         if (cfg.junkItems.contains(name)) return true;
         if (cfg.dropBadFood && cfg.riskyFoods.contains(name)) return true;
         return cfg.dropNonKeep;
@@ -2631,13 +3090,380 @@ public class AquariusMiner extends Module implements Job {
     }
 
     private boolean isLootFilledShulker(@Nullable ItemStack s) {
-        return isFilledShulker(s) && !isToolBearingShulker(s) && !isFoodShulker(s);
+        return isFilledShulker(s) && !isToolBearingShulker(s) && !isFoodShulker(s)
+            && !(CONFIG.client.extra.aquariusMiner.placeLights && isLightShulker(s));
     }
 
     private @Nullable String itemName(@Nullable ItemStack stack) {
         if (stack == null || stack == Container.EMPTY_STACK) return null;
         var data = ItemRegistry.REGISTRY.get(stack.getId());
         return data == null ? null : data.name();
+    }
+
+    private static final LightMap.Blocks WORLD_LIGHT = new LightMap.Blocks() {
+        @Override
+        public LightMap.Cell cell(int x, int y, int z) {
+            var b = World.getBlock(x, y, z);
+            if (b.isAir()) return LightMap.Cell.OPEN;
+            return World.getBlockState(x, y, z).isShapeFullBlock() ? LightMap.Cell.FULL : LightMap.Cell.PASSES_LIGHT;
+        }
+
+        @Override
+        public int light(int x, int y, int z) { return LightMap.lightOf(World.getBlock(x, y, z).name()); }
+    };
+
+    private boolean isLight(@Nullable ItemStack s) {
+        String name = itemName(s);
+        return name != null && CONFIG.client.extra.aquariusMiner.lightItems.contains(name);
+    }
+
+    private boolean isOwnLight(String block, int x, int y, int z) {
+        return !ownLights.isEmpty() && ownLights.contains(packPos(x, y, z)) && LightMap.lightOf(block) > 0;
+    }
+
+    private @Nullable ItemData carriedLight() {
+        for (String name : CONFIG.client.extra.aquariusMiner.lightItems) {
+            int slot = InventoryUtil.searchPlayerInventory(s -> matchesName(s, name));
+            if (slot != -1) return ItemRegistry.REGISTRY.get(CACHE.getPlayerCache().getPlayerInventory().get(slot).getId());
+        }
+        return null;
+    }
+
+    private LightMap.@Nullable Box subBoxLightBox() {
+        if (subBoxes.isEmpty()) return null;
+        var cfg = CONFIG.client.extra.aquariusMiner;
+        int[] sb = subBoxes.get(subBoxIdx);
+        return new LightMap.Box(sb[0], areaLimited ? curLayerBottomY() : cfg.minY, sb[1],
+            sb[2], areaLimited ? curLayerTopY : cfg.maxY, sb[3]);
+    }
+
+    /** True when there is something to light up, which then goes on in {@link #lightTick}. */
+    private boolean beginLighting(LightMap.@Nullable Box box, boolean thenNextBox) {
+        var cfg = CONFIG.client.extra.aquariusMiner;
+        if (!cfg.placeLights || box == null || lightFails >= MAX_LIGHT_FAILS) return false;
+        if (!World.isChunkLoadedBlockPos(box.x1(), box.z1()) || !World.isChunkLoadedBlockPos(box.x2(), box.z2())) return false;
+        if (carriedLight() == null) {
+            if (!saidNoLights) {
+                saidNoLights = true;
+                warn("No lights left to place ({}) - mining on in the dark.", String.join(", ", cfg.lightItems));
+            }
+            return false;
+        }
+        saidNoLights = false;
+        lightSkip.clear();
+        lightBox = box;
+        if (!pickLightSpot()) { lightBox = null; return false; }
+        if (BARITONE.isActive()) BARITONE.stop();
+        cancelOreMine();
+        areaActive = false; sawActive = false;
+        rememberHotbar();
+        lighting = true;
+        lightThenNextBox = thenNextBox;
+        lightsInBox = 0;
+        return true;
+    }
+
+    private boolean pickLightSpot() {
+        lightSpot = null;
+        lightTicks = 0;
+        lightStood = 0;
+        lightHandTicks = 0;
+        if (lightBox == null) return false;
+        var dark = new LightMap(WORLD_LIGHT, lightBox).darkSpots(CONFIG.client.extra.aquariusMiner.minLightLevel);
+        if (!dark.isEmpty()) lightSpot = LightMap.middle(dark, p -> !lightSkip.contains(packPos(p)) && !playerBoxIntersects(p));
+        return lightSpot != null;
+    }
+
+    private void lightTick() {
+        if (lightSpot == null && !pickLightSpot()) { finishLighting(); return; }
+        ItemData item = carriedLight();
+        boolean stands = LightMap.lightOf(World.getBlock(lightSpot.x(), lightSpot.y(), lightSpot.z()).name()) > 0;
+        if (stands) {
+            // the server takes a block back a moment later if it doesn't agree
+            if (++lightStood < LIGHT_SETTLE_TICKS) return;
+            ownLights.add(packPos(lightSpot));
+            lightFails = 0;
+            if (++lightsInBox >= MAX_LIGHTS_PER_BOX || !pickLightSpot()) finishLighting();
+            return;
+        }
+        if (item == null) { finishLighting(); return; }
+        if (lightTicks == 0 && ++lightHandTicks < LIGHT_TIMEOUT_TICKS && !takeToHotbar(s -> matchesName(s, item.name()), false)) return;
+        if (lightTicks++ == 0) {
+            BARITONE.placeBlock(lightSpot.x(), lightSpot.y(), lightSpot.z(), item);
+            return;
+        }
+        if (lightStood == 0 && lightTicks < LIGHT_TIMEOUT_TICKS && (lightTicks < 10 || BARITONE.isActive())) return;
+        if (BARITONE.isActive()) BARITONE.stop();
+        lightSkip.add(packPos(lightSpot));
+        if (++lightFails >= MAX_LIGHT_FAILS) {
+            warn("Placing lights failed {} times in a row - no more lights until the miner is switched off and on.", lightFails);
+            finishLighting();
+            return;
+        }
+        if (!pickLightSpot()) finishLighting();
+    }
+
+    private void finishLighting() {
+        boolean next = lightThenNextBox;
+        endLighting();
+        // the next box starts after the hotbar is in order: breaking blocks asks for the tool slot every tick, and no other click gets through
+        nextBoxAfterRestore = next;
+        restoreHotbar();
+    }
+
+    private void endLighting() {
+        if (lighting && BARITONE.isActive()) BARITONE.stop();
+        lighting = false;
+        lightThenNextBox = false;
+        nextBoxAfterRestore = false;
+        lightBox = null;
+        lightSpot = null;
+    }
+
+    private static boolean isBow(String name) { return name.equals("bow") || name.equals("crossbow"); }
+
+    private static boolean isEnchanted(ItemStack s) {
+        var ench = s.getDataComponentsOrEmpty().get(DataComponentTypes.ENCHANTMENTS);
+        return ench != null && !ench.getEnchantments().isEmpty();
+    }
+
+    /** Skeletons drop bows all the time. Enchanted ones stay, and the best plain one if there is no enchanted one. */
+    private boolean isBowToKeep(ItemStack bow) {
+        if (isEnchanted(bow)) return true;
+        ItemStack best = null;
+        List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
+        for (int i = 9; i <= 44; i++) {
+            ItemStack s = inv.get(i);
+            String name = itemName(s);
+            if (name == null || !isBow(name)) continue;
+            if (isEnchanted(s)) return false;
+            if (best == null || remainingDurability(s) > remainingDurability(best)) best = s;
+        }
+        return bow == best;
+    }
+
+    private boolean carries(java.util.function.Predicate<ItemStack> wanted) {
+        List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
+        for (int i = 9; i <= 44; i++) {
+            ItemStack s = inv.get(i);
+            if (s != Container.EMPTY_STACK && wanted.test(s)) return true;
+        }
+        return false;
+    }
+
+    private boolean sees(EntityLiving e) {
+        double y = e.getY() + e.dimensions().getY() * AIM_HEIGHT;
+        return !RaycastHelper.blockRaycast(BOT.getX(), BOT.getEyeY(), BOT.getZ(), e.getX(), y, e.getZ(), false).hit();
+    }
+
+    /** The closest skeleton in range that the bot can see, and so can be shot by. The one it is on may hide for a moment. */
+    private @Nullable EntityLiving skeletonToFight() {
+        double range = CONFIG.client.extra.aquariusMiner.skeletonRange;
+        EntityLiving best = null, current = null;
+        double bestSq = Double.MAX_VALUE;
+        for (Entity en : CACHE.getEntityCache().getEntities().values()) {
+            if (!(en instanceof EntityLiving e) || !SKELETONS.contains(e.getEntityType()) || e.isRemoved() || !e.isAlive()) continue;
+            boolean isCurrent = e.getEntityId() == fightTargetId;
+            double reach = isCurrent ? range + FIGHT_LEASH : range;
+            double sq = CACHE.getPlayerCache().distanceSqToSelf(e);
+            if (sq > reach * reach || fightIgnore.getOrDefault(e.getEntityId(), 0) > ticks) continue;
+            if (isCurrent) current = e;
+            if (sq < bestSq && sees(e)) { bestSq = sq; best = e; }
+        }
+        if (best != null) { fightUnseenTicks = 0; return best; }
+        return current != null && ++fightUnseenTicks <= FIGHT_OUT_OF_SIGHT_TICKS ? current : null;
+    }
+
+    private boolean fightTick() {
+        EntityLiving target = CONFIG.client.extra.aquariusMiner.skeletonDefense ? skeletonToFight() : null;
+        if (target == null) { endFight(); return false; }
+        var bow = MODULE.get(AutoBow.class);
+        var aura = MODULE.get(KillAura.class);
+        double distance = Math.sqrt(CACHE.getPlayerCache().distanceSqToSelf(target));
+        Weapon use = Weapon.pick(weapon, distance, carries(bow::itemPredicate), carries(aura::itemPredicate));
+        if (use == Weapon.NONE) {
+            if (!saidNoWeapon) warn("A skeleton is {} blocks away, but the bot has no bow with arrows and no sword - mining on.", (int) distance);
+            saidNoWeapon = true;
+            endFight();
+            return false;
+        }
+        saidNoWeapon = false;
+        if (target.getEntityId() != fightTargetId) {
+            fightTargetId = target.getEntityId();
+            fightTicks = 0;
+            info("Skeleton {} blocks away - {}.", (int) distance, use == Weapon.BOW ? "shooting it" : "going at it with the sword");
+        }
+        if (++fightTicks > FIGHT_TIMEOUT_TICKS) {
+            info("Couldn't get rid of the skeleton in {}s - ignoring it for a while.", FIGHT_TIMEOUT_TICKS / 20);
+            fightIgnore.values().removeIf(until -> until <= ticks);
+            fightIgnore.put(fightTargetId, ticks + FIGHT_IGNORE_TICKS);
+            endFight();
+            return false;
+        }
+        if (weapon == Weapon.NONE) stopWorkForFight();
+        if (use != weapon) {
+            weapon = use;
+            chaseTicks = 0;
+            armed = false;
+            if (BARITONE.isActive()) BARITONE.stop();
+            bow.giveBack();
+            aura.giveBack();
+        }
+        if (!armed) {
+            if (!takeToHotbar(use == Weapon.BOW ? bow::itemPredicate : aura::itemPredicate, true)) return true;
+            armed = true;
+            if (use == Weapon.BOW) {
+                bow.borrow(e -> SKELETONS.contains(e.getEntityType()), CONFIG.client.extra.aquariusMiner.skeletonRange + FIGHT_LEASH);
+            } else {
+                aura.borrow(e -> SKELETONS.contains(e.getEntityType()));
+            }
+        }
+        if (weapon == Weapon.MELEE) {
+            if (distance <= 2.5) {
+                if (BARITONE.isActive()) BARITONE.stop();
+                chaseTicks = 0;
+            } else if (chaseTicks++ % 10 == 0) {
+                BlockPos p = target.blockPos();
+                BARITONE.pathTo(new GoalNear(p.x(), p.y(), p.z(), 2));
+            }
+        }
+        return true;
+    }
+
+    private void stopWorkForFight() {
+        if (BARITONE.isActive()) BARITONE.stop();
+        cancelOreMine();
+        areaActive = false; sawActive = false;
+        legitBreakPos = null; legitBreakTicks = 0;
+        legitRepathTarget = Long.MIN_VALUE; legitRepathTicks = 0;
+        collectTargetId = -1;
+        lightSpot = null;
+        rememberHotbar();
+        // no digging, bridging or long drops on the way to a skeleton
+        var pf = CONFIG.client.extra.pathfinder;
+        ConfigLoans.take("miner-fight", "client.extra.pathfinder", pf, "allowBreak", "allowPlace", "allowParkourPlace", "maxFallHeightNoWater");
+        savedFightBreak = pf.allowBreak;
+        savedFightPlace = pf.allowPlace;
+        savedFightParkourPlace = pf.allowParkourPlace;
+        savedFightFall = pf.maxFallHeightNoWater;
+        pf.allowBreak = false;
+        pf.allowPlace = false;
+        pf.allowParkourPlace = false;
+        pf.maxFallHeightNoWater = Math.min(3, savedFightFall);
+        fightPathPushed = true;
+    }
+
+    private void endFight() {
+        boolean gaveUp = fightTicks > FIGHT_TIMEOUT_TICKS;
+        fightTargetId = -1;
+        fightTicks = 0;
+        fightUnseenTicks = 0;
+        if (weapon == Weapon.NONE) return;
+        weapon = Weapon.NONE;
+        MODULE.get(AutoBow.class).giveBack();
+        MODULE.get(KillAura.class).giveBack();
+        if (BARITONE.isActive()) BARITONE.stop();
+        if (fightPathPushed) {
+            var pf = CONFIG.client.extra.pathfinder;
+            pf.allowBreak = savedFightBreak;
+            pf.allowPlace = savedFightPlace;
+            pf.allowParkourPlace = savedFightParkourPlace;
+            pf.maxFallHeightNoWater = savedFightFall;
+            ConfigLoans.giveBack("miner-fight");
+            fightPathPushed = false;
+        }
+        restoreHotbar();
+        info(gaveUp ? "Back to mining." : "No skeleton left in sight - back to mining.");
+    }
+
+    /** Taking a weapon or a light into the hand can push a tool out of the hotbar, where mining doesn't find it. */
+    private void rememberHotbar() {
+        if (hotbarBefore != null) return;
+        hotbarBefore = new ItemStack[9];
+        for (int i = 0; i < 9; i++) hotbarBefore[i] = CACHE.getPlayerCache().getPlayerInventory().get(36 + i);
+    }
+
+    /** Grim drops inventory clicks made while a movement key is held (MultiActionsC), and AntiAFK walks whenever the miner stops. */
+    private boolean standStill() {
+        INPUTS.submit(InputRequest.builder().owner(this).input(Input.builder().build())
+            .priority(Math.max(ACTION_PRIORITY, MODULE.get(AntiAFK.class).getPriority() + 2)).build());
+        return BOT.keysReleased();
+    }
+
+    /** True once the item is in the hotbar, and in the hand if it has to be, and the server had time to object. */
+    private boolean takeToHotbar(java.util.function.Predicate<ItemStack> wanted, boolean hold) {
+        boolean still = standStill();
+        if (INVENTORY.hasActiveRequest()) return false;
+        List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
+        int held = CACHE.getPlayerCache().getHeldItemSlot(), slot = -1;
+        for (int i = 0; i < 9; i++) {
+            ItemStack s = inv.get(36 + i);
+            if (s != Container.EMPTY_STACK && wanted.test(s) && (slot == -1 || i == held)) slot = i;
+        }
+        if (slot != -1) {
+            if (swapWaitTicks > 0 && --swapWaitTicks > 0) return false;
+            if (!hold || slot == held) return true;
+            INVENTORY.submit(InventoryActionRequest.builder().owner(this)
+                .actions(new SetHeldItem(slot)).priority(ACTION_PRIORITY).build());
+            return false;
+        }
+        if (!still) return false;
+        for (int i = 9; i <= 35; i++) {
+            ItemStack s = inv.get(i);
+            if (s == Container.EMPTY_STACK || !wanted.test(s)) continue;
+            INVENTORY.submit(InventoryActionRequest.builder().owner(this)
+                .actions(new MoveToHotbarSlot(i, MoveToHotbarAction.from(spareHotbarSlot()))).priority(ACTION_PRIORITY).build());
+            swapWaitTicks = SWAP_ANSWER_TICKS;
+            return false;
+        }
+        return true;
+    }
+
+    private int spareHotbarSlot() {
+        List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
+        for (int i = 0; i < 9; i++) if (inv.get(36 + i) == Container.EMPTY_STACK) return i;
+        for (int i = 8; i >= 0; i--) {
+            String name = itemName(inv.get(36 + i));
+            if (!isWorkingTool(name) && !isBow(name)) return i;
+        }
+        return 8;
+    }
+
+    private void restoreHotbar() {
+        if (hotbarBefore == null) { finishHotbarRestore(); return; }
+        hotbarRestoring = true;
+        hotbarRestoreTicks = 0;
+    }
+
+    private void restoreHotbarTick() {
+        if (++hotbarRestoreTicks > 60 || hotbarBefore == null) { finishHotbarRestore(); return; }
+        if (!standStill() || INVENTORY.hasActiveRequest()) return;
+        List<ItemStack> inv = CACHE.getPlayerCache().getPlayerInventory();
+        for (int i = 0; i < 9; i++) {
+            ItemStack before = hotbarBefore[i];
+            if (!isWorkingTool(itemName(before)) || before.equals(inv.get(36 + i))) continue;
+            for (int j = 9; j <= 35; j++) {
+                if (!before.equals(inv.get(j))) continue;
+                INVENTORY.submit(InventoryActionRequest.builder().owner(this)
+                    .actions(new MoveToHotbarSlot(j, MoveToHotbarAction.from(i))).priority(ACTION_PRIORITY).build());
+                return;
+            }
+        }
+        if (sweepHotbarTargets()) return;
+        finishHotbarRestore();
+    }
+
+    private void finishHotbarRestore() {
+        boolean next = nextBoxAfterRestore;
+        dropHotbarRestore();
+        if (next) nextSubBox();
+    }
+
+    private void dropHotbarRestore() {
+        hotbarRestoring = false;
+        hotbarBefore = null;
+        nextBoxAfterRestore = false;
+        tidying = false;
     }
 
     public void requestReanchor() {
@@ -2660,11 +3486,13 @@ public class AquariusMiner extends Module implements Job {
         if (!CONFIG.client.extra.aquariusMiner.enabled) return "Off";
         if (complete) return "Complete";
         if (paused) return "Paused";
+        if (weapon != Weapon.NONE) return "Fighting a skeleton (" + (weapon == Weapon.BOW ? "bow" : "sword") + ")";
         if (hazardPaused) return "Paused (player nearby)";
+        if (lighting) return "Placing lights";
         if (storing) return "Storing (" + storePhase + ")";
         if (echestCycle) return "Buffering (" + echestPhase + ")";
         if (restocking) return "Restocking (" + restockPhase + ")";
-        if (foodRestocking) return "Food restock (" + foodPhase + ")";
+        if (supplyRestocking) return "Restocking " + supply.label + " (" + supplyPhase + ")";
         if (depositing) return "Depositing (" + depositPhase + ")";
         String eng = CONFIG.client.extra.aquariusMiner.legitMine ? " (legit)" : "";
         if (areaLimited) return "Mining [" + curCX + ", " + curCZ + "]" + eng + " " + areaChunksDone + "/" + areaChunksTotal;

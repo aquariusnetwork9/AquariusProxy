@@ -18,6 +18,7 @@ import static com.aquarius.Globals.EVENT_BUS;
  */
 public class TPSCalculator extends BaseTPSCalculator {
     private long prevWorldTimeUpdate = -1;
+    private long prevGameTime = 0;
 
     public TPSCalculator(int tpsBufferSize) {
         super(tpsBufferSize);
@@ -36,12 +37,21 @@ public class TPSCalculator extends BaseTPSCalculator {
         long lastUpdate = worldTimeData.getLastUpdate();
         if (prevWorldTimeUpdate == -1) {
             prevWorldTimeUpdate = lastUpdate;
+            prevGameTime = worldTimeData.getGameTime();
             return;
         }
         if (prevWorldTimeUpdate == lastUpdate) return;
         var msElapsed = lastUpdate - prevWorldTimeUpdate;
         prevWorldTimeUpdate = lastUpdate;
-        recordTick(TimeUnit.MILLISECONDS.toNanos(msElapsed), 20.0);
+        long ticks = ticksBetween(prevGameTime, worldTimeData.getGameTime());
+        prevGameTime = worldTimeData.getGameTime();
+        recordTick(TimeUnit.MILLISECONDS.toNanos(msElapsed), ticks);
+    }
+
+    /** The server sends the time every 20 ticks, but also in between, for example when a command sets it. */
+    static long ticksBetween(long gameTimeBefore, long gameTime) {
+        long ticks = gameTime - gameTimeBefore;
+        return ticks >= 1 && ticks <= 100 ? ticks : 20; // the server can also send a game time that does not run
     }
 
     @Override

@@ -1077,6 +1077,32 @@ public final class Config {
                 public int minFoodOnHand = 1;
 
                 public int foodRestockCount = 64;
+
+                public boolean placeLights = true;
+
+                // the first of these the bot carries is used
+                public List<String> lightItems = new ArrayList<>(List.of("torch", "lantern", "soul_torch", "glowstone"));
+
+                // spots darker than this get a light. 1 is enough against hostile mobs in the overworld since 1.18
+                public int minLightLevel = 1;
+
+                // takes lights from a shulker in the ender chest, like the food restock
+                public boolean restockLights = false;
+
+                // enough for one box, so that it doesn't run out halfway
+                public int minLightsOnHand = 8;
+
+                public int lightRestockCount = 64;
+
+                public boolean skeletonDefense = true;
+
+                public double skeletonRange = 20.0;
+
+                // one kind of block per shulker, several shulkers per stop, started shulkers first
+                public boolean sortShulkers = true;
+
+                // loose stacks of a kind that make it worth opening a shulker for
+                public int sortMinStacks = 3;
             }
 
             public static class KitProfile {

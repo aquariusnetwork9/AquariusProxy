@@ -17,6 +17,7 @@ import com.aquarius.mc.block.Direction;
 import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.util.RequestFuture;
 import com.aquarius.util.math.MathHelper;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.metadata.MetadataTypes;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.GameMode;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction;
@@ -31,15 +32,24 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Predicate;
 
 import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.*;
 
 public class AutoBow extends AbstractInventoryModule {
 
+    /** While the server lags, a draw it has not started yet counts as this much charge at most. */
+    private static final int UNCONFIRMED_CHARGE_TICKS = 10;
+    private static final int SERVER_WAIT_TICKS = 60;
+    private static final int LOST_DRAW_PAUSE_TICKS = 10;
+    private static final double LAGGING_TPS = 18;
+    private static final double LAGGING_DRAW_MARGIN = 1.2;
+
     private int cooldown = 0;
     private boolean drawing = false;
     private int chargeTicks = 0;
+    private int serverWaitTicks = 0;
     private boolean crossbowReady = false;
     private final WeakReference<EntityLiving> nullRef = new WeakReference<>(null);
     private WeakReference<EntityLiving> target = nullRef;
@@ -52,6 +62,8 @@ public class AutoBow extends AbstractInventoryModule {
     private int kiteDir = 1;
     private int kiteFlipCtr = 0;
     private int currentStrafe = 0;
+    private @Nullable Predicate<EntityLiving> borrowedTargets = null;
+    private double borrowedRange = 0;
 
     public AutoBow() {
         super(HandRestriction.MAIN_HAND, 0);
@@ -59,7 +71,21 @@ public class AutoBow extends AbstractInventoryModule {
 
     @Override
     public boolean enabledSetting() {
-        return CONFIG.client.extra.autoBow.enabled;
+        return CONFIG.client.extra.autoBow.enabled || borrowedTargets != null;
+    }
+
+    /** Shoots these from now on, at any distance up to the range, also while the module is switched off in the settings. */
+    public void borrow(Predicate<EntityLiving> targets, double range) {
+        borrowedTargets = targets;
+        borrowedRange = range;
+        if (!isEnabled()) syncEnabledFromConfig();
+    }
+
+    public void giveBack() {
+        if (borrowedTargets == null) return;
+        borrowedTargets = null;
+        if (!enabledSetting() && drawing) cancelDraw();
+        syncEnabledFromConfig();
     }
 
     @Override
@@ -86,6 +112,7 @@ public class AutoBow extends AbstractInventoryModule {
         cooldown = 0;
         drawing = false;
         chargeTicks = 0;
+        serverWaitTicks = 0;
         crossbowReady = false;
         target = nullRef;
         swapFuture = RequestFuture.rejected;
@@ -103,9 +130,20 @@ public class AutoBow extends AbstractInventoryModule {
             if (drawing) cancelDraw();
             return;
         }
+        if (MODULE.get(AutoEat.class).isEating()) {
+            // the food took the bow out of the hand, and releasing the bow now would stop the eating
+            drawing = false;
+            chargeTicks = 0;
+            return;
+        }
         updateArrowTracking();
         currentStrafe = 0;
-        if (cooldown > 0) { cooldown--; return; }
+        if (cooldown > 0) {
+            cooldown--;
+            // otherwise AntiAFK walks and turns the bot between the shots
+            if (borrowedTargets != null) INPUTS.submit(InputRequest.noInput(this, getPriority()));
+            return;
+        }
         if (!swapFuture.isDone()) { INPUTS.submit(InputRequest.noInput(this, getPriority())); return; }
 
         EntityLiving tgt = findTarget(cfg);
@@ -135,7 +173,14 @@ public class AutoBow extends AbstractInventoryModule {
 
         int charge = requiredCharge(crossbow, cfg);
         boolean los = hasLineOfSight(tgt, cfg);
-        currentStrafe = cfg.mobileWhileEngaging ? computeStrafe(tgt, cfg) : 0;
+        // an arrow takes over the sideways speed of the shooter, and then misses from far away
+        currentStrafe = cfg.mobileWhileEngaging && borrowedTargets == null ? computeStrafe(tgt, cfg) : 0;
+
+        // an anticheat drops the shot when the next use arrives before the server has handled the release
+        if (!drawing && serverSaysDrawing() && ++serverWaitTicks <= SERVER_WAIT_TICKS) {
+            aim(sol);
+            return;
+        }
 
         if (crossbowReady) {
             aim(sol);
@@ -146,25 +191,39 @@ public class AutoBow extends AbstractInventoryModule {
             return;
         }
 
+        if (drawing && !BOT.isUsingItem()) {
+            // the bow left the hand or the server ended the draw; drawing again at once can make it end that one too
+            drawing = false;
+            chargeTicks = 0;
+            serverWaitTicks = 0;
+            cooldown = LOST_DRAW_PAUSE_TICKS;
+            aim(sol);
+            return;
+        }
         if (!drawing) {
             if (los) startDraw(sol);
             else aim(sol);
             return;
         }
 
-        chargeTicks++;
-        holdDraw(sol);
-        if (chargeTicks < charge) return;
+        if (chargeTicks >= UNCONFIRMED_CHARGE_TICKS && !serverSaysDrawing() && ++serverWaitTicks <= SERVER_WAIT_TICKS) {
+            holdDraw(sol);
+            return;
+        }
+        if (++chargeTicks < charge) { holdDraw(sol); return; }
 
         if (crossbow) {
-            sendRelease();
+            sendRelease(sol);
             drawing = false;
+            serverWaitTicks = 0;
             crossbowReady = true;
             return;
         }
         if (los && (onTarget(sol) || chargeTicks >= charge + 10)) {
-            sendRelease();
+            sendRelease(sol);
             shotTaken(cfg);
+        } else {
+            holdDraw(sol);
         }
     }
 
@@ -175,9 +234,9 @@ public class AutoBow extends AbstractInventoryModule {
         double bestLosSq = Double.MAX_VALUE, bestAnySq = Double.MAX_VALUE;
         for (var en : CACHE.getEntityCache().getEntities().values()) {
             if (!(en instanceof EntityLiving e) || e == CACHE.getPlayerCache().getThePlayer() || !e.isAlive()) continue;
-            if (!validTarget(e, cfg)) continue;
             double dsq = CACHE.getPlayerCache().distanceSqToSelf(e);
-            if (dsq < minSq || dsq > maxSq) continue;
+            boolean borrowed = borrowedTargets != null && dsq <= borrowedRange * borrowedRange && borrowedTargets.test(e);
+            if (!borrowed && (!cfg.enabled || dsq < minSq || dsq > maxSq || !validTarget(e, cfg))) continue;
             if (dsq < bestAnySq) { bestAnySq = dsq; bestAny = e; }
             if (dsq < bestLosSq && hasLineOfSight(e, cfg)) { bestLosSq = dsq; bestLos = e; }
         }
@@ -318,12 +377,32 @@ public class AutoBow extends AbstractInventoryModule {
         return best;
     }
 
+    /** Whether the bot has an item in use as far as the server has told. */
+    private boolean serverSaysDrawing() {
+        Byte flags = CACHE.getPlayerCache().getThePlayer().getMetadataValue(8, MetadataTypes.BYTE);
+        return flags != null && (flags & 1) != 0;
+    }
+
     private void startDraw(Solution sol) {
-        sendUse(sol).addInputExecutedListener(f -> { drawing = true; chargeTicks = 0; });
+        sendUse(sol).addInputExecutedListener(f -> { drawing = true; chargeTicks = 0; serverWaitTicks = 0; });
     }
 
     private void holdDraw(@Nullable Solution sol) {
-        if (sol != null) aim(sol); else INPUTS.submit(InputRequest.noInput(this, getPriority()));
+        // the bot lets go of an item in use on the first tick without the right click
+        if (sol != null) {
+            sendUse(sol);
+            return;
+        }
+        INPUTS.submit(InputRequest.builder()
+            .owner(this)
+            .input(Input.builder()
+                .rightClick(true)
+                .hand(getHand() == null ? Hand.MAIN_HAND : getHand())
+                .clickTarget(ClickTarget.None.INSTANCE)
+                .clickRequiresRotation(false)
+                .build())
+            .priority(getPriority())
+            .build());
     }
 
     private void aim(Solution sol) {
@@ -371,13 +450,19 @@ public class AutoBow extends AbstractInventoryModule {
             .build());
     }
 
-    private void sendRelease() {
+    private void sendRelease(Solution sol) {
+        aim(sol);
+        releaseUnlessBotDoes();
+    }
+
+    private void releaseUnlessBotDoes() {
+        if (CONFIG.debug.botUseItemRequiresRightClickHold) return;
         sendClientPacketAsync(new ServerboundPlayerActionPacket(
             PlayerAction.RELEASE_USE_ITEM, 0, 0, 0, Direction.DOWN.mcpl(), 0));
     }
 
     private void cancelDraw() {
-        sendRelease();
+        releaseUnlessBotDoes();
         drawing = false;
         chargeTicks = 0;
     }
@@ -386,13 +471,16 @@ public class AutoBow extends AbstractInventoryModule {
         drawing = false;
         crossbowReady = false;
         chargeTicks = 0;
+        serverWaitTicks = 0;
         cooldown = Math.max(1, cfg.postShotCooldownTicks);
     }
 
     private int requiredCharge(boolean crossbow, com.aquarius.util.config.Config.Client.Extra.AutoBow cfg) {
         int base = crossbow ? cfg.crossbowChargeTicks : cfg.drawTicks;
         if (!cfg.tpsSync) return base;
-        return MathHelper.ceilI(base * (20.0 / MathHelper.clamp(TPS.getTPSValue(), 1.0, 20.0)));
+        double tps = MathHelper.clamp(TPS.getTPSValue(), 1.0, 20.0);
+        // ticks of a lagging server are uneven, and an arrow from a bow drawn too briefly lands short
+        return MathHelper.ceilI(base * (20.0 / tps) * (tps < LAGGING_TPS ? LAGGING_DRAW_MARGIN : 1));
     }
 
     private boolean isHeldCrossbow() {

@@ -26,6 +26,7 @@ public final class AquariusMinerPanel extends DiscordPanel {
     private static final String MODE = "aqm:mode", AREA = "aqm:area",
         LEGIT = "aqm:legit", SPRINT = "aqm:sprint", CAVE = "aqm:cave", PAUSE = "aqm:pause",
         RESTOCK = "aqm:restock", FOOD = "aqm:food", DEPOSIT = "aqm:deposit", FULLSTACK = "aqm:fullstack",
+        LIGHTS = "aqm:lights", SKELETONS = "aqm:skeletons", SORT = "aqm:sort",
         RUN = "aqm:run", STOP = "aqm:stop", BOUNDS = "aqm:bounds", SCAN = "aqm:scan",
         BOUNDSMODAL = "aqm:boundsmodal";
 
@@ -66,7 +67,7 @@ public final class AquariusMinerPanel extends DiscordPanel {
                 + ", reach " + String.format("%.1f", m.miningReach), false)
             .addField("Storage", (m.requireFullStacks ? "full-stacks" : "margin " + m.freeSlotsBeforeFull)
                 + ", echest min-Y " + m.minEchestY, true)
-            .addField("Restock", onOff(m.restockTools) + " / food " + onOff(m.restockFood), true)
+            .addField("Restock", onOff(m.restockTools) + " / food " + onOff(m.restockFood) + " / lights " + onOff(m.restockLights), true)
             .addField("Deposit", onOff(m.depositToChests) + " (" + m.depositChests.size() + " chests)", true)
             .addField("Safety", "cave " + onOff(m.caveHandling) + ", player-pause " + onOff(m.pauseOnPlayer)
                 + ", auto-dc " + onOff(m.autoDisconnect), false);
@@ -95,19 +96,22 @@ public final class AquariusMinerPanel extends DiscordPanel {
                 Button.secondary(LEGIT, "Legit: " + onOff(m.legitMine)),
                 Button.secondary(SPRINT, "Sprint: " + onOff(m.sprint)),
                 Button.secondary(CAVE, "Cave: " + onOff(m.caveHandling)),
-                Button.secondary(PAUSE, "Pause-player: " + onOff(m.pauseOnPlayer))
+                Button.secondary(PAUSE, "Pause-player: " + onOff(m.pauseOnPlayer)),
+                Button.secondary(LIGHTS, "Lights: " + (m.placeLights && m.restockLights ? "on + restock" : onOff(m.placeLights)))
             ),
             ActionRow.of(
                 Button.secondary(RESTOCK, "Restock: " + onOff(m.restockTools)),
                 Button.secondary(FOOD, "Food: " + onOff(m.restockFood)),
                 Button.secondary(DEPOSIT, "Deposit: " + onOff(m.depositToChests)),
-                Button.secondary(FULLSTACK, "Full-stacks: " + onOff(m.requireFullStacks))
+                Button.secondary(FULLSTACK, "Full-stacks: " + onOff(m.requireFullStacks)),
+                Button.secondary(SKELETONS, "Skeletons: " + onOff(m.skeletonDefense))
             ),
             ActionRow.of(
                 Button.success(RUN, "⛏ Run"),
                 Button.danger(STOP, "🛑 Stop"),
                 Button.secondary(BOUNDS, "Bounds (Y + size)"),
-                Button.secondary(SCAN, "📊 Scan")
+                Button.secondary(SCAN, "📊 Scan"),
+                Button.secondary(SORT, "Sort shulkers: " + onOff(m.sortShulkers))
             )
         );
     }
@@ -140,6 +144,14 @@ public final class AquariusMinerPanel extends DiscordPanel {
             case FOOD -> m.restockFood = !m.restockFood;
             case DEPOSIT -> m.depositToChests = !m.depositToChests;
             case FULLSTACK -> m.requireFullStacks = !m.requireFullStacks;
+            case LIGHTS -> {
+                // off, on, on with restock: the panel has no room for another button
+                if (!m.placeLights) { m.placeLights = true; m.restockLights = false; }
+                else if (!m.restockLights) m.restockLights = true;
+                else { m.placeLights = false; m.restockLights = false; }
+            }
+            case SKELETONS -> m.skeletonDefense = !m.skeletonDefense;
+            case SORT -> m.sortShulkers = !m.sortShulkers;
             case BOUNDS -> { e.replyModal(boundsModal()).queue(); return false; }
             case SCAN -> {
                 MODULE.get(AquariusMiner.class).printScan();
