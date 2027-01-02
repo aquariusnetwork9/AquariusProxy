@@ -21,6 +21,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.lang.ref.WeakReference;
 import java.util.*;
+import java.util.function.Predicate;
 
 import static com.github.rfresh2.EventConsumer.of;
 import static com.aquarius.Globals.*;
@@ -49,13 +50,14 @@ public class KillAura extends AbstractInventoryModule {
     private int delay = 0;
     private final WeakReference<EntityLiving> nullRef = new WeakReference<>(null);
     private WeakReference<EntityLiving> attackTarget = nullRef;
+    private @Nullable Predicate<EntityLiving> borrowedTargets = null;
 
     public KillAura() {
         super(HandRestriction.MAIN_HAND, 1);
     }
 
     public boolean isActive() {
-        return CONFIG.client.extra.killAura.enabled && attackTarget.get() != null;
+        return enabledSetting() && attackTarget.get() != null;
     }
 
     public static boolean isHostile(final EntityType type) {
@@ -72,7 +74,19 @@ public class KillAura extends AbstractInventoryModule {
 
     @Override
     public boolean enabledSetting() {
-        return CONFIG.client.extra.killAura.enabled;
+        return CONFIG.client.extra.killAura.enabled || borrowedTargets != null;
+    }
+
+    /** Hits these too from now on, also while the module is switched off in the settings. */
+    public void borrow(Predicate<EntityLiving> targets) {
+        borrowedTargets = targets;
+        if (!isEnabled()) syncEnabledFromConfig();
+    }
+
+    public void giveBack() {
+        if (borrowedTargets == null) return;
+        borrowedTargets = null;
+        syncEnabledFromConfig();
     }
 
     @Override
@@ -156,6 +170,8 @@ public class KillAura extends AbstractInventoryModule {
     }
 
     private boolean validTarget(EntityLiving entity) {
+        if (borrowedTargets != null && borrowedTargets.test(entity)) return true;
+        if (!CONFIG.client.extra.killAura.enabled) return false;
         if (CONFIG.client.extra.killAura.targetPlayers && entity instanceof EntityPlayer player) {
             if (player.isSelfPlayer()) return false;
             return !PLAYER_LISTS.getFriendsList().contains(player.getUuid())

@@ -1,5 +1,7 @@
 package com.aquarius.command.impl;
 
+import com.aquarius.feature.miner.LightMap;
+import com.aquarius.mc.item.ItemRegistry;
 import com.aquarius.module.impl.AquariusMiner;
 import com.aquarius.module.impl.AquariusSnifferCodec;
 import com.aquarius.module.impl.AquariusSniffer;
@@ -73,6 +75,11 @@ public class AquariusMinerCommand extends Command {
                 "layer <blocks>",
                 "verify on/off | verify retries <n>",
                 "collect on/off | collect seconds <n>",
+                "light on/off | light level <1-14>  (place lights where it is darker than this)",
+                "light item add <item> | remove <item> | list",
+                "light restock on/off | light count <n> | light min <n>  (from a shulker with lights in the ender chest)",
+                "skeletons on/off | skeletons range <blocks>  (stop and fight skeletons in sight: bow, or sword)",
+                "sort on/off | sort min <stacks>  (one kind of block per shulker, several shulkers per stop)",
                 "scan",
                 "sniff on/off | dump | clear | 1s | 3s | 5s | 10s",
                 "sniff live on/off | body on/off | dir in/out/both",
@@ -440,6 +447,68 @@ public class AquariusMinerCommand extends Command {
                     CONFIG.client.extra.aquariusMiner.clearRetries = getInteger(c, "n");
                     c.getSource().getEmbed().title("Sub-box clear retries: " + getInteger(c, "n"));
                 }))))
+            .then(literal("light")
+                .then(argument("toggle", toggle()).executes(c -> {
+                    CONFIG.client.extra.aquariusMiner.placeLights = getToggle(c, "toggle");
+                    c.getSource().getEmbed().title("Place lights " + toggleStrCaps(CONFIG.client.extra.aquariusMiner.placeLights));
+                }))
+                .then(literal("level").then(argument("n", integer(1, 14)).executes(c -> {
+                    CONFIG.client.extra.aquariusMiner.minLightLevel = getInteger(c, "n");
+                    c.getSource().getEmbed().title("Lights go where the light level is below " + getInteger(c, "n"));
+                })))
+                .then(literal("restock").then(argument("toggle", toggle()).executes(c -> {
+                    CONFIG.client.extra.aquariusMiner.restockLights = getToggle(c, "toggle");
+                    c.getSource().getEmbed().title("Light restock " + toggleStrCaps(CONFIG.client.extra.aquariusMiner.restockLights));
+                })))
+                .then(literal("count").then(argument("n", integer(1)).executes(c -> {
+                    CONFIG.client.extra.aquariusMiner.lightRestockCount = getInteger(c, "n");
+                    c.getSource().getEmbed().title("Light restock target: " + getInteger(c, "n"));
+                })))
+                .then(literal("min").then(argument("n", integer(1)).executes(c -> {
+                    CONFIG.client.extra.aquariusMiner.minLightsOnHand = getInteger(c, "n");
+                    c.getSource().getEmbed().title("Restock lights when carried lights < " + getInteger(c, "n"));
+                })))
+                .then(literal("item")
+                    .then(literal("add").then(argument("item", word()).executes(c -> {
+                        String item = getString(c, "item").toLowerCase();
+                        var items = CONFIG.client.extra.aquariusMiner.lightItems;
+                        if (LightMap.lightOf(item) <= 0 || ItemRegistry.REGISTRY.get(item) == null) {
+                            c.getSource().getEmbed().title("Not a light the miner knows: " + item);
+                            return ERROR;
+                        }
+                        if (!items.contains(item)) items.add(item);
+                        c.getSource().getEmbed().title("Light added: " + item).description("Lights: " + String.join(", ", items));
+                        return OK;
+                    })))
+                    .then(literal("remove").then(argument("item", word()).executes(c -> {
+                        String item = getString(c, "item").toLowerCase();
+                        var items = CONFIG.client.extra.aquariusMiner.lightItems;
+                        boolean removed = items.remove(item);
+                        c.getSource().getEmbed().title(removed ? "Light removed: " + item : "Not in the list: " + item)
+                            .description("Lights: " + String.join(", ", items));
+                    })))
+                    .then(literal("list").executes(c -> {
+                        c.getSource().getEmbed().title("Lights")
+                            .description(String.join(", ", CONFIG.client.extra.aquariusMiner.lightItems) + "\nThe first one the bot carries is used.");
+                    }))))
+            .then(literal("skeletons")
+                .then(argument("toggle", toggle()).executes(c -> {
+                    CONFIG.client.extra.aquariusMiner.skeletonDefense = getToggle(c, "toggle");
+                    c.getSource().getEmbed().title("Skeleton defense " + toggleStrCaps(CONFIG.client.extra.aquariusMiner.skeletonDefense));
+                }))
+                .then(literal("range").then(argument("blocks", doubleArg(4, 48)).executes(c -> {
+                    CONFIG.client.extra.aquariusMiner.skeletonRange = getDouble(c, "blocks");
+                    c.getSource().getEmbed().title("Fights skeletons in sight within " + (int) getDouble(c, "blocks") + " blocks");
+                }))))
+            .then(literal("sort")
+                .then(argument("toggle", toggle()).executes(c -> {
+                    CONFIG.client.extra.aquariusMiner.sortShulkers = getToggle(c, "toggle");
+                    c.getSource().getEmbed().title("Sort shulkers " + toggleStrCaps(CONFIG.client.extra.aquariusMiner.sortShulkers));
+                }))
+                .then(literal("min").then(argument("stacks", integer(1, 27)).executes(c -> {
+                    CONFIG.client.extra.aquariusMiner.sortMinStacks = getInteger(c, "stacks");
+                    c.getSource().getEmbed().title("Packs a kind of block from " + getInteger(c, "stacks") + " stacks up");
+                }))))
             .then(literal("scan").executes(c -> {
                 MODULE.get(AquariusMiner.class).printScan();
                 c.getSource().getEmbed().title("Resource scan printed to console + in-game alert");
@@ -633,6 +702,14 @@ public class AquariusMinerCommand extends Command {
                 : "off")
             .addField("Safety", "player-pause " + toggleStr(CONFIG.client.extra.aquariusMiner.pauseOnPlayer)
                 + " (" + (int) CONFIG.client.extra.aquariusMiner.playerPauseRange + "b), auto-dc " + toggleStr(CONFIG.client.extra.aquariusMiner.autoDisconnect))
+            .addField("Lights", CONFIG.client.extra.aquariusMiner.placeLights
+                ? "on (below level " + CONFIG.client.extra.aquariusMiner.minLightLevel + ": " + String.join(", ", CONFIG.client.extra.aquariusMiner.lightItems) + ")"
+                    + (CONFIG.client.extra.aquariusMiner.restockLights ? ", restock to " + CONFIG.client.extra.aquariusMiner.lightRestockCount + " when < " + CONFIG.client.extra.aquariusMiner.minLightsOnHand : ", no restock")
+                : "off")
+            .addField("Skeletons", CONFIG.client.extra.aquariusMiner.skeletonDefense
+                ? "fight within " + (int) CONFIG.client.extra.aquariusMiner.skeletonRange + "b" : "off")
+            .addField("Sort Shulkers", CONFIG.client.extra.aquariusMiner.sortShulkers
+                ? "on (from " + CONFIG.client.extra.aquariusMiner.sortMinStacks + " stacks)" : "off")
             .addField("Sniffer", CONFIG.client.extra.aquariusMiner.sniffEnabled
                 ? "on (" + CONFIG.client.extra.aquariusMiner.sniffDir
                     + (CONFIG.client.extra.aquariusMiner.sniffTemplate.isEmpty() ? "" : ", template " + CONFIG.client.extra.aquariusMiner.sniffTemplate)

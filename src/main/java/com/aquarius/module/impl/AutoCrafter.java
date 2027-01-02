@@ -1747,23 +1747,24 @@ public class AutoCrafter extends AbstractFieldModule implements Job {
                 if (k < 0) { abort("no " + d.bannerItem() + " to work on at the loom"); return; }
                 final int kk = k;
                 if (real(s0) && (!matchesDesign(s0, d, false, kk) || s0.getAmount() > 1)) { submit(new ShiftClick(cid, 0, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return; }
+                BannerDesign.Layer layer = d.layers().get(k);
+                String dye = layer.color() + "_dye";
+                ItemStack s1 = c.getItemStack(1);
+                String pi = BannerDesign.PATTERN_ITEM.get(layer.pattern());
+                ItemStack s2 = c.getItemStack(2);
+                // a pattern item left from the layer before stamps the next banner as soon as it goes in
+                if (real(s1) && !matchesName(s1, dye)) { submit(new ShiftClick(cid, 1, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return; }
+                if (real(s2) && (pi == null || !matchesName(s2, pi))) { submit(new ShiftClick(cid, 2, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return; }
                 if (!real(s0)) {
                     int src = findWindow(c, st -> matchesDesign(st, d, false, kk));
                     submit(new ClickItem(cid, src, ClickItemAction.LEFT_CLICK), new ClickItem(cid, 0, ClickItemAction.RIGHT_CLICK), new ClickItem(cid, src, ClickItemAction.LEFT_CLICK));
                     timer = cfg.settleTicks; return;
                 }
-                BannerDesign.Layer layer = d.layers().get(k);
-                String dye = layer.color() + "_dye";
-                ItemStack s1 = c.getItemStack(1);
-                if (real(s1) && !matchesName(s1, dye)) { submit(new ShiftClick(cid, 1, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return; }
                 if (!real(s1)) {
                     int src = findWindow(c, st -> plain(st) && matchesName(st, dye));
                     if (src == -1) { abort("out of " + dye + " for layer " + (k + 1)); return; }
                     submit(new ShiftClick(cid, src, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return;
                 }
-                String pi = BannerDesign.PATTERN_ITEM.get(layer.pattern());
-                ItemStack s2 = c.getItemStack(2);
-                if (real(s2) && (pi == null || !matchesName(s2, pi))) { submit(new ShiftClick(cid, 2, ShiftClickItemAction.LEFT_CLICK)); timer = cfg.settleTicks; return; }
                 if (pi != null && !real(s2)) {
                     int src = findWindow(c, st -> matchesName(st, pi));
                     if (src == -1) { abort("missing " + pi + " for the " + layer.pattern() + " layer"); return; }

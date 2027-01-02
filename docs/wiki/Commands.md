@@ -1699,6 +1699,16 @@ outward from where the bot is when enabled. Short alias: .aqm
 
   ```aquariusminer collect on/off | collect seconds <n>```
 
+  ```aquariusminer light on/off | light level <1-14>  (place lights where it is darker than this)```
+
+  ```aquariusminer light item add <item> | remove <item> | list```
+
+  ```aquariusminer light restock on/off | light count <n> | light min <n>  (from a shulker with lights in the ender chest)```
+
+  ```aquariusminer skeletons on/off | skeletons range <blocks>  (stop and fight skeletons in sight: bow, or sword)```
+
+  ```aquariusminer sort on/off | sort min <stacks>  (one kind of block per shulker, several shulkers per stop)```
+
   ```aquariusminer scan```
 
   ```aquariusminer sniff on/off | dump | clear | 1s | 3s | 5s | 10s```
